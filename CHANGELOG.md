@@ -12,6 +12,10 @@ All notable changes to this project are documented here. The format follows
   agent's hook isn't installed) instead of "no hopsesh on" a machine that has it.
 - A session folder that is a git repository without a remote shows as that, not as "not a
   git repository".
+- Opening an OpenCode session on a Mac whose OpenCode desktop app runs the service now
+  works: the tab ran the desktop app's own CLI (`opencode-cli`) and refused it as "not an
+  agent's program". `hopsesh open` also checks the command before it opens a tab, so a
+  refusal is reported instead of an empty tab.
 
 ## [0.9.0] - 2026-11-15
 

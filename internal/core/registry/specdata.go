@@ -57,6 +57,8 @@ type BinaryData struct {
 	Name        string              `json:"name"`
 	Candidates  map[string][]string `json:"candidates"`
 	VersionArgs []string            `json:"versionArgs"`
+	// Programs are other names the agent's own program goes by (agent.Binary).
+	Programs []string `json:"programs"`
 }
 
 // RootData is one of the agent's data folders.
@@ -145,7 +147,7 @@ func Data(s agent.Spec) SpecData {
 		d.Desktop = &DesktopData{Tool: x.Tool, Product: x.Product, OwnSignIn: x.OwnSignIn, Shared: x.Shared}
 	}
 	for _, b := range s.Binaries {
-		d.Binaries = append(d.Binaries, BinaryData{Name: b.Name, Candidates: lists(b.Candidates), VersionArgs: list(b.VersionArgs)})
+		d.Binaries = append(d.Binaries, BinaryData{Name: b.Name, Candidates: lists(b.Candidates), VersionArgs: list(b.VersionArgs), Programs: list(b.Programs)})
 	}
 	for _, r := range s.Roots {
 		def := map[string]string{}
