@@ -9,7 +9,9 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -293,7 +295,7 @@ func addShellCommand(home, name string, mod agent.Module, root string) (string, 
 	}
 	path := filepath.Join(home, ".local", "bin", name)
 	if b, err := os.ReadFile(path); err == nil && !bytes.Contains(b, []byte(commandMark)) {
-		return "", fmt.Errorf("%s exists and is not hopsesh's; the folder was made without a command", path)
+		return "", fmt.Errorf("%s exists and is not hopsesh's; rename or remove it first", path)
 	} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return "", err
 	}
@@ -326,6 +328,118 @@ func removeShellCommand(home, name string) {
 	if b, err := os.ReadFile(path); err == nil && bytes.Contains(b, []byte(commandMark)) {
 		_ = os.Remove(path)
 	}
+}
+
+// commandNames are the names hopsesh gives account commands (<agent>-<folder name>).
+var commandNames = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,127}$`)
+
+// accountCommandName is the shell command of an account folder: the one it has, else
+// <agent>-<its name>.
+func accountCommandName(p agent.RuntimeProfile) (string, error) {
+	if p.Command != "" {
+		return p.Command, nil
+	}
+	if slug := folderName(p.Name); slug != "" {
+		return string(p.Agent) + "-" + slug, nil
+	}
+	return "", fmt.Errorf("%q has no letters or digits for a command name; rename it first", p.Name)
+}
+
+// SetAccountCommand adds, adds again, or (remove) removes the shell command that runs a
+// registered account folder's agent in that folder, on the folder's machine: this one, or
+// one with hopsesh running in its login session.
+func (a *App) SetAccountCommand(ctx context.Context, id string, generation int, remove bool) (agent.RuntimeProfile, error) {
+	ps, err := a.Accounts()
+	if err != nil {
+		return agent.RuntimeProfile{}, err
+	}
+	i := slices.IndexFunc(ps, func(p agent.RuntimeProfile) bool { return p.ID == id })
+	if i < 0 {
+		return agent.RuntimeProfile{}, errors.New("account not found")
+	}
+	p := ps[i]
+	if p.Generation != generation {
+		return p, errors.New("account changed; refresh and try again")
+	}
+	if p.Default {
+		return p, fmt.Errorf("the default %s folder runs with %s itself; commands are for added folders", p.Agent, p.Agent)
+	}
+	name, err := accountCommandName(p)
+	if err != nil {
+		return p, err
+	}
+	var cmd string
+	if endpoint, _ := a.LocalAccountEndpoint(ctx); p.Endpoint == endpoint {
+		cmd, err = a.localAccountCommand(p.Agent, p.Root, name, remove)
+	} else {
+		cmd, err = a.machineAccountCommand(ctx, p, name, remove)
+	}
+	if err != nil {
+		return p, err
+	}
+	return a.accountStore().SetCommand(id, cmd, generation)
+}
+
+func (a *App) machineAccountCommand(ctx context.Context, p agent.RuntimeProfile, name string, remove bool) (string, error) {
+	c, hr, done, err := a.loginPeer(ctx, p.Machine)
+	if err != nil {
+		return "", err
+	}
+	defer done()
+	if !slices.Contains(hr.Features, peer.FeatureAccountCommand) {
+		return "", fmt.Errorf("update hopsesh on %s first (Machines › Update hopsesh): %s there can't add or remove account commands", p.Machine, hr.Version)
+	}
+	var r peer.AccountCommandReply
+	err = c.Call(ctx, peer.MethodAccountCommand, peer.AccountCommand{Agent: p.Agent, Root: p.Root, Name: name, Remove: remove}, &r)
+	return r.Command, err
+}
+
+// localAccountCommand adds (or removes) the shell command name on this machine, which
+// runs agent id in the account folder root. It returns the command there afterwards.
+func (a *App) localAccountCommand(id agent.ID, root, name string, remove bool) (string, error) {
+	mod, ok := a.Module(id)
+	if !ok || mod.Spec().Accounts == nil {
+		return "", errors.New("account folders are for " + a.accountAgents())
+	}
+	if !commandNames.MatchString(name) || !strings.HasPrefix(name, string(id)+"-") {
+		return "", fmt.Errorf("%q is not an account command name", name)
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	if remove {
+		path := filepath.Join(home, ".local", "bin", name)
+		if b, err := os.ReadFile(path); err == nil && !bytes.Contains(b, []byte(commandMark)) {
+			return "", fmt.Errorf("%s is not hopsesh's; left it", path)
+		}
+		removeShellCommand(home, name)
+		return "", nil
+	}
+	if !filepath.IsAbs(root) {
+		return "", errors.New("the account folder must be an absolute path")
+	}
+	if st, err := os.Stat(root); err != nil || !st.IsDir() {
+		return "", fmt.Errorf("the account folder %s is not there", root)
+	}
+	return addShellCommand(home, name, mod, root)
+}
+
+// CommandMissing reports whether an account folder on this machine records a shell
+// command that is not there, or is no longer hopsesh's (a restore without ~/.local/bin).
+func (a *App) CommandMissing(ctx context.Context, p agent.RuntimeProfile) bool {
+	if p.Command == "" || runtime.GOOS == "windows" {
+		return false
+	}
+	if endpoint, _ := a.LocalAccountEndpoint(ctx); p.Endpoint != endpoint {
+		return false
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return false
+	}
+	b, err := os.ReadFile(filepath.Join(home, ".local", "bin", p.Command))
+	return err != nil || !bytes.Contains(b, []byte(commandMark))
 }
 
 func shQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
@@ -381,6 +495,15 @@ func (a *App) MoveFolders() ([]FolderMove, error) {
 	if err != nil {
 		return nil, err
 	}
+	home, _ := os.UserHomeDir()
+	commands := map[string]agent.RuntimeProfile{}
+	if ps, err := a.Accounts(); err == nil {
+		for _, p := range ps {
+			if p.Command != "" {
+				commands[p.ID] = p
+			}
+		}
+	}
 	var done []FolderMove
 	for _, mv := range moves {
 		if err := os.MkdirAll(filepath.Dir(mv.To), 0o700); err != nil {
@@ -398,6 +521,14 @@ func (a *App) MoveFolders() ([]FolderMove, error) {
 			return done, err
 		}
 		mv.To = to
+		// Its command ran the agent in the old folder: it now runs it in the new one.
+		if p, ok := commands[mv.ID]; ok {
+			if mod, ok := a.Module(p.Agent); ok && mod.Spec().Accounts != nil {
+				if _, err := addShellCommand(home, p.Command, mod, to); err != nil {
+					return append(done, mv), fmt.Errorf("moved %s, but its %s command still runs the old folder: %w", mv.Name, p.Command, err)
+				}
+			}
+		}
 		done = append(done, mv)
 	}
 	return done, nil

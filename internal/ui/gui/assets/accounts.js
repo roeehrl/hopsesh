@@ -155,7 +155,9 @@ function folderCard(f) {
       h('b', { class: 'folder-name' }, f.name)),
     h('span', { class: 'folder-path mono muted', title: f.path }, pathText(f.path)),
     h('span', { class: 'folder-tools' }, f.tools),
-    f.command ? h('span', { class: 'muted folder-line' }, 'Run it yourself with ', h('span', { class: 'mono' }, f.command)) : null,
+    f.command && f.commandMissing ? h('span', { class: 'err folder-line' }, 'Its ', h('span', { class: 'mono' }, f.command), ' command is missing here') : null,
+    f.command && !f.commandMissing ? h('span', { class: 'muted folder-line' }, 'Run it yourself with ', h('span', { class: 'mono' }, f.command),
+      f.canCommand ? h('button', { class: 'btn small quiet', style: 'margin-left:6px', title: `Remove the ${f.command} command from the shell on ${machineWord(f.machine)}`, onclick: () => setCommand(f, true) }, 'Remove') : null) : null,
     f.port ? h('span', { class: 'muted folder-line' }, `Its ${f.agentName} service listens on port `, h('span', { class: 'mono' }, String(f.port))) : null,
     f.error ? h('span', { class: 'err folder-line' }, f.error) : null,
     counts(f),
@@ -163,11 +165,20 @@ function folderCard(f) {
       f.canRun ? h('button', { class: 'btn small', onclick: () => newSessionDialog(f) }, 'New session…') : null,
       !f.signedIn ? h('button', { class: 'btn small primary', disabled: !f.local && !f.canRun, title: !f.local && !f.canRun ? `Needs hopsesh running on ${f.machine}` : '', onclick: () => signIn() }, f.error ? 'Sign in again' : 'Sign in') : null,
       h('button', { class: 'btn icon small', disabled: checking.has(f.profile), title: 'Check the sign-in again', 'aria-label': `Check sign-in of ${f.name} on ${f.machine} again`, onclick: () => check(f) }, icon(ICONS.refresh, 13)),
+      f.canCommand && (!f.command || f.commandMissing) ? h('button', { class: 'btn small', title: `Add a command that runs ${f.agentName} in this folder to the shell on ${machineWord(f.machine)}`, onclick: () => setCommand(f, false) }, f.commandMissing ? 'Add it again' : 'Add command') : null,
       !f.default ? h('button', { class: 'btn small', onclick: () => editDialog(f) }, 'Edit') : null,
       !f.default ? h('button', { class: 'btn small quiet forget', onclick: async () => {
         if (!await ask({ title: `Forget “${f.name}”?`, body: `hopsesh stops listing it${f.command ? ' and removes the ' + f.command + ' command' : ''}. The folder ${f.path} and its sign-in stay on ${machineWord(f.machine)}.`, ok: 'Forget' })) return;
         try { await api('ForgetAccount', f.profile, f.generation); await scan(); } catch (e) { fail(e); }
       } }, 'Forget') : null));
+}
+
+async function setCommand(f, remove) {
+  try {
+    const p = await api('SetAccountCommand', f.profile, f.generation, remove);
+    toast(remove ? `Removed ${f.command}` : `Added ${p.command}: run it in a new terminal`);
+    await scan();
+  } catch (e) { fail(e); }
 }
 
 async function check(f) {

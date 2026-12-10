@@ -6,8 +6,21 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+### Added
+
+- An account folder can get its `<agent>-<name>` shell command after it was made, or get it
+  back after it went missing (for example, after restoring a machine from a backup without
+  `~/.local/bin`): **Add command** on the folder's row, or `hopsesh accounts command
+  <profile-id>`, on this machine or one with hopsesh running; `--remove` removes it.
+  `hopsesh accounts add --command` adds it when a folder is made or adopted. The folder's
+  row, `hopsesh accounts list` and `hopsesh doctor` say when a recorded command is missing.
+
 ### Fixed
 
+- Moving account folders out of hopsesh's state folder now updates their shell commands,
+  which kept running the old folder.
+- Forgetting an account folder on another machine now removes its shell command there too,
+  when hopsesh there is reached.
 - A plan or continuation whose original can't be protected now says why (for example, the
   agent's hook isn't installed) instead of "no hopsesh on" a machine that has it.
 - A session folder that is a git repository without a remote shows as that, not as "not a

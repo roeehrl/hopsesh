@@ -53,13 +53,22 @@ func (a *App) ForgetAccount(id string, generation int) error {
 	if err := a.accountStore().Forget(id, generation); err != nil {
 		return err
 	}
-	// Its shell command goes with it (on this machine; its folder and sign-in stay).
+	// Its shell command goes with it (its folder and sign-in stay): here, or through
+	// hopsesh on its machine when that one is reached (otherwise it stays there).
 	endpoint, _ := a.LocalAccountEndpoint(context.Background())
-	if home, err := os.UserHomeDir(); err == nil {
-		for _, p := range ps {
-			if p.ID == id && p.Command != "" && p.Endpoint == endpoint {
+	home, _ := os.UserHomeDir()
+	for _, p := range ps {
+		if p.ID != id || p.Command == "" {
+			continue
+		}
+		if p.Endpoint == endpoint {
+			if home != "" {
 				removeShellCommand(home, p.Command)
 			}
+		} else if p.Machine != "" {
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			_, _ = a.machineAccountCommand(ctx, p, p.Command, true)
+			cancel()
 		}
 	}
 	return nil

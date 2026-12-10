@@ -44,6 +44,13 @@ func accountsCmd() *cobra.Command {
 			if p.Port != 0 {
 				status += fmt.Sprintf(" · its service on port %d", p.Port)
 			}
+			if p.Command != "" {
+				if r.app.CommandMissing(cmd.Context(), p) {
+					status += " · its " + p.Command + " command is missing: hopsesh accounts command " + p.ID
+				} else {
+					status += " · run it with " + p.Command
+				}
+			}
 			r.printf("%s  %s  %s  [%s]\n  %s\n  %s\n", p.ID, p.Agent, p.Name, strings.Join(p.Tags, ", "), p.Root, status)
 		}
 		return nil
@@ -83,7 +90,16 @@ func accountsCmd() *cobra.Command {
 		if machine == "" || machine == "local" || machine == app.LocalName() {
 			root = expandHome(root)
 		}
-		p, err := r.app.RegisterAccount(cmd.Context(), machine, agent.ID(args[0]), args[1], root, tags)
+		command, _ := cmd.Flags().GetBool("command")
+		var p agent.RuntimeProfile
+		if root == "" {
+			p, err = r.app.AddAccount(cmd.Context(), machine, agent.ID(args[0]), args[1], tags, app.AddAccountOptions{Command: command})
+		} else {
+			p, err = r.app.RegisterAccount(cmd.Context(), machine, agent.ID(args[0]), args[1], root, tags)
+			if err == nil && command {
+				p, err = r.app.SetAccountCommand(cmd.Context(), p.ID, p.Generation, false)
+			}
+		}
 		if err != nil {
 			return err
 		}
@@ -91,12 +107,56 @@ func accountsCmd() *cobra.Command {
 			return r.emitJSON(p)
 		}
 		r.printf("Registered %s (%s)\nSign in: hopsesh accounts login %s --run\n", p.Name, p.ID, p.ID)
+		if p.Command != "" {
+			r.printf("Run it with: %s\n", p.Command)
+		}
 		return nil
 	}}
 	add.Flags().String("root", "", "existing absolute vendor state root; omit to create an empty private local root")
 	add.Flags().String("machine", "", "machine hosting an existing root")
 	add.Flags().StringSlice("tag", nil, "account tags (repeat or comma separate)")
+	add.Flags().Bool("command", false, "also add the <agent>-<name> command to the shell on its machine (macOS and Linux)")
 	add.Flags().Bool("json", false, "output JSON")
+	command := &cobra.Command{Use: "command <profile-id>", Short: "Add (or add again) the <agent>-<name> shell command that runs a profile; --remove removes it", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+		r, err := newRun(cmd)
+		if err != nil {
+			return err
+		}
+		defer r.app.Catalog.Close()
+		ps, err := r.app.Accounts()
+		if err != nil {
+			return err
+		}
+		remove, _ := cmd.Flags().GetBool("remove")
+		for _, p := range ps {
+			if p.ID != args[0] {
+				continue
+			}
+			ctx, cancel := ctxTimeout(2)
+			defer cancel()
+			had := p.Command
+			p, err := r.app.SetAccountCommand(ctx, p.ID, p.Generation, remove)
+			if err != nil {
+				return err
+			}
+			if r.jsonOut {
+				return r.emitJSON(p)
+			}
+			if remove {
+				if had == "" {
+					r.printf("%s has no command\n", p.Name)
+				} else {
+					r.printf("Removed %s on %s\n", had, p.Machine)
+				}
+				return nil
+			}
+			r.printf("Added %s on %s: it runs %s in %s\n", p.Command, p.Machine, p.Agent, p.Root)
+			return nil
+		}
+		return fmt.Errorf("account not found")
+	}}
+	command.Flags().Bool("remove", false, "remove the command instead")
+	command.Flags().Bool("json", false, "output JSON")
 	edit := &cobra.Command{Use: "edit <profile-id>", Short: "Rename a profile and replace its tags", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		r, err := newRun(cmd)
 		if err != nil {
@@ -184,6 +244,6 @@ func accountsCmd() *cobra.Command {
 		return nil
 	}}
 	refresh.Flags().Bool("json", false, "output JSON")
-	root.AddCommand(list, scan, add, edit, forget, login, refresh)
+	root.AddCommand(list, scan, add, command, edit, forget, login, refresh)
 	return root
 }

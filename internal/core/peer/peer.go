@@ -168,6 +168,9 @@ type HelloReply struct {
 // FeatureRemoteDefault says a hopsesh answers MethodRemoteDefault.
 const FeatureRemoteDefault = "remote-control-default"
 
+// FeatureAccountCommand says a hopsesh answers MethodAccountCommand.
+const FeatureAccountCommand = "account-command"
+
 // AgentInfo is an agent on the peer.
 type AgentInfo struct {
 	ID      agent.ID `json:"id"`
@@ -466,6 +469,7 @@ const (
 	MethodLive            = "live"                   // whether sessions there are open, and working
 	MethodTools           = "tools"                  // the agents' tools there: CLI, desktop app, and their sign-ins
 	MethodAccountAdd      = "accounts/add"           // make a new account folder there
+	MethodAccountCommand  = "accounts/command"       // add or remove an account folder's shell command there (FeatureAccountCommand)
 	MethodOwners          = "owners"                 // hopsesh's records there of the accounts sessions ran under
 	MethodProtection      = "protection"             // the command, protection hooks and skill there
 	MethodProtectionSetUp = "protection/setup"       // install the hooks and the skill there
@@ -490,10 +494,24 @@ type AccountAdd struct {
 	Command bool     `json:"command,omitempty"` // add <agent>-<name> to the shell there
 }
 
+// AccountCommand asks hopsesh there to add (or remove) the shell command Name, which runs
+// the agent in the account folder Root there.
+type AccountCommand struct {
+	Agent  agent.ID `json:"agent"`
+	Root   string   `json:"root"`
+	Name   string   `json:"name"`
+	Remove bool     `json:"remove,omitempty"`
+}
+
+// AccountCommandReply is the command there afterwards ("" when removed).
+type AccountCommandReply struct {
+	Command string `json:"command"`
+}
+
 // LoginMethod reports whether the method needs hopsesh in the login session.
 func LoginMethod(m string) bool {
 	switch m {
-	case MethodTerminalOpen, MethodTerminalList, MethodTerminalClose, MethodAccounts, MethodLive, MethodTools, MethodAccountAdd, MethodOwners, MethodProtection, MethodProtectionSetUp, MethodRemoteDefault:
+	case MethodTerminalOpen, MethodTerminalList, MethodTerminalClose, MethodAccounts, MethodLive, MethodTools, MethodAccountAdd, MethodAccountCommand, MethodOwners, MethodProtection, MethodProtectionSetUp, MethodRemoteDefault:
 		return true
 	}
 	return false

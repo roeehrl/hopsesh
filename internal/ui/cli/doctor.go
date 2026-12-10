@@ -98,6 +98,17 @@ func doctorCmd() *cobra.Command {
 					}
 				}
 			}
+			// Account commands hopsesh added here (a restore can leave ~/.local/bin behind).
+			if ps, err := r.app.Accounts(); err == nil {
+				for _, p := range ps {
+					if p.Command == "" {
+						continue
+					}
+					if r.app.CommandMissing(ctx, p) {
+						add("this machine: "+p.Command+" command", false, "missing; hopsesh accounts command "+p.ID+" adds it again")
+					}
+				}
+			}
 			_, gitErr := exec.LookPath("git")
 			add("this machine: git", gitErr == nil, map[bool]string{true: "found", false: "not found (needed to match and clone repositories)"}[gitErr == nil])
 			add("this machine: repos folder", true, r.app.Cfg.ReposDir)

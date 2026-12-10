@@ -354,6 +354,29 @@ func unusedName(name string, taken map[string]bool) string {
 	}
 }
 
+// SetCommand records the shell command hopsesh added (or, "", removed) on the profile's
+// machine to run its agent in the profile's folder.
+func (s Store) SetCommand(id, command string, generation int) (agent.RuntimeProfile, error) {
+	var out agent.RuntimeProfile
+	err := s.Update(func(ps *[]agent.RuntimeProfile) error {
+		for i := range *ps {
+			p := &(*ps)[i]
+			if p.ID != id {
+				continue
+			}
+			if p.Generation != generation {
+				return errors.New("account changed; refresh and try again")
+			}
+			p.Command = command
+			p.Generation++
+			out = *p
+			return nil
+		}
+		return errors.New("account not found")
+	})
+	return out, err
+}
+
 // Relocate records that a profile's folder moved (hopsesh moved it): same profile, same
 // sign-in, another path.
 func (s Store) Relocate(id, from, to string) error {

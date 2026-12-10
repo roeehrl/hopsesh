@@ -20,6 +20,21 @@ exec hopsesh accounts edit $ACCOUNT_ID --name 'Another personal' --tag Personal,
 exec hopsesh accounts list --json
 stdout 'Another personal'
 ! stdout 'Second personal'
+# A folder made without a command gets one later, under its first name, and again after
+# it went; list and doctor say when it is missing.
+[!windows] exec hopsesh accounts command $ACCOUNT_ID
+[!windows] stdout 'Added claude-another-personal'
+[!windows] exists $HOME/.local/bin/claude-another-personal
+[!windows] rm $HOME/.local/bin/claude-another-personal
+[!windows] exec hopsesh accounts list
+[!windows] stdout 'claude-another-personal command is missing'
+[!windows] exec hopsesh doctor
+[!windows] stdout 'claude-another-personal command +missing'
+[!windows] exec hopsesh accounts command $ACCOUNT_ID
+[!windows] exists $HOME/.local/bin/claude-another-personal
+[!windows] exec hopsesh accounts command $ACCOUNT_ID --remove
+[!windows] stdout 'Removed claude-another-personal'
+[!windows] ! exists $HOME/.local/bin/claude-another-personal
 exec hopsesh pull 22222222-2222-4333-8444-555555555555 --target-profile $ACCOUNT_ID --yes --json
 stdout '"OtherAccount": true'
 stdout '"kind": "continue"'
