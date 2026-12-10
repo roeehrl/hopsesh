@@ -2,14 +2,17 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/roeehrl/hopsesh/internal/agents/all"
 	"github.com/roeehrl/hopsesh/internal/config"
+	"github.com/roeehrl/hopsesh/internal/core/peer"
 	"github.com/roeehrl/hopsesh/internal/testkit/thirdagent"
 	"github.com/roeehrl/hopsesh/sdk/agent"
 )
@@ -175,5 +178,160 @@ func TestAccountFolderOfMultiRootAgent(t *testing.T) {
 	toml, _ := os.ReadFile(filepath.Join(root, "config.toml"))
 	if !strings.Contains(string(toml), "light") || strings.Contains(string(toml), "key") {
 		t.Fatalf("config.toml: %s", toml)
+	}
+}
+
+// A folder made without a command, or one whose command went (a restore without
+// ~/.local/bin), gets it later, again, and loses it on request.
+func TestAccountCommandAddedLaterAndAgain(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no account commands on Windows")
+	}
+	a, home := accountsApp(t)
+	ctx := context.Background()
+	p, err := a.AddAccount(ctx, "", "claude", "De", nil, AddAccountOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.SetAccountCommand(ctx, p.ID, p.Generation+1, false); err == nil {
+		t.Fatal("a stale generation was accepted")
+	}
+	p, err = a.SetAccountCommand(ctx, p.ID, p.Generation, false)
+	cmd := filepath.Join(home, ".local", "bin", "claude-de")
+	b, _ := os.ReadFile(cmd)
+	if err != nil || p.Command != "claude-de" || !strings.Contains(string(b), "export CLAUDE_CONFIG_DIR='"+p.Root+"'") || !strings.Contains(string(b), commandMark) {
+		t.Fatalf("%+v %v\n%s", p, err, b)
+	}
+	if a.CommandMissing(ctx, p) {
+		t.Fatal("a command that is there reported missing")
+	}
+	os.Remove(cmd)
+	if !a.CommandMissing(ctx, p) {
+		t.Fatal("a missing command was not reported")
+	}
+	// Added again under the name it had, even after a rename.
+	if err := a.EditAccount(p.ID, "Germany", nil, p.Generation); err != nil {
+		t.Fatal(err)
+	}
+	p.Generation++
+	if p, err = a.SetAccountCommand(ctx, p.ID, p.Generation, false); err != nil || p.Command != "claude-de" {
+		t.Fatalf("%+v %v", p, err)
+	}
+	if _, err := os.Stat(cmd); err != nil {
+		t.Fatal("not added again")
+	}
+	if p, err = a.SetAccountCommand(ctx, p.ID, p.Generation, true); err != nil || p.Command != "" {
+		t.Fatalf("%+v %v", p, err)
+	}
+	if _, err := os.Stat(cmd); !os.IsNotExist(err) {
+		t.Fatal("not removed")
+	}
+	if a.CommandMissing(ctx, p) {
+		t.Fatal("no command recorded, yet reported missing")
+	}
+}
+
+// Adding or removing a command never touches one the user has of that name, and hopsesh
+// there takes only account command names (a request comes from another machine).
+func TestAccountCommandLeavesOthersAlone(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no account commands on Windows")
+	}
+	a, home := accountsApp(t)
+	ctx := context.Background()
+	p, err := a.AddAccount(ctx, "", "claude", "work", nil, AddAccountOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mine := filepath.Join(home, ".local", "bin", "claude-work")
+	os.MkdirAll(filepath.Dir(mine), 0o755)
+	os.WriteFile(mine, []byte("#!/bin/sh\necho mine\n"), 0o755)
+	if _, err := a.SetAccountCommand(ctx, p.ID, p.Generation, false); err == nil || !strings.Contains(err.Error(), "not hopsesh's") {
+		t.Fatalf("%v", err)
+	}
+	if _, err := a.localAccountCommand("claude", p.Root, "claude-work", true); err == nil {
+		t.Fatal("removed the user's command")
+	}
+	if b, _ := os.ReadFile(mine); string(b) != "#!/bin/sh\necho mine\n" {
+		t.Fatal("the user's command was changed")
+	}
+	for _, name := range []string{"../claude-x", "claude-x/y", "codex-work", "ls", "claude-X"} {
+		if _, err := a.localAccountCommand("claude", p.Root, name, false); err == nil {
+			t.Errorf("%q was accepted", name)
+		}
+	}
+	if _, err := a.localAccountCommand("claude", "relative/dir", "claude-rel", false); err == nil {
+		t.Error("a relative folder was accepted")
+	}
+	if _, err := a.localAccountCommand("claude", filepath.Join(home, "nowhere"), "claude-nowhere", false); err == nil {
+		t.Error("a folder that is not there was accepted")
+	}
+}
+
+// A folder moved out of the state folder keeps a working command: it runs the new path.
+func TestMovedAccountFolderCommandFollows(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no account commands on Windows")
+	}
+	a, home := accountsApp(t)
+	p, err := a.AddAccount(context.Background(), "", "claude", "Personal", nil, AddAccountOptions{Command: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := filepath.Join(a.StateDir, "profiles", p.ID, "claude")
+	os.MkdirAll(filepath.Dir(old), 0o700)
+	if err := os.Rename(p.Root, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.accountStore().Relocate(p.ID, p.Root, old); err != nil {
+		t.Fatal(err)
+	}
+	os.MkdirAll(p.Root, 0o700) // taken meanwhile: it moves to personal-2
+	done, err := a.MoveFolders()
+	if err != nil || len(done) != 1 || done[0].To == p.Root {
+		t.Fatalf("%+v %v", done, err)
+	}
+	b, _ := os.ReadFile(filepath.Join(home, ".local", "bin", "claude-personal"))
+	if !strings.Contains(string(b), "export CLAUDE_CONFIG_DIR='"+done[0].To+"'") {
+		t.Fatalf("the command still runs the old folder:\n%s", b)
+	}
+}
+
+// hopsesh in the login session there adds and removes an account command when this
+// machine asks, and says in hello that it can, so an older one is asked to update.
+func TestAccountCommandOverPeer(t *testing.T) {
+	if !peer.LoginMethod(peer.MethodAccountCommand) {
+		t.Fatal("not a login request")
+	}
+	if runtime.GOOS == "windows" {
+		t.Skip("no account commands on Windows")
+	}
+	a, home := accountsApp(t)
+	ctx := context.Background()
+	s := &peerSession{a: a}
+	if !slices.Contains(s.hello(ctx).Features, peer.FeatureAccountCommand) {
+		t.Fatal("hello does not offer account commands")
+	}
+	root := filepath.Join(home, ".hopsesh", "accounts", "codex", "box")
+	os.MkdirAll(root, 0o700)
+	call := func(req peer.AccountCommand) (peer.AccountCommandReply, error) {
+		b, _ := json.Marshal(req)
+		r, err := s.login(ctx, peer.MethodAccountCommand, b)
+		out, _ := r.(peer.AccountCommandReply)
+		return out, err
+	}
+	r, err := call(peer.AccountCommand{Agent: "codex", Root: root, Name: "codex-box"})
+	b, _ := os.ReadFile(filepath.Join(home, ".local", "bin", "codex-box"))
+	if err != nil || r.Command != "codex-box" || !strings.Contains(string(b), "export CODEX_HOME='"+root+"'") {
+		t.Fatalf("%+v %v\n%s", r, err, b)
+	}
+	if _, err := call(peer.AccountCommand{Agent: "codex", Root: root, Name: "../../.zshrc"}); err == nil {
+		t.Fatal("a path was taken as a command name")
+	}
+	if r, err := call(peer.AccountCommand{Agent: "codex", Root: root, Name: "codex-box", Remove: true}); err != nil || r.Command != "" {
+		t.Fatalf("%+v %v", r, err)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".local", "bin", "codex-box")); !os.IsNotExist(err) {
+		t.Fatal("not removed")
 	}
 }

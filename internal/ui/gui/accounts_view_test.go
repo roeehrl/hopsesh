@@ -128,4 +128,8 @@ func TestAccountsViewOpenCodeFolders(t *testing.T) {
 	if w.Name != "Work" || w.SignedIn || w.Default || w.Tools != "Terminal only (not signed in)" || w.Port != 49375 || d.Port != 0 {
 		t.Fatalf("Work folder: %+v", w)
 	}
+	// An added folder here can get a command; the default folder runs with opencode itself.
+	if !w.CanCommand || d.CanCommand || w.CommandMissing {
+		t.Fatalf("commands: work %+v, default %+v", w, d)
+	}
 }

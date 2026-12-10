@@ -153,7 +153,7 @@ func (s *peerSession) hello(ctx context.Context) peer.HelloReply {
 	m := s.a.localMachine(ctx)
 	defer m.Close()
 	r := peer.HelloReply{Protocol: peer.Protocol, Version: version.Version, Machine: m.Name, OS: m.Facts.OS, Arch: m.Facts.Arch, Receive: s.a.Cfg.Peer.Receive, Login: s.a.Login != nil, Agents: []peer.AgentInfo{},
-		Features: []string{peer.FeatureRemoteDefault}}
+		Features: []string{peer.FeatureRemoteDefault, peer.FeatureAccountCommand}}
 	r.Endpoint, _ = m.ReadIdentity(ctx)
 	for _, mod := range s.a.Modules() {
 		spec := mod.Spec()
@@ -218,6 +218,13 @@ func (s *peerSession) login(ctx context.Context, method string, params json.RawM
 		p, err := s.a.addLocalAccount(ctx, req.Agent, req.Name, nil, AddAccountOptions{Command: req.Command})
 		p.Tags = nil
 		return p, err
+	case peer.MethodAccountCommand:
+		var req peer.AccountCommand
+		if err := json.Unmarshal(params, &req); err != nil {
+			return nil, err
+		}
+		cmd, err := s.a.localAccountCommand(req.Agent, req.Root, req.Name, req.Remove)
+		return peer.AccountCommandReply{Command: cmd}, err
 	case peer.MethodTerminalClose:
 		var req peer.TerminalID
 		if err := json.Unmarshal(params, &req); err != nil {

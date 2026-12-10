@@ -36,7 +36,14 @@ sign-ins are not touched, and nothing is copied between machines.
   (`cli_auth_credentials_store`), so its sessions match their account exactly.
 - **Add the `claude-<name>` command** (on by default) adds a small command to `~/.local/bin`
   there that runs the agent in that folder, for using it outside hopsesh. Forgetting the
-  account removes it; a command of that name that hopsesh didn't add is never replaced.
+  account removes it (on another machine, when hopsesh there is reached); a command of that name that hopsesh didn't add is never replaced.
+  A folder without one (added without it, or adopted) gets it later with **Add command** on
+  its row, or `hopsesh accounts command <profile-id>`; `--remove` (or **Remove** next to the
+  command) takes it away again. If the command went missing, for example after restoring a
+  machine from a backup without `~/.local/bin`, the folder's row, `hopsesh accounts list` and
+  `hopsesh doctor` say so, and **Add it again** puts it back under the same name. Moving a
+  folder out of hopsesh's state folder updates its command. Commands are for macOS and
+  Linux; on another machine, hopsesh there needs to be 0.9.1 or newer.
 - Claude desktop always uses `~/.claude`, so sessions in an added folder open in a terminal.
 - An OpenCode folder holds its own `data`, `state` and `config` folders, and its background
   service gets a port of its own (two services can't share one); the folder's row shows it.
@@ -54,7 +61,7 @@ delete them; the Accounts screen offers to move them to `~/.hopsesh/accounts` (s
 sign-ins move with them).
 
 Folders that already exist can be adopted with `hopsesh accounts add <agent> <name> --root
-<path>`. Rename, tag and forget folders from the screen; forgetting leaves the folder and its
+<path>` (add `--command` for its command too). Rename, tag and forget folders from the screen; forgetting leaves the folder and its
 sign-in in place.
 
 ### Which account ran a session

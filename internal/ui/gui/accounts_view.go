@@ -111,17 +111,21 @@ type SignInDTO struct {
 
 // FolderDTO is a folder a tool keeps sessions in, on one machine.
 type FolderDTO struct {
-	Machine    string     `json:"machine"`
-	Local      bool       `json:"local"`
-	Profile    string     `json:"profile"`
-	Generation int        `json:"generation"`
-	Agent      agent.ID   `json:"agent"`
-	AgentName  string     `json:"agentName"`
-	Name       string     `json:"name"` // "default" or its own
-	Path       string     `json:"path"`
-	Default    bool       `json:"default"`
-	Tools      string     `json:"tools"`
-	Command    string     `json:"command,omitempty"`
+	Machine    string   `json:"machine"`
+	Local      bool     `json:"local"`
+	Profile    string   `json:"profile"`
+	Generation int      `json:"generation"`
+	Agent      agent.ID `json:"agent"`
+	AgentName  string   `json:"agentName"`
+	Name       string   `json:"name"` // "default" or its own
+	Path       string   `json:"path"`
+	Default    bool     `json:"default"`
+	Tools      string   `json:"tools"`
+	Command    string   `json:"command,omitempty"`
+	// CommandMissing: hopsesh added Command on this machine, and it is gone (a restore).
+	CommandMissing bool `json:"commandMissing,omitempty"`
+	// CanCommand: hopsesh can add or remove its command there (not on Windows; not the default).
+	CanCommand bool       `json:"canCommand,omitempty"`
 	Port       int        `json:"port,omitempty"` // its agent's background service's own port (OpenCode); 0 none
 	Counts     []CountDTO `json:"counts"`
 	Unrecorded int        `json:"unrecorded"`
@@ -408,6 +412,8 @@ func (a *App) AccountsView() (*AccountsViewDTO, error) {
 				if f.Tags == nil {
 					f.Tags = []string{}
 				}
+				f.CanCommand = !p.Default && (m.Local || m.Presence == app.PresenceLogin) && m.OS != "windows"
+				f.CommandMissing = m.Local && a.snapshot().CommandMissing(context.Background(), *p)
 				if !p.Default {
 					f.Name = p.Name
 				}
@@ -691,6 +697,16 @@ func (a *App) MoveAccountFolders() ([]app.FolderMove, error) {
 	moved, err := a.snapshot().MoveFolders()
 	a.emit(AccountEvent, map[string]string{})
 	return moved, err
+}
+
+// SetAccountCommand adds (again), or with remove removes, the shell command that runs an
+// account folder's agent in that folder, on its machine.
+func (a *App) SetAccountCommand(id string, generation int, remove bool) (agent.RuntimeProfile, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	p, err := a.snapshot().SetAccountCommand(ctx, id, generation, remove)
+	a.emit(AccountEvent, map[string]string{})
+	return p, err
 }
 
 // AddAccountFolder makes a new account folder on a machine, ready to sign in.

@@ -3,9 +3,11 @@
 # internal/devtools/skillcheck fail on any other undocumented flag, and on an entry here
 # whose flag is gone or that the skill now mentions.
 
+hopsesh accounts add --command  # user-only setup: account folders are the user's (rule 4)
 hopsesh accounts add --machine  # user-only setup: account folders are the user's (rule 4)
 hopsesh accounts add --root  # user-only setup
 hopsesh accounts add --tag  # user-only setup
+hopsesh accounts command --remove  # user-only setup
 hopsesh accounts edit --name  # user-only setup
 hopsesh accounts edit --tag  # user-only setup
 hopsesh accounts scan --machine  # account discovery; agents read accounts through ls
