@@ -29,6 +29,10 @@ All notable changes to this project are documented here. The format follows
   works: the tab ran the desktop app's own CLI (`opencode-cli`) and refused it as "not an
   agent's program". `hopsesh open` also checks the command before it opens a tab, so a
   refusal is reported instead of an empty tab.
+- The app no longer says `~/.local/bin` is not on your PATH (and offers to install the
+  `hopsesh` command again) after it added the PATH line itself: it read the login shell's
+  PATH once at start-up and kept it until restarted. It now reads it again after changing
+  your shell profile, and when a check is more than 30 seconds after the last read.
 
 ## [0.9.0] - 2026-11-15
 

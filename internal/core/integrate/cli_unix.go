@@ -54,6 +54,9 @@ func CheckCLI() CLIStatus {
 	if _, err := AppCLI(); err != nil {
 		st.CanInstall = err.Error()
 	}
+	// The app reads the login shell once; a check reads it again when that was a while ago,
+	// so a PATH line added since (by hopsesh, or the user) is seen without a restart.
+	freshLoginEnv(loginMaxAge)
 	st.DirOnPath = LoginPathHas(filepath.Dir(st.Path))
 	st.Resolves = LookLoginPath("hopsesh")
 	st.Profile = profileFile()
@@ -176,6 +179,7 @@ func AddToPath() (string, error) {
 	}
 	defer fh.Close()
 	_, err = fh.WriteString(block)
+	ForgetLoginEnv()
 	return f, err
 }
 
@@ -201,5 +205,7 @@ func RemovePathBlock() error {
 		end++
 	}
 	s = s[:start] + s[end:]
-	return os.WriteFile(f, []byte(s), 0o644)
+	err = os.WriteFile(f, []byte(s), 0o644)
+	ForgetLoginEnv()
+	return err
 }

@@ -62,3 +62,40 @@ func TestCheckCLIStates(t *testing.T) {
 		t.Fatal("a standalone copy is never removed by the app")
 	}
 }
+
+// The login shell's PATH is read once, but a PATH line added since (by hopsesh, or by the
+// user a while later) is seen without restarting the app.
+func TestCheckCLISeesAPathLineAddedSince(t *testing.T) {
+	if _, err := os.Stat("/bin/zsh"); err != nil {
+		t.Skip("no zsh")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if z, ok := os.LookupEnv("ZDOTDIR"); ok {
+		os.Unsetenv("ZDOTDIR")
+		t.Cleanup(func() { os.Setenv("ZDOTDIR", z) })
+	}
+	t.Setenv("SHELL", "/bin/zsh")
+	ForgetLoginEnv()
+	t.Cleanup(ForgetLoginEnv)
+	if CheckCLI().DirOnPath {
+		t.Skip("~/.local/bin of a new home is on the system PATH here")
+	}
+	if _, err := AddToPath(); err != nil {
+		t.Fatal(err)
+	}
+	if !CheckCLI().DirOnPath {
+		t.Fatal("the PATH line hopsesh added is not seen")
+	}
+	if err := RemovePathBlock(); err != nil {
+		t.Fatal(err)
+	}
+	// Changed by the user: seen once the PATH read before is old enough.
+	os.WriteFile(filepath.Join(home, ".zprofile"), []byte(`export PATH="$HOME/.local/bin:$PATH"`+"\n"), 0o644)
+	loginMu.Lock()
+	loginAt = loginAt.Add(-2 * loginMaxAge)
+	loginMu.Unlock()
+	if !CheckCLI().DirOnPath {
+		t.Fatal("a PATH line the user added is not seen")
+	}
+}

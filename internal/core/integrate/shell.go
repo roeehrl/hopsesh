@@ -25,7 +25,28 @@ var (
 	loginMu   sync.Mutex
 	loginVars map[string]string
 	loginDone bool
+	loginAt   time.Time // when loginVars was read
 )
+
+// loginMaxAge is how long a check of the login shell (CheckCLI) trusts the PATH read
+// before: the user, or hopsesh, may have changed the profile since.
+const loginMaxAge = 30 * time.Second
+
+// ForgetLoginEnv makes the next LoginEnv read the login shell again (its profile changed).
+func ForgetLoginEnv() {
+	loginMu.Lock()
+	defer loginMu.Unlock()
+	loginDone = false
+}
+
+// freshLoginEnv forgets a login environment read longer than maxAge ago.
+func freshLoginEnv(maxAge time.Duration) {
+	loginMu.Lock()
+	defer loginMu.Unlock()
+	if loginDone && time.Since(loginAt) > maxAge {
+		loginDone = false
+	}
+}
 
 func loginShell() string {
 	if sh := os.Getenv("SHELL"); sh != "" {
@@ -54,7 +75,7 @@ func LoginEnv() map[string]string {
 	if loginDone {
 		return loginVars
 	}
-	loginDone = true
+	loginDone, loginAt = true, time.Now()
 	loginVars = map[string]string{}
 	if runtime.GOOS == "windows" {
 		return loginVars // programs inherit the user's environment there; see loginPATH
