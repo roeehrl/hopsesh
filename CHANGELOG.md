@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+## [0.9.1] - 2026-12-10
+
+An account folder can get its shell command (`claude-work`) after it was made, or get it back
+after it went missing, on this machine or another. Fixes opening OpenCode sessions on a Mac
+whose OpenCode desktop app runs the service, a false "not on your PATH" in the app, and two
+misleading lines in plans.
+
 ### Added
 
 - An account folder can get its `<agent>-<name>` shell command after it was made, or get it
@@ -1319,6 +1326,7 @@ is refused and set aside (the app offers this), and machines are added again.
 - The terminal UI no longer carries out a plan you pressed `y` on while a changed one was
   still being worked out.
 
+[0.9.1]: https://github.com/roeehrl/hopsesh/releases/tag/v0.9.1
 [0.9.0]: https://github.com/roeehrl/hopsesh/releases/tag/v0.9.0
 [0.8.0]: https://github.com/roeehrl/hopsesh/releases/tag/v0.8.0
 [0.7.0]: https://github.com/roeehrl/hopsesh/releases/tag/v0.7.0
