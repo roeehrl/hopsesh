@@ -62,11 +62,15 @@ repository **variable** `HOPSESH_RELEASE_PUBKEY` (one line; CI embeds it in the 
 Windows binaries). Rotating the key means changing all four; copies that embed the old key
 must then be reinstalled by hand.
 
-**Signing identity.** A "Developer ID Application" certificate in the login keychain
-(`security find-identity -v -p codesigning`).
+**Signing identity.** The "Developer ID Application: Codonic Dev LLC (J9WSQUD2PU)"
+certificate in the login keychain (`security find-identity -v -p codesigning`). hopsesh's macOS
+releases are signed by that team since 0.9.1 (earlier ones by MKNM96EU7J, which is gone). An
+installed copy replaces itself only with one signed by its own team, so `release-sign.sh`
+refuses another team's identity, and checks the team of everything it signs. Changing the
+team again means every installed Mac copy must be reinstalled by hand.
 
-**Notarization.** An App Store Connect API key (Developer role), stored once as a keychain
-profile:
+**Notarization.** An App Store Connect team API key (Developer role is enough; currently
+"Codonic release scripts"), stored once as a keychain profile:
 
 ```sh
 xcrun notarytool store-credentials hopsesh-notary \

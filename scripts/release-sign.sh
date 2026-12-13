@@ -13,7 +13,10 @@
 #    the new files to the draft. Publishing stays a separate, manual step.
 #
 # Environment:
-#   SIGN_IDENTITY             default: the first "Developer ID Application" identity
+#   SIGN_IDENTITY             default: the "Developer ID Application" identity of TEAM
+#   TEAM                      default: J9WSQUD2PU (Codonic Dev LLC), the team hopsesh's macOS
+#                             releases are signed by; an installed copy updates only to one
+#                             signed by its own team, so a release under another team is refused
 #   NOTARY_PROFILE            default: hopsesh-notary (xcrun notarytool store-credentials)
 #   HOPSESH_RELEASE_KEY_FILE  default: ~/.hopsesh-release/hopsesh-release.pem
 #   DRY_RUN=1                 build, sign and check everything, but skip notarization
@@ -37,8 +40,17 @@ for c in gh git go openssl xcrun codesign shasum ditto; do
   command -v "$c" >/dev/null || die "$c is required"
 done
 [ -r "$KEY" ] || die "release key not found at $KEY"
-SIGN_IDENTITY="${SIGN_IDENTITY:-$(security find-identity -v -p codesigning | awk -F'"' '/Developer ID Application/{print $2; exit}')}"
-[ -n "$SIGN_IDENTITY" ] || die "no Developer ID Application identity in the keychain"
+TEAM="${TEAM:-J9WSQUD2PU}"
+SIGN_IDENTITY="${SIGN_IDENTITY:-$(security find-identity -v -p codesigning | awk -F'"' -v t="($TEAM)" '/Developer ID Application/ && index($2, t){print $2; exit}')}"
+[ -n "$SIGN_IDENTITY" ] || die "no Developer ID Application identity of team $TEAM in the keychain"
+case "$SIGN_IDENTITY" in
+  *"($TEAM)") ;;
+  *) die "$SIGN_IDENTITY is not of team $TEAM: installed copies would refuse to update to this release" ;;
+esac
+# signed_by_team fails unless a signed file or app is of TEAM.
+signed_by_team() {
+  codesign -dv "$1" 2>&1 | grep -qx "TeamIdentifier=$TEAM" || die "$(basename "$1") is not signed by team $TEAM"
+}
 if [ -z "$DRY_RUN" ]; then
   xcrun notarytool history --keychain-profile "$NOTARY_PROFILE" >/dev/null 2>&1 \
     || die "notary profile '$NOTARY_PROFILE' does not work; create it with: xcrun notarytool store-credentials $NOTARY_PROFILE --key <AuthKey.p8> --key-id <id> --issuer <issuer-id>"
@@ -118,6 +130,7 @@ for arch in amd64 arm64; do
   (cd "$WORK/src" && CGO_ENABLED=0 GOOS=darwin GOARCH="$arch" go build -trimpath -ldflags "$LDFLAGS" -o "$dir/hopsesh" ./cmd/hopsesh)
   codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" "$dir/hopsesh"
   codesign --verify --strict "$dir/hopsesh"
+  signed_by_team "$dir/hopsesh"
   ditto -c -k --keepParent "$dir/hopsesh" "$WORK/notarize_$arch.zip"
   notarize "$WORK/notarize_$arch.zip"
   cp "$WORK/src/LICENSE" "$WORK/src/README.md" "$WORK/src/CHANGELOG.md" "$dir/"
@@ -130,6 +143,7 @@ APP_NOTARY=""
 [ -z "$DRY_RUN" ] && APP_NOTARY="$NOTARY_PROFILE"
 (cd "$WORK/src" && env VERSION="$VERSION" COMMIT="$COMMIT" DATE="$DATE" SIGN_IDENTITY="$SIGN_IDENTITY" \
   HOPSESH_RELEASE_PUBKEY="$PUBKEY" OUT="$WORK/app" NOTARY_PROFILE="$APP_NOTARY" scripts/build-macos-app.sh)
+signed_by_team "$WORK/app/hopsesh.app"
 cp "$WORK"/app/*.dmg "$WORK/out/"
 # A versionless copy, so .../releases/latest/download/hopsesh-macos-universal.dmg always
 # serves the newest app (for download links on web pages).
