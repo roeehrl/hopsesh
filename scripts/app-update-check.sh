@@ -34,7 +34,7 @@ HOME="$work/home" HOPSESH_CONFIG_DIR="$work/config" HOPSESH_STATE_DIR="$work/sta
 echo "==> the app in its place is $latest, signed and accepted by macOS"
 "$cli" version | grep -q "hopsesh ${latest#v} " || fail "after the update: $("$cli" version)"
 codesign --verify --deep --strict "$work/Applications/hopsesh.app" || fail "the new app's signature does not verify"
-codesign -dv "$work/Applications/hopsesh.app" 2>&1 | grep -q "TeamIdentifier=MKNM96EU7J" || fail "the new app is not signed by the release team"
+codesign -dv "$work/Applications/hopsesh.app" 2>&1 | grep -q "TeamIdentifier=${TEAM:-J9WSQUD2PU}" || fail "the new app is not signed by the release team (${TEAM:-J9WSQUD2PU}, Codonic Dev LLC)"
 spctl --assess --type execute "$work/Applications/hopsesh.app" || fail "macOS does not accept the new app"
 for f in "$work/Applications"/* "$work/Applications"/.[!.]*; do
   if [ -e "$f" ] && [ "$f" != "$work/Applications/hopsesh.app" ]; then fail "the update left $f beside the app"; fi

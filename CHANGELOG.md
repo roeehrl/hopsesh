@@ -13,6 +13,13 @@ after it went missing, on this machine or another. Fixes opening OpenCode sessio
 whose OpenCode desktop app runs the service, a false "not on your PATH" in the app, and two
 misleading lines in plans.
 
+**Upgrading on macOS:** from 0.9.1 the macOS app and command are signed by Codonic Dev LLC
+(team J9WSQUD2PU). A 0.9.0 or older copy on a Mac updates only to a release signed by its own
+team, so it refuses this one ("signed by team "J9WSQUD2PU", not "MKNM96EU7J""): install 0.9.1
+by hand once, from [the disk image](https://github.com/roeehrl/hopsesh/releases/latest/download/hopsesh-macos-universal.dmg),
+`brew upgrade hopsesh`, or `scripts/install.sh`. Updates work as before from then on. Linux
+and Windows are not affected.
+
 ### Added
 
 - An account folder can get its `<agent>-<name>` shell command after it was made, or get it
