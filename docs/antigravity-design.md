@@ -1,0 +1,384 @@
+# Plan: first-class Google Antigravity support in hopsesh
+
+**Status: proposed.** Nothing is built yet. Implementation starts once the decisions in §0 are
+answered.
+
+Baseline: hopsesh `main` @ 15cef7d (0.9.1). On the machine the plan was written on:
+- Antigravity CLI `agy` 1.5.30 (`~/.local/bin/agy`, Go, arm64);
+- the Antigravity desktop app 2.40.0 (`/Applications/Antigravity.app`, `com.google.antigravity`).
+
+The facts in §2 come from a read-only investigation of that machine on 2026-12-14. One `agy`
+conversation existed; the desktop app had none. Facts marked **UNVERIFIED** are inferred from
+the binary's strings, its built-in documentation or its changelog, and are checked in the sandbox
+(§7) before the PR that depends on them merges.
+
+---
+
+## 0. Decisions needed from you
+
+Each has a recommendation.
+
+| # | Decision | Recommendation |
+|---|---|---|
+| D1 | **Surfaces.** The CLI (`~/.gemini/antigravity-cli/`) and the desktop app (`~/.gemini/antigravity/`) keep separate conversation stores in the same format, and neither shows the other's conversations. `agy`'s own import from the app *moves* a conversation and deletes the source. Should hopsesh treat them as one agent with two stores, and resume app conversations in the app? | One agent, `antigravity`, listing both stores with a Kind per surface. Resume CLI conversations with `agy -r <id>`. Resume app conversations in the app if an `antigravity://` link that opens a conversation is confirmed in the sandbox; otherwise "Open Antigravity" plus the conversation's title. Never use `agy`'s import, because it deletes the source. |
+| D2 | **Schema.** The steps are protobuf blobs. `agy` embeds Google's 410 `.proto` descriptors, which give every field name. Shipping those descriptors (extracted from a proprietary binary) in hopsesh is a licensing risk. Instead, hopsesh can carry its own partial schema: the field numbers it reads and rewrites, with every other byte kept as is. | hopsesh's own partial schema (`protowire`, about 60 fields), unknown fields preserved byte for byte. The extracted descriptors are used only by a developer tool that checks the partial schema against each new `agy` release (the drift check). They are never committed. |
+| D3 | **Writing conversation files.** Antigravity has no import or export command or API. A move or a continue-into-Antigravity can only work by writing files into the target's store: a new `conversations/<id>.db`, `brain/<id>/` and `annotations/<id>.pbtxt`. The summaries index (`conversation_summaries.db`) is a cache that `agy` rebuilds from the `.db` files at startup. | Write only new files for a conversation id that is not on the target. Refuse when that id's presence lock is held. Never write `conversation_summaries.db`, `jetbox_summaries_proto.pb`, `history.jsonl` or `cache/last_conversations.json`. Accept that the title shows as "(untitled)" until `agy` rebuilds its index, unless the sandbox shows that an annotation title or a rebuild fixes it (§7, V3). |
+| D4 | **Continue from Claude Code, Codex or OpenCode into Antigravity.** Gemini models need a thought signature on every function call in the history. hopsesh cannot produce one, so a converted history cannot contain native tool calls. | Write a new Antigravity conversation in which earlier tool calls and their results become text in the assistant's turns. This is the same loss Codex already has for foreign tool calls. This ships only if the sandbox shows that `agy -r` resumes such a conversation and the model answers (V5). Otherwise fall back to a new conversation seeded with hopsesh's transfer document (`agy -i "<prompt>"`, the document in the conversation's `brain/` folder). |
+| D5 | **Live detection.** A running conversation holds an exclusive `flock` on `presence/<id>.lock`. A non-blocking probe that takes the lock and releases it at once could, in a window of microseconds, make an `agy` that is starting that conversation fail. | Look for an open handle on the lock file first (`lsof` on macOS and Linux; on Windows, opening the file without sharing). Use the momentary `flock` probe only where that is unavailable. Treat "can't tell" as live for writes, and as "maybe live" in listings. |
+| D6 | **Accounts and profiles.** Sign-in lives in the macOS keychain (go-keyring), per macOS user, not per data folder. A second data folder (`agy --gemini_dir`) may therefore share the sign-in (UNVERIFIED). | Ship one account, with no profiles, in this round. Add profiles in an optional PR 9 only if the sandbox shows that a second `--gemini_dir` keeps its own sign-in (V7). The account probe reports only "signed in" or "not signed in", from `agy usage` if it prints no secrets (V8), else not at all. |
+| D7 | **Protection hooks.** Antigravity reads hooks from `~/.gemini/config/hooks.json`, a map from a hook-set name to its events, shared by the CLI and the app. The other option is a plugin under `~/.gemini/config/plugins/hopsesh/`, which needs `config.json`'s `plugins.hopsesh.enabled` set. | One `"hopsesh"` entry in `hooks.json`. hopsesh adds, updates and removes only that key and leaves the others as they are, as it does with Claude's `settings.json`. User hooks fail open, so hopsesh's hook blocks by printing `{"decision":"deny"}` and exiting 0. It also returns `allow` for the user's hopsesh allow-rules. |
+| D8 | **Test fixtures.** Most fixtures can be built by hopsesh's own encoder. Checking that `agy` really resumes a written conversation needs real `agy` runs in a sandbox (`--gemini_dir` in the scratchpad), and each run is a model turn on your Google account (a few short prompts, under 20 turns in total). An app-conversation sample needs one turn in the desktop app. | Yes to sandbox `agy` runs with short prompts. For the app sample, you run one short turn in the app and hopsesh copies the files into the scratchpad. No real conversation of yours is committed; committed fixtures are synthesized or scrubbed sandbox ones. |
+| D9 | **Version range.** The format changes between releases: `step_format`, a legacy `.pb` store, a "DB trajectory V2" switch, and new step types (the changelog notes "unknown step type" errors when older conversations are resumed). | Support `agy` 1.5.x and the app 2.40.x only, with conversation DB `user_version` 1 and `step_format` 0. Anything else is listed with an "unsupported version" note and never moved or written. Each new release widens the range after the drift check passes. |
+| D10 | **Stability.** | Ship as `Experimental`. Move to `Stable` after two green weeks of the nightly real-agent job and a pass of the manual checklist (§7.4), as for OpenCode. |
+| D11 | **Antigravity's own cloud** (`agy --remote-agent`, remote projects). | Not in this round: no hand-off into it and no listing of remote agents. |
+
+---
+
+## 1. Summary and parity table
+
+**Summary.** Antigravity keeps **one SQLite file per conversation**, so it fits hopsesh's
+file-bundle model better than OpenCode's shared database did. The infrastructure built for
+OpenCode is reused: N agents in the app, CLI, TUI and GUI; the read-only SQL host; virtual bundle
+files; session stamps; the vendor-session journal. The new work:
+
+1. **A protobuf layer** (`agents/antigravity/pb`). It covers decode, encode and path rewrite over
+   hopsesh's partial schema (D2) and keeps unknown fields byte for byte. It is the riskiest part
+   and the one the drift check watches.
+2. **The module `agents/antigravity`**:
+   - **Listing** reads the summaries cache, plus each `.db` that is missing from it.
+   - **Moves** carry a consistent snapshot of the `.db`, the conversation's `brain/` folder and its
+     annotations.
+   - **Writing** creates only new files, never an open one (D3).
+   - **Resume** uses `agy -r`.
+   - **Protection** is a `hooks.json` entry (D7).
+3. **Cross-agent conversion** (§4): an Antigravity → IR reader, and a writer from IR into a new
+   Antigravity conversation (D4).
+
+**Parity table.** "Full" means the same as the best of Claude Code, Codex and OpenCode. "Partial"
+means it works with a stated loss. "N/P" means not possible; "✗" means intentionally not done.
+
+| hopsesh capability | Claude / Codex / OpenCode | Antigravity (planned) | Why / how |
+|---|---|---|---|
+| List sessions (local + remote) | Full | **Full** | `conversation_summaries.db` (title, preview, workspace, status, parent), plus a decode of `trajectory_metadata_blob` for any `.db` missing from it. Subagent conversations (`parent_conversation_id`, `nesting_depth > 0`) are counted, not listed. Remote: read the summaries DB with `sqlite3`, else `python3 -I`; the `.db` files are only copied for a move. |
+| Preview / last prompt / title | Full | **Full** | Decoded `USER_INPUT` and `PLANNER_RESPONSE` steps. The title comes from the summaries DB, else the annotation, else Untitled. The typed prompt is extracted from the wrapper Antigravity adds around it (V2). |
+| Rename | Full | **Partial** | `annotations/<id>.pbtxt` `title:"…"`, the user-title mechanism. Written only while the conversation is not live. Whether `agy` shows it before its next rebuild: V3. |
+| Live / busy detection | Full | **Full** | The presence lock (D5), plus the summaries `status`/`not_fully_idle` columns. |
+| Stop | Partial–Full | **Partial** | Only an `agy` that hopsesh started (an owned tab). The app's language server is never signalled. |
+| Move to another machine | Full | **Full** | Snapshot `.db` (§3.3), `brain/<id>/`, the annotation, and child subagent conversations. Paths rewritten (§3.5). Not carried: the summaries row (rebuilt by `agy`), `history.jsonl`, `--continue`'s last-conversation entry, and a custom project's `config/projects/<id>.json` (the conversation is moved to `default-cli-project` when the project is unknown on the target). |
+| Path rewrite | Full | **Full** | Protobuf-aware (§3.5): workspace `file://` URIs, `dynamic_workspace_uris`, terminal `cwd`, `full_output_uri` into `brain/`, path-valued tool arguments, `skills_paths`, permission grants, git roots. The JSON transcript files in `brain/` are rewritten with the existing JSON rewriter. |
+| Repo / worktree setup | Full | **Full** | Generic core. Subagent worktrees live in `brain/<id>/.system_generated/worktrees` and are not set up again on the target. |
+| Change dir in place (`cd`) | Full | **Partial** | Rewrite the workspace URIs of an idle conversation (journaled, with undo). There is no in-session `/cd`; the hint says "resume with `--add-dir`". |
+| Resume / continue command | Full | **Full** | `agy -r <id>` in the workspace folder; for app conversations, see D1. |
+| Fork on resume | Full / Partial | **Partial** | `agy` has no fork flag. hopsesh forks by copying the conversation under a new id (and new child ids), recorded in its lineage sidecar. `agy` sees an unrelated conversation. |
+| Protection (stale-copy guard) | Full / Partial | **Full** | `hooks.json` `"hopsesh"` entry (D7): `PreToolUse` denies tool calls in a stale copy; `SessionStart` and `PreInvocation` add the notice. |
+| Skill install | Full | **Full (no extra install)** | Antigravity already reads `~/.agents/skills`, and hopsesh's skill was loaded on the investigated machine. |
+| Allow-rules for hopsesh commands | Full | **Full** | The same hook returns `allow` or `ask` for `run_command` calls that match the user's rules. |
+| Accounts / multiple profiles | Full / Partial | **✗ in this round** | D6. |
+| Account probe | Full / Partial | **Partial** | D6. |
+| Capacity / usage | Full | **Full (context) / Partial (plan)** | Model from `gen_metadata.chat_model.response_model`. Window from a table of Gemini models in the module (refreshed by the drift check). Usage from `CortexStepMetadata.model_usage`. Plan from `agy usage` only if V8 passes. |
+| Desktop app awareness | Full / Partial | **Partial** | Detect `/Applications/Antigravity.app` (macOS) and its install folders on Windows and Linux; list its store (D1). |
+| Lineage / forks / undo | Full | **Full** | Lineage sidecar in hopsesh's state (as for OpenCode). Undo deletes the files hopsesh wrote, guarded by a stamp (the `.db`'s `max(idx)` and its WAL size), so work done since is never deleted. |
+| Cloud hand-off from Antigravity | Full | **Full (to Claude / Codex clouds)** | Reader → IR → the existing cloud drivers. |
+| Antigravity's own cloud | — | **✗** | D11. |
+| Continue Claude/Codex/OpenCode → Antigravity | Full | **Partial** | D4: tool calls become text. |
+| Continue Antigravity → Claude/Codex/OpenCode | — | **Full** | The reader lifts steps to IR (§4). |
+| Return into an existing Antigravity conversation | Full / Partial | **✗ in this round** | Appending steps to an existing conversation DB is the riskiest write. A return creates a new linked conversation, as OpenCode's does. |
+| Peer push | Full | **Full** | Bundle files are ordinary files once snapshotted. |
+| GUI / TUI / CLI / client API | Full | **Full** | Agent `antigravity`, short name `agy` accepted in commands (`--in agy`). |
+
+---
+
+## 2. Antigravity facts the design relies on
+
+### 2.1 Folders
+
+All under `~/.gemini/` (moved by `HOME`, or by `agy`'s hidden `--gemini_dir=<abs>` flag):
+
+| Folder | Owner | Holds |
+|---|---|---|
+| `antigravity-cli/` | `agy` | Conversations, `brain/`, `annotations/`, `presence/`, the summaries cache, `history.jsonl`, `cache/`, `settings.json` (`trustedWorkspaces`), logs |
+| `antigravity/` | Desktop app (its language server runs with `--app_data_dir antigravity`) | The same layout; also `daemon/hub_<port>.json`, which holds a CSRF token and is never read |
+| `antigravity-ide/` | The IDE (not installed here) | The same layout (from the built-in docs; treated as a third store when present) |
+| `config/` | Shared by all | `projects/<id>.json`, `config.json`, `hooks.json`, `mcp_config.json`, `plugins/`, global rules |
+
+`~/.gemini/antigravity-unified-session` is a sign-in flag file. It is never read or copied.
+`~/Library/Application Support/Antigravity/` holds only Chromium profile state and is never read.
+
+### 2.2 One conversation
+
+- **`conversations/<id>.db`**: SQLite in WAL mode, `user_version` 1. `<id>` is the `cascade_id`.
+
+  | Table | Content |
+  |---|---|
+  | `trajectory_meta` | ids, `trajectory_type` (4 = cascade), `source` (17 CLI, 18 app, 16 subagent) |
+  | `steps` | `idx`, `step_type`, `status`, `has_subtrajectory`, `step_format`; `step_payload` is a full `gemini_coder.Step`; `metadata`, `error_details`, `permissions`, `task_details` and `render_info` are separate copies of parts of it |
+  | `gen_metadata` | One row per model call: model name and usage |
+  | `executor_metadata` | One row per turn: config, `dynamic_workspace_uris` |
+  | `parent_references` | Subagent parents |
+  | `trajectory_metadata_blob` | Row `main`: workspaces, project id, created time, root and parent ids |
+  | `battle_mode_infos` | Side-by-side model runs |
+
+- **`brain/<id>/`**:
+  - `.system_generated/steps/<n>/output.txt` holds full tool outputs, referenced from the DB by
+    absolute `file://` URI.
+  - `logs/transcript.jsonl` and `transcript_full.jsonl` (plus chunked copies) are a plain JSON
+    transcript; the first is the hooks' `transcriptPath`.
+  - `scratch/` and agent artifacts.
+- **`annotations/<id>.pbtxt`**: text-proto title, tags, archived and pinned state.
+- **`presence/<id>.lock`**: held with an exclusive `flock` while a process has the conversation open.
+
+### 2.3 Index and resume
+
+- `agy conversations list` scans `conversations/*.db`, takes titles from
+  `conversation_summaries.db` and status from the presence locks. With only a `.db` copied in, it
+  lists the conversation as `(untitled)`.
+- At startup `agy` reconciles the summaries cache with the `.db` files (restores, re-caches,
+  prunes).
+- `agy -r <id>` looks the conversation up by its `.db` (**UNVERIFIED** that the `.db` alone is
+  enough: V1).
+- **Every `agy` start writes:** even `agy conversations list` starts a language server, writes a
+  log and updates the summaries cache. hopsesh therefore never runs `agy` to read; it reads files.
+  It runs `agy` only for `--version` and to resume.
+
+### 2.4 Hooks, rules, skills
+
+- **Hooks:** a `hooks.json` map `{ "<set>": { "enabled": true, "PreToolUse": [{ "matcher": "<regex>",
+  "hooks": [{ "type": "command", "command": "…", "timeout": 30 }] }], "SessionStart": […],
+  "PreInvocation": […], "Stop": […] } }`.
+  - Input is camelCase JSON: `conversationId`, `workspacePaths`, `transcriptPath`, `cwd`,
+    `toolCall{name,args}`, `hookEventName`.
+  - Output is strict protojson: `{"decision":"allow|deny|ask|force_ask","reason":…}`.
+  - User and workspace hooks fail open.
+  - Tool names are lowercase (`run_command`, `read_file`, `write_to_file`, …).
+- **Rules:** `GEMINI.md` / `AGENTS.md` from cwd up to the repo root; `.agents/rules/`;
+  `~/.gemini/GEMINI.md`.
+- **Skills:** `SKILL.md` folders in `.agents/skills/`, `~/.gemini/…/skills` and `~/.agents/skills`.
+
+### 2.5 Versions
+
+- `agy --version` prints `1.5.30`; `agy update` self-updates.
+- The app version is in `Info.plist` (`CFBundleShortVersionString`); the app updates with
+  electron-updater.
+- Format signals:
+  - the conversation DB's `user_version`;
+  - the summaries DB's `user_version` (3);
+  - `steps.step_format`;
+  - `CortexStepMetadata.step_generation_version`.
+
+---
+
+## 3. Architecture
+
+### 3.1 Package `agents/antigravity`
+
+It mirrors `agents/opencode`:
+
+| File | Content |
+|---|---|
+| `spec.go`, `antigravity.go`, `paths.go` | Spec, stores, detection |
+| `pb/` | The partial schema, decoder, encoder and rewriter (D2) |
+| `store.go` | Snapshot reads and gated writes |
+| `summary.go`, `preview.go`, `titles.go` | Listing, preview, rename |
+| `live.go` | Presence probe (D5) |
+| `capacity.go` | Gemini model table and usage |
+| `move.go` | Bundle, PlanMove, Verify |
+| `resume.go` | `agy -r` and the app link |
+| `fork.go` | Copy under new ids |
+| `hooks.go`, `integrate.go` | `hooks.json` entry |
+| `reader.go`, `writer.go` | IR conversion |
+| `sanitize.go` | Secret rules for Gemini keys (`AIza…`) |
+| `testdata/` | Fixtures |
+
+The agent id is `antigravity`, with the CLI alias `agy`. It registers in `agents/all`.
+
+### 3.2 Stores and detection
+
+- A store is `(geminiDir, appDir)`:
+  - `geminiDir` is `~/.gemini`, or `HOPSESH_ANTIGRAVITY_GEMINI_DIR` for tests;
+  - `appDir` is one of `antigravity-cli`, `antigravity`, `antigravity-ide`.
+- **Installed** means `agy` was found on PATH or in `~/.local/bin`, or the desktop app was found.
+- **Unsupported** stores are listed with a note and are read-only: a conversation DB
+  `user_version` other than 1, or any step with `step_format` ≠ 0 (D9).
+
+### 3.3 Reading safely
+
+- **Local reads** use hopsesh's read-only SQL host on the `.db`:
+  - SQLite's own WAL handling gives a consistent read without copying;
+  - the host opens with `mode=ro`, never `immutable`, because the WAL is live.
+- **Snapshots for a move:** `VACUUM INTO` a file in hopsesh's staging folder. The snapshot is a
+  single self-contained file without a WAL, and the live DB is not touched.
+- **Remote:**
+  - listing reads the remote summaries DB through the existing remote SQL tiers;
+  - a move snapshots on the remote with `sqlite3 '.backup'`, else `python3 -I` using the sqlite3
+    backup API, and then copies the snapshot.
+
+### 3.4 Writing
+
+All writes are gated:
+1. The target id has no `.db` (otherwise it's a conflict, handled the way the core already handles
+   one).
+2. Its presence lock is not held (D5).
+
+Then:
+1. The `.db` is written to a temporary name in `conversations/`, then `fsync`ed and renamed. `agy`
+   only picks up `*.db`.
+2. `brain/` and the annotation are written before the `.db` appears, so `agy` never sees a
+   conversation without its outputs.
+
+Undo removes the three, guarded by the stamp (`max(steps.idx)`, file size, mtime). Nothing else in
+the store is written.
+
+### 3.5 Path rewrite (`pb.Rewrite`)
+
+- The partial schema marks each path-carrying string field as one of:
+  - `file://` URI;
+  - absolute path;
+  - JSON (tool `arguments_json`, rewritten with the existing JSON rewriter).
+- `pb.Rewrite` walks the message tree:
+  - it only descends into fields known to be messages;
+  - it re-encodes lengths;
+  - it copies unknown fields as they are.
+- The denormalized columns (`steps.metadata` and the others that duplicate parts of
+  `step_payload`) are re-derived from the rewritten payload, never rewritten separately.
+- A round-trip test checks that decode → encode with no rewrite gives identical bytes for every
+  fixture.
+
+---
+
+## 4. Cross-agent conversion
+
+**Reader (Antigravity → IR):**
+
+| Antigravity step | IR |
+|---|---|
+| `USER_INPUT` | User message (the typed text, without Antigravity's wrapper) |
+| `PLANNER_RESPONSE` | Assistant message. `thinking` → reasoning (kept only for same-vendor targets, as today); `tool_calls` → tool calls |
+| `GENERIC`, `RUN_COMMAND`, `VIEW_FILE`, `FILE_CHANGE`, `CODE_ACTION`, `WRITE_TO_FILE`, `MCP_TOOL` | Tool results. The full output comes from `brain/…/output.txt` when it is truncated in the DB |
+| `CHECKPOINT`, `CONVERSATION_HISTORY`, `SYSTEM_MESSAGE`, `CONFIG`, `DIRECTORY_RULES`, `BRAIN_UPDATE` | Skipped, with a count in the projection |
+| `INVOKE_SUBAGENT` | A subagent note with the child's final result |
+
+**Writer (IR → Antigravity), D4:**
+- It builds a new conversation from hopsesh's encoder:
+  - `trajectory_meta` with source 17;
+  - `trajectory_metadata_blob` with the target workspace and `default-cli-project`;
+  - one `USER_INPUT` per user message;
+  - one `PLANNER_RESPONSE` per assistant message, with tool calls and results rendered as text.
+- `gen_metadata` and `executor_metadata` stay empty.
+- If V5 fails, it falls back to the seeded new conversation.
+
+---
+
+## 5. Protection, rules and skills
+
+- **The hook set:** `hooks.json` gets `"hopsesh": {"enabled": true, "PreToolUse": [{"matcher":
+  ".*", "hooks": [{"type": "command", "command": "<hopsesh> hook antigravity pre-tool"}]}],
+  "SessionStart": […], "PreInvocation": […]}`.
+  - The hopsesh hook command answers in Antigravity's protojson, through the hook protocol that
+    PR 6 of OpenCode generalised.
+  - A stale copy gets `deny` with the notice as its reason.
+  - Allow-rules return `allow`; ask-rules return `ask`.
+- **Who it reaches:** the app reads the same `hooks.json`, so protection covers app conversations
+  too.
+- **Hook trust:** none. Antigravity has no approval step for global hooks; workspace hooks need a
+  trusted workspace and are not used.
+- **Skill:** no change; `~/.agents/skills/hopsesh` is already read. The skill template gains
+  Antigravity examples.
+
+---
+
+## 6. Cross-cutting changes
+
+- **Registry:** Spec, `specdata.go` binary data (`agy`, `Antigravity.app`), the icon, CLI aliases.
+- **Rewrite core:** a hook for binary (protobuf) virtual files, so the move pipeline calls the
+  module's rewriter for `.db` files instead of the text rewriter.
+- **Capacity:** a Gemini window table, in `agents/antigravity/capacity.go`.
+- **Presence:** process rules for `agy` and the app's `language_server --subclient_type hub`.
+- **GUI:** agent colour token and chip, and the app awareness line.
+- **Drift:** `internal/devtools/agydrift`. It extracts descriptors from a local `agy` binary, in
+  memory only, and checks that every field number and type in the partial schema still matches.
+  The nightly job runs it.
+
+---
+
+## 7. Testing
+
+### 7.1 Unit
+
+- `pb` round-trip and rewrite on synthesized and scrubbed fixtures.
+- Unknown-field preservation.
+- Unsupported `step_format` and `user_version`.
+- Summaries listing, and a `.db` missing from the summaries.
+- Presence probe with a test-held `flock`.
+- Hook JSON in both directions.
+- `hooks.json` merge that keeps other sets.
+
+### 7.2 Stand-in `agy`
+
+`internal/testkit/fakeagy`:
+- `--version`;
+- `-r <id>`, which checks that the `.db` decodes and exits;
+- `conversations list` over the files.
+
+It is used by scenario txtars for list, preview, move, undo, fork and continue.
+
+### 7.3 Sandbox verification (real `agy`, D8)
+
+Every run uses `--gemini_dir=<scratchpad>/agy-sandbox/.gemini` and never `~/.gemini`. Each item
+gates the PR named.
+
+| # | Check | Gates |
+|---|---|---|
+| V1 | `agy -r` resumes a conversation from a copied `.db` alone, and from `.db` + `brain/` + annotation | PR 3 |
+| V2 | The USER_INPUT wrapper: how to recover the typed text | PR 1 |
+| V3 | A title in `annotations/<id>.pbtxt` shows in `agy`, before and after its summaries rebuild | PR 1 (rename), PR 3 |
+| V4 | A rewritten conversation (paths moved to another folder) resumes, and the model sees the new folder | PR 3 |
+| V5 | A synthesized text-only conversation resumes and the model answers | PR 5 |
+| V6 | The hopsesh hook entry is called with the documented input; `deny` blocks; `allow` skips the prompt | PR 4 |
+| V7 | A second `--gemini_dir` keeps its own sign-in | PR 9 (optional) |
+| V8 | `agy usage` prints no secrets | PR 2 |
+| V9 | An `antigravity://` link opens a given app conversation | PR 7 |
+| V10 | File-edit steps (`FILE_CHANGE`, `write_to_file`) decode, and their paths rewrite | PR 3 |
+
+### 7.4 Manual checklist (before `Stable`)
+
+1. List, preview and rename on this Mac.
+2. Move a conversation to another machine and back.
+3. Continue Claude → Antigravity and Antigravity → Codex.
+4. Protection: open a moved-away copy and confirm a tool call is denied.
+5. An app conversation is listed and opens in the app.
+6. Undo of a move.
+
+---
+
+## 8. Delivery, risks, non-goals
+
+**PR sequence.** Branches are `antigravity/…`, stacked, each with tests, and everything stays
+`Experimental` until PR 8.
+
+| PR | Content | Size (prod + tests) |
+|---|---|---|
+| 0 | This plan | doc |
+| 1 | `pb` package (partial schema, decode, encode, rewrite, round-trip), read side: stores, detection, version gate, listing, preview, titles/rename, live probe, capacity; fixtures; registration as read-only | ~2.0k + 1.3k |
+| 2 | Stand-in `agy`, testkit demohome, scenario txtars for list and preview; account probe (V8) | ~0.7k + 0.5k |
+| 3 | Same-agent move: snapshot, bundle, rewrite, verify, gated write, undo, children, peer push; `cd`; fork | ~1.3k + 1.0k |
+| 4 | `hooks.json` protection, allow/ask rules, notice; skill template examples | ~0.6k + 0.5k |
+| 5 | Reader → IR and Writer (D4); continue in both directions; cloud hand-off through IR | ~1.1k + 0.9k |
+| 6 | GUI, TUI and CLI surfaces; presence process rules; Playwright specs | ~0.5k + 0.6k |
+| 7 | Desktop-app store and resume link (D1, V9); matrices; nightly real-agent job; drift tool | ~0.8k + 0.9k |
+| 8 | Docs (`docs/antigravity.md`, README in 3 languages), plugin/skill, packaging, CHANGELOG | copy |
+| 9 *(optional, D6)* | Profiles | ~0.6k + 0.4k |
+
+**Risks:**
+- **Format drift:** a closed, fast-moving format. Mitigated by the version gate (D9), the drift
+  check and refusing unknown step formats.
+- **Resume of written conversations:** the stand-in cannot prove it; V1/V4/V5 and the nightly job
+  can.
+- **The model's view of a converted history:** D4's text rendering loses structure.
+- **Google may add an import or export command.** If so, the writes in §3.4 move onto it.
+
+**Non-goals in this round:**
+- Antigravity's cloud (D11).
+- Profiles (D6).
+- Return into an existing conversation.
+- Battle-mode (side-by-side) conversations, which are listed as one, with the winner's steps.
+- Reading `implicit/*.pb`, which is not a conversation.
