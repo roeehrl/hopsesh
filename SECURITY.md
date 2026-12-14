@@ -1,8 +1,11 @@
 # Security policy
 
-hopsesh reads and copies coding-agent sessions (Claude Code, Codex and OpenCode), which can
-contain secrets, between machines over SSH. For OpenCode it also reads OpenCode's database and
-installs a plugin that runs inside OpenCode. Security reports are very welcome.
+hopsesh reads and copies coding-agent sessions (Claude Code, Codex, OpenCode and Antigravity),
+which can contain secrets, between machines over SSH. For OpenCode it also reads OpenCode's
+database and installs a plugin that runs inside OpenCode. For Antigravity it reads each
+conversation's database, makes new ones for the conversations it moves or writes, and adds a
+hook set to Antigravity's `hooks.json`, which Antigravity runs without asking. Security
+reports are very welcome.
 
 ## Reporting a vulnerability
 

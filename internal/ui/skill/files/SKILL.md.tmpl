@@ -68,9 +68,9 @@ It moves a session here in the same agent, or continues it in another agent. Run
    (`repo.action`: `use`, `clone`, `needs-clone`), `sync` (code),
    `warnings` and `blockers`. For another agent also `continue.relation` (`new`, or `append`
    when only the new work goes to an earlier copy there) and `continue.report.summary` (what
-   does not carry over, such as hidden reasoning). OpenCode cannot add to a session it has,
-   so into OpenCode an `append` becomes `new`: a new session that continues the copy there
-   (a warning says so).
+   does not carry over, such as hidden reasoning). hopsesh cannot add to a session OpenCode or
+   Antigravity has, so into those an `append` becomes `new`: a new session that continues the
+   copy there (a warning says so).
 2. Resolve blockers by asking the user, then plan again with the matching flag:
    - repository not here: `--clone` or `--to <dir>`;
    - the session is open here: `--stop-local`;

@@ -1,8 +1,11 @@
 # Plan: first-class Google Antigravity support in hopsesh
 
-**Status: approved 2026-12-14.** The decisions in §0 were accepted as recommended, except D9,
-which the user widened (the table shows the decision as taken). PR 1 (the read side) is built;
-what it leaves to later PRs is at the end of §8.
+**Status: built (PRs 0–8), shipping as `Experimental` (D10).** The decisions in §0 were
+accepted as recommended, except D9, which the user widened (the table shows the decision as
+taken). The text below is the plan as approved; where a PR built something differently, its
+"Left by PR N" note in §8 says how and why, and what it left. The user documentation is
+[antigravity.md](antigravity.md). Still to come: the switch to `Stable` once D10's condition
+is met, and the optional PR 9 (D6).
 
 Baseline: hopsesh `main` @ 15cef7d (0.9.1). On the machine the plan was written on:
 - Antigravity CLI `agy` 1.5.30 (`~/.local/bin/agy`, Go, arm64);
@@ -818,3 +821,42 @@ gates the PR named.
   nightly macOS matrix and mesh runs are its first real test).
 - **Still open:** a conversation hopsesh writes into Antigravity lists a blank last prompt, and
   the compaction summary is not carried out of Antigravity (the context tests allow both).
+
+**Left by PR 8** (docs, READMEs, skill, plugin, packaging, CHANGELOG):
+- **Written.** A user page, [antigravity.md](antigravity.md): what is needed and set-up, what
+  "experimental" means, listing (the app's kind, live state, rename and its limit), moves,
+  undo, continuing both ways, resuming with `agy -r`, the refused `cd` and its `--add-dir`
+  hint, protection through the `hooks.json` set and the approval rules (`force_ask`), where
+  hopsesh keeps its own files, troubleshooting, what does not carry, limits, and what hopsesh
+  never touches. The three READMEs gain an "Antigravity (experimental)" section, the nav
+  link, `--in agy` and Antigravity wherever OpenCode is named (the round trip, `cd`, clouds,
+  the skill, how it works, the FAQ, the trademark line). `CONTRIBUTING.md` (the stand-in
+  `agy` in the matrix, the real-agy tests, the module as a template), `SECURITY.md`,
+  `docs/design.md` (the capability table's Antigravity column, the module list, the skill,
+  testing, status), `docs/accounts.md`, `docs/machines.md`, `docs/session-discovery.md` and
+  `docs/context-safety.md` name Antigravity. The skill template says that an `append` into
+  Antigravity becomes `new`, as into OpenCode. The plugin and marketplace descriptions and
+  keywords, the Linux packages', Homebrew's and Scoop's descriptions, the Windows installer's
+  welcome text, the macOS local-network reason and copyright line, and the release notes'
+  footer name Antigravity or Google. `CHANGELOG.md` has Antigravity (#184–#193), the kinds
+  in the window, the desktop app line, the `agy` alias, the SDK contracts, undo leaving an
+  open session, the resume command that takes no prompt, and the remote python3 retry under
+  Unreleased.
+- **Every claim was checked against the code** (the module's errors and warnings, the
+  scenarios and the plan's notes); nothing here was run against a real agy or app.
+- **The plugin's skill** (`plugin/skills/hopsesh`) stays 0.9.1's until the release:
+  `scripts/update-plugin.sh` renders it for the newest release in the CHANGELOG, so the
+  release that ships Antigravity regenerates it (RELEASING step 1). The template already has
+  PR 4's Antigravity examples, and the manifests' descriptions name Antigravity.
+- **The demo and the recordings.** `demo/` has no `agy`, so the README's GIFs and screenshots
+  show Claude Code and Codex only, and their alt texts say so. `testkit.DemoHome` already has
+  Antigravity conversations for a re-recording.
+- **Design records** (as for OpenCode, the older designs made for Claude Code and Codex) are
+  not rewritten; `antigravity.md` and this plan cover Antigravity. `antigravity.md` is in
+  English only; the Japanese and Chinese READMEs link to it.
+- **Out of the repository:** winget's description (its manifests in microsoft/winget-pkgs),
+  the codonic.dev product page, and the `launch/` texts.
+- **Still unchecked** (the user page says so for the first two): an app conversation on a
+  real app (the manual checklist's item 5), that the app reads the same `hooks.json`, and the
+  interactive prompt `force_ask` shows. The nightly job's agy steps run for the first time after this
+  stack merges.

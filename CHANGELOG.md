@@ -6,6 +6,100 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+Google Antigravity joins Claude Code, Codex and OpenCode, as an experimental fourth agent:
+hopsesh lists, moves and continues the conversations of `agy`, Antigravity's command line, and
+lists the desktop app's, between machines and between agents, and protects a moved
+conversation's original with a hook.
+
+### Added
+
+- **Antigravity, experimental** ([docs/antigravity.md](docs/antigravity.md)). hopsesh lists,
+  moves and continues conversations of `agy` 1.5 or newer (tested with 1.5), and lists those
+  of the Antigravity desktop app 2.40 or newer (#184, #185, #187, #190, #191, #192, #193):
+  - **Listing and the conversation's details:** on this machine and over SSH (with `sqlite3`
+    or `python3` there), with preview, rename, whether a program has the conversation open
+    and the context window. Rename writes the conversation's annotation, which `agy` shows
+    only for a conversation it has not listed yet. Open conversations are found by their
+    presence lock, whose holders hopsesh asks the system for (`lsof`, `/proc/locks`) without
+    taking it. A conversation's subagent conversations are counted with it; sizes are message
+    counts. A conversation in a format hopsesh does not know (from a newer `agy`) is listed
+    with a note and only read.
+  - **The desktop app:** its conversations are a kind you can show in Settings › Agents, with
+    an `app` chip. They are previewed, moved and continued in another agent, but opened only
+    in the app, which has no link that opens a conversation. On a Mac, Settings names the app
+    and its version, and presence knows its processes.
+  - **Moves** between machines bring the conversation's subagent conversations, its `brain/`
+    files and its annotation. hopsesh reads the rows in one transaction, rewrites the paths
+    inside Antigravity's protobuf steps, and makes a new database here, never writing one
+    Antigravity has or has open. Likely secrets are counted and `--redact` masks them;
+    `--keep-both` gets new ids throughout; undo refuses while the conversation is open, and
+    after it was used unless forced. `hopsesh cd` is refused with the command that does it in `agy`
+    (`agy -r <id> --add-dir <dir>`).
+  - **Protection:** `hopsesh notices install` adds a `hopsesh` set to
+    `~/.gemini/config/hooks.json` (`agy` 1.5.27 or newer; not on Windows yet) and leaves the
+    other sets as they are. In a moved conversation's original, prompts go through, a hopsesh
+    system message tells the model where the conversation went, and every tool call is denied.
+    Antigravity runs hooks without an approval step, so Settings reads "Installed · Antigravity
+    runs it without asking".
+  - **Approval rules:** `hopsesh skill install --add-rules` writes
+    `~/.gemini/hopsesh/antigravity/rules.json`, which the hook applies to `run_command` calls:
+    `allow` for hopsesh's read-only commands, `force_ask` for the commands that always ask.
+    The skill itself is the copy `agy` and the app read in `~/.agents/skills`.
+  - **Continuing** from Claude Code, Codex or OpenCode into Antigravity (`--in agy`) writes a
+    new conversation in which earlier tool calls and their results are text (Gemini models
+    need a signature on each tool call, which hopsesh cannot make); a return makes a new
+    conversation too. Out of Antigravity, the tool calls, their results (the whole output
+    from `brain/` when the database's is shortened) and each subagent's last answer carry
+    over, and a conversation can be handed off to Claude Code's or Codex's cloud.
+  - **Never touched:** Antigravity's sign-in, its summaries cache (never written; its
+    full-text index never read), `history.jsonl` and `cache/`. hopsesh runs `agy` only for
+    `--version` and to resume a conversation (`agy -r`), and calls no model. Not in this
+    release: account folders and Antigravity's own cloud.
+
+  Experimental means it is tested against a stand-in `agy` in every pull request and,
+  nightly, against the latest `agy`. It becomes stable after two green weeks of those nightly
+  runs and a manual check on real machines.
+- `agy` is accepted as Antigravity's name wherever a command takes an agent's name (`--in`,
+  `ls --agent`, `terminals run --agent`, `accounts add|register`, `notices --agent`), and
+  `hopsesh agents --json` lists each agent's `aliases`. Session references and the client API
+  take the id, `antigravity` (#192).
+- The window shows the kinds a session is, once you show them in Settings › Agents: a chip in
+  the list (`app` for an Antigravity app conversation, and likewise for Codex's voice
+  conversations and Work threads and OpenCode's archived sessions) and the kind in the
+  session's details (#192).
+- Settings › Agents names each agent's desktop app found on this machine, with its version
+  ("Desktop app installed on this Mac: Antigravity 2.40.0") (#192).
+- For contributors: a stand-in `agy` (`internal/testkit/fakeagy`) and Antigravity scenarios;
+  the scenario matrix, the lineage routes and the context tests run Antigravity through it
+  (nightly, mesh and release runs; pull requests leave it out, as they do OpenCode). The
+  nightly job and the weekly drift check install the latest `agy` without signing in
+  (`scripts/install-agy.sh`, checked against the SHA-512 in Google's manifest), compare the
+  stand-in with it, and run `agydrift`, which checks hopsesh's partial schema and the
+  databases' tables against the descriptors built into that `agy`; with an
+  `AGY_GEMINI_API_KEY` secret the nightly job also resumes a moved conversation and one
+  hopsesh wrote, with a short model turn each (#185, #193).
+- For module authors: `Spec.Aliases` (`Registry.Resolve` turns one into its id), the Host's
+  `LockOpeners`, `RewriteModule` files rewritten by the module (`FileRewriter`, with the
+  core's text, JSON and secret handling as a `TextRewriter`), `SQLMaker` (`MakeDB`,
+  `RemoveDB`, on this machine only), `HookFile.Dir`, approval rules a hook applies
+  (`agent.RulesFile`, `ParseRulesFile`, `Rules.Decide`), the notice hook's `PreToolUse` with
+  `--rules`, and the `user_version` pragma, read only, in the SQL allowance (#184, #187,
+  #190, #192).
+
+### Changed
+
+- Undo leaves a session hopsesh made in OpenCode or Antigravity, and the files placed with
+  it, while the agent has it open (for OpenCode, while a turn runs or waits to resume), and
+  says to close it first or to undo with force (#187).
+- A plan for an agent whose resume command takes no first message (`agy -r`) no longer saves
+  a start prompt (`--go`) that the command would not pass (#187).
+
+### Fixed
+
+- A closed OpenCode or Antigravity database on a remote Mac, which macOS's own `sqlite3`
+  cannot open read only once its side files are gone, is now read with `python3` when it is
+  there (#193).
+
 ## [0.9.1] - 2026-12-10
 
 An account folder can get its shell command (`claude-work`) after it was made, or get it back
