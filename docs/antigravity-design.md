@@ -1,7 +1,8 @@
 # Plan: first-class Google Antigravity support in hopsesh
 
 **Status: approved 2026-12-14.** The decisions in §0 were accepted as recommended, except D9,
-which the user widened (the table shows the decision as taken). Nothing is built yet.
+which the user widened (the table shows the decision as taken). PR 1 (the read side) is built;
+what it leaves to later PRs is at the end of §8.
 
 Baseline: hopsesh `main` @ 15cef7d (0.9.1). On the machine the plan was written on:
 - Antigravity CLI `agy` 1.5.30 (`~/.local/bin/agy`, Go, arm64);
@@ -61,7 +62,7 @@ means it works with a stated loss. "N/P" means not possible; "✗" means intenti
 |---|---|---|---|
 | List sessions (local + remote) | Full | **Full** | `conversation_summaries.db` (title, preview, workspace, status, parent), plus a decode of `trajectory_metadata_blob` for any `.db` missing from it. Subagent conversations (`parent_conversation_id`, `nesting_depth > 0`) are counted, not listed. Remote: read the summaries DB with `sqlite3`, else `python3 -I`; the `.db` files are only copied for a move. |
 | Preview / last prompt / title | Full | **Full** | Decoded `USER_INPUT` and `PLANNER_RESPONSE` steps. The title comes from the summaries DB, else the annotation, else Untitled. The typed prompt is extracted from the wrapper Antigravity adds around it (V2). |
-| Rename | Full | **Partial** | `annotations/<id>.pbtxt` `title:"…"`, the user-title mechanism. Written only while the conversation is not live. Whether `agy` shows it before its next rebuild: V3. |
+| Rename | Full | **Partial** | `annotations/<id>.pbtxt` `title:"…"`, the user-title mechanism. Written only while the conversation is not live. hopsesh shows it; `agy` shows it only for a conversation it has not indexed yet, because its cache's title wins (V3, §2.3). |
 | Live / busy detection | Full | **Full** | The presence lock (D5), plus the summaries `status`/`not_fully_idle` columns. |
 | Stop | Partial–Full | **Partial** | Only an `agy` that hopsesh started (an owned tab). The app's language server is never signalled. |
 | Move to another machine | Full | **Full** | Snapshot `.db` (§3.3), `brain/<id>/`, the annotation, and child subagent conversations. Paths rewritten (§3.5). Not carried: the summaries row (rebuilt by `agy`), `history.jsonl`, `--continue`'s last-conversation entry, and a custom project's `config/projects/<id>.json` (the conversation is moved to `default-cli-project` when the project is unknown on the target). |
@@ -134,11 +135,19 @@ All under `~/.gemini/` (moved by `HOME`, or by `agy`'s hidden `--gemini_dir=<abs
   lists the conversation as `(untitled)`.
 - At startup `agy` reconciles the summaries cache with the `.db` files (restores, re-caches,
   prunes).
-- `agy -r <id>` looks the conversation up by its `.db` (**UNVERIFIED** that the `.db` alone is
-  enough: V1).
-- **Every `agy` start writes:** even `agy conversations list` starts a language server, writes a
-  log and updates the summaries cache. hopsesh therefore never runs `agy` to read; it reads files.
-  It runs `agy` only for `--version` and to resume.
+- `agy -r <id>` finds the conversation by its `.db` alone (V1, verified): a `VACUUM INTO`
+  snapshot without a WAL, alone in a fresh store, resumes under the same id; `agy` switches it to
+  WAL and makes its `brain/` folder itself.
+- **What writes:** `agy conversations list` (1.5.30) reads only, and takes titles only from the
+  summaries cache. Every real start (a resume, `agy usage`) starts a language server, writes a log
+  and reconciles the summaries cache. hopsesh never runs `agy` to read; it reads files. It runs
+  `agy` only for `--version` and to resume.
+- **Titles (V3):** a start that finds no summaries row for a conversation builds one, titled from
+  its annotation. An existing row's title always wins over the annotation, even after a restart.
+  So a hopsesh rename shows in hopsesh, and in `agy` only for a conversation `agy` has not
+  indexed yet (a moved one, before its first start).
+- **The summaries cache** of a new store has only `conversation_summaries`; `conversation_parents`
+  and the full-text tables appear some starts later. hopsesh reads the cache without them.
 
 ### 2.4 Hooks, rules, skills
 
@@ -149,7 +158,7 @@ All under `~/.gemini/` (moved by `HOME`, or by `agy`'s hidden `--gemini_dir=<abs
     `toolCall{name,args}`, `hookEventName`.
   - Output is strict protojson: `{"decision":"allow|deny|ask|force_ask","reason":…}`.
   - User and workspace hooks fail open.
-  - Tool names are lowercase (`run_command`, `read_file`, `write_to_file`, …).
+  - Tool names are lowercase (`run_command`, `read_file`, `write_file`, `edit_file`, …).
 - **Rules:** `GEMINI.md` / `AGENTS.md` from cwd up to the repo root; `.agents/rules/`;
   `~/.gemini/GEMINI.md`.
 - **Skills:** `SKILL.md` folders in `.agents/skills/`, `~/.gemini/…/skills` and `~/.agents/skills`.
@@ -224,7 +233,7 @@ All writes are gated:
 
 Then:
 1. The `.db` is written to a temporary name in `conversations/`, then `fsync`ed and renamed. `agy`
-   only picks up `*.db`.
+   only picks up `*.db`. Files are written with mode 0600, as `agy` makes them.
 2. `brain/` and the annotation are written before the `.db` appears, so `agy` never sees a
    conversation without its outputs.
 
@@ -233,18 +242,35 @@ the store is written.
 
 ### 3.5 Path rewrite (`pb.Rewrite`)
 
-- The partial schema marks each path-carrying string field as one of:
-  - `file://` URI;
-  - absolute path;
-  - JSON (tool `arguments_json`, rewritten with the existing JSON rewriter).
-- `pb.Rewrite` walks the message tree:
-  - it only descends into fields known to be messages;
-  - it re-encodes lengths;
-  - it copies unknown fields as they are.
+As built in PR 1 (`agents/antigravity/pb/rewrite.go`); moves use it from PR 3.
+
+- **The partial schema** (`pb/schema.go`) is Go data: for each message hopsesh reads, the field
+  numbers it knows, each with a kind: text, JSON text (a tool call's `arguments_json` and
+  `original_arguments_json`), opaque (signatures, never changed), a number, or a message (of a
+  message the schema knows, or of fields it does not). Field names are Antigravity's own, so the
+  drift check can compare numbers and wire types with each release's descriptors.
+- **Prefix-guided.** The rewriter gets the old paths in every form a field may hold them (the
+  plain absolute path, its `file://` URI, its JSON-escaped form) and the new ones. Only a
+  length-delimited field whose bytes contain an old form is looked at; every other byte, and every
+  field without one, is copied as it is, so a message with nothing to map comes back byte for
+  byte.
+- **Known fields** are rewritten as what they are: text with the core's text rewriter, JSON with
+  the core's JSON rewriter (passed in as functions, since a module cannot import the core), a
+  message field by field. Opaque fields are never changed. A known field that arrives with another
+  wire type than the schema's is `ErrFormat`, never guessed at.
+- **Unknown fields** that hold an old path are read as a message when their bytes parse as one
+  and rewriting its fields leaves no old path; else as text when they are valid UTF-8; otherwise
+  the rewrite fails with the field's path (`gemini_coder.Step.#77`), and nothing is written. A
+  group (wire types 3/4) that holds an old path fails too.
+- **Lengths** are re-encoded on the way up for every field that changed.
+- **Verification.** After the rewrite, every text field is read again: one that still holds an old
+  path on path boundaries (once the new paths in it are set aside, for a folder moved into itself)
+  fails the whole rewrite.
 - The denormalized columns (`steps.metadata` and the others that duplicate parts of
-  `step_payload`) are re-derived from the rewritten payload, never rewritten separately.
-- A round-trip test checks that decode → encode with no rewrite gives identical bytes for every
-  fixture.
+  `step_payload`) are re-derived from the rewritten payload, never rewritten separately (PR 3).
+- Tests: decode → encode is identical for every fixture (lengths in long varints, groups, packed
+  lists, fixed fields, negative int32s included), and the decoder, readers and rewriter were run
+  on the investigation's real blobs (not committed): each round-trips and rewrites without error.
 
 ---
 
@@ -256,7 +282,7 @@ the store is written.
 |---|---|
 | `USER_INPUT` | User message (the typed text, without Antigravity's wrapper) |
 | `PLANNER_RESPONSE` | Assistant message. `thinking` → reasoning (kept only for same-vendor targets, as today); `tool_calls` → tool calls |
-| `GENERIC`, `RUN_COMMAND`, `VIEW_FILE`, `FILE_CHANGE`, `CODE_ACTION`, `WRITE_TO_FILE`, `MCP_TOOL` | Tool results. The full output comes from `brain/…/output.txt` when it is truncated in the DB |
+| `GENERIC` (every built-in tool in 1.5.30, file edits included), `RUN_COMMAND`, `VIEW_FILE`, `FILE_CHANGE`, `CODE_ACTION`, `WRITE_TO_FILE`, `MCP_TOOL` | Tool results. The full output comes from `brain/…/output.txt` when it is truncated in the DB |
 | `CHECKPOINT`, `CONVERSATION_HISTORY`, `SYSTEM_MESSAGE`, `CONFIG`, `DIRECTORY_RULES`, `BRAIN_UPDATE` | Skipped, with a count in the projection |
 | `INVOKE_SUBAGENT` | A subagent note with the child's final result |
 
@@ -343,16 +369,16 @@ gates the PR named.
 
 | # | Check | Gates |
 |---|---|---|
-| V1 | `agy -r` resumes a conversation from a copied `.db` alone, and from `.db` + `brain/` + annotation | PR 3 |
-| V2 | The USER_INPUT wrapper: how to recover the typed text | PR 1 |
-| V3 | A title in `annotations/<id>.pbtxt` shows in `agy`, before and after its summaries rebuild | PR 1 (rename), PR 3 |
-| V4 | A rewritten conversation (paths moved to another folder) resumes, and the model sees the new folder | PR 3 |
+| V1 | `agy -r` resumes a conversation from a copied `.db` alone, and from `.db` + `brain/` + annotation. **Passed** (1.5.30): a `VACUUM INTO` snapshot resumes under the same id | PR 3 |
+| V2 | The USER_INPUT wrapper: how to recover the typed text. **Answered:** the typed text is in `user_response` and the items; the wrapper is only in the prompt sent to the model | PR 1 |
+| V3 | A title in `annotations/<id>.pbtxt` shows in `agy`, before and after its summaries rebuild. **Partial:** only when `agy` builds the row; an existing row's title wins (§2.3) | PR 1 (rename), PR 3 |
+| V4 | A rewritten conversation (paths moved to another folder) resumes, and the model sees the new folder. **Passed:** folder A appears in `step_payload`, `gen_metadata`, `executor_metadata` and `trajectory_metadata_blob`; rewritten, `agy` resumes in B and the model answers B. Not rewritten, it resumes but the model still answers A, so the rewrite is required. The DB also holds `file://` links into the source store's `brain/`, so the gemini dir is rewritten too. Of the copy columns only `steps.metadata` is set, byte-identical to Step field 5 | PR 3 |
 | V5 | A synthesized text-only conversation resumes and the model answers | PR 5 |
 | V6 | The hopsesh hook entry is called with the documented input; `deny` blocks; `allow` skips the prompt | PR 4 |
 | V7 | A second `--gemini_dir` keeps its own sign-in | PR 9 (optional) |
-| V8 | `agy usage` prints no secrets | PR 2 |
+| V8 | `agy usage` prints no secrets. **Passed:** four tab-separated lines (model group, limit, percent left, reset time), no account details; it is a real start, though (§2.3) | PR 2 |
 | V9 | An `antigravity://` link opens a given app conversation | PR 7 |
-| V10 | File-edit steps (`FILE_CHANGE`, `write_to_file`) decode, and their paths rewrite | PR 3 |
+| V10 | File-edit steps decode, and their paths rewrite. **Passed:** 1.5.30 records an edit as a `write_file` or `edit_file` tool call in a `PLANNER_RESPONSE`, then a `GENERIC` result step (fields 133, 140 with a `FileEdit` Any, and 147); no `FILE_CHANGE` step | PR 3 |
 
 ### 7.4 Manual checklist (before `Stable`)
 
@@ -397,3 +423,47 @@ gates the PR named.
 - Return into an existing conversation.
 - Battle-mode (side-by-side) conversations, which are listed as one, with the winner's steps.
 - Reading `implicit/*.pb`, which is not a conversation.
+
+**Left by PR 1** (the read side, registered read only):
+- **Moves.** `Bundle`, `PlanMove` and `Verify` return `ErrUnsupported`; there is no
+  `Materializer`, so the shared `agenttest.Run` conformance suite is not run yet (the module's own
+  tests cover listing, preview, rename, live, capacity, stamps, confinement and resume). Both come
+  in PR 3, with the snapshot, the denormalized-column rebuild and a `RewriteKind` for pb.
+- **The `agy` alias.** The CLI has no alias mechanism for agent ids yet (`ls.go` takes ids as
+  they are), so `antigravity` is the only id; an alias needs a small CLI change (PR 6).
+- **The app.** App and IDE conversations are listed (Kinds `app` and `ide`, hidden unless shown)
+  and previewed, but not resumed: `ResumeOn` says to open them in Antigravity (V9, PR 7). The app
+  is detected only on a Mac, from `Info.plist`.
+- **Windows.** No `agy` path candidate for Windows is known, and the open-handle check (D5) is not
+  built there: `LockOpeners` returns `ErrUnsupported` and the momentary probe is used.
+- **Live detection** uses the new SDK interface `LockOpeners` (`/proc/locks` on Linux, `lsof`
+  elsewhere, locally and over SSH): no lock is taken where it works. Which process holds a
+  presence lock (agy, or its language server) is not told apart; an app-store conversation is
+  marked `App`.
+- **Titles.** The order is: the annotation's title (the person's: `custom`), then the summaries
+  cache's when it differs from its preview (`generated`), then the first prompt (`prompt`). V3
+  (that `agy` shows an annotation title) is not yet checked in the sandbox; rename writes the
+  annotation only while no program has the conversation open, and never for an unsupported format.
+- **V2 (the prompt wrapper)** was checked on the investigation's conversation: a USER_INPUT
+  step's `user_response` and `items[].text` hold the prompt as typed; the `<USER_REQUEST>` wrapper
+  and its notes are only in the prompts sent to the model (`gen_metadata`). Previews and titles
+  strip the wrapper when a step has it anyway.
+- **Format gate.** Each conversation's `user_version` is read through the new SQL pragma
+  allowance (`SELECT user_version FROM pragma_user_version()`; only `user_version`, never set),
+  with `step_format` and the schema's wire types. An unsupported conversation is listed from the
+  summaries cache with a `Listing.Errors` note. A summaries cache whose `user_version` is not 3 is
+  ignored (every conversation is then read from its own database).
+- **Listing cost.** A conversation's database is read only when its files or its summaries row
+  change (the listing cache keys on the `.db` and `-wal` sizes and times from the folder listing,
+  the annotation and the row). A conversation missing from the summaries cache, or in an
+  unsupported format, is read on every listing; on a remote machine that is one SQL call each.
+- **Capacity** comes from the newest `gen_metadata` row's own context-window numbers, else a
+  small model table (`gemini-` 1M, `claude-` 200k, `gpt-oss` 131k), else the fallback window.
+- **Drift targets.** The drift manifest requires every module to be watched, so PR 1 adds
+  minimal `antigravity` and `antigravity-desktop` targets (docs, the releases JSON for the latest
+  versions, the formats read, the 1.5.0 and 2.40.0 floors). Help probes, the partial schema's
+  descriptor comparison and the latest-`agy` checks remain PR 7's. The tested version comes from
+  `agents/antigravity/testdata/1.5.30/`, which holds the table definitions `agy` 1.5.30 creates
+  (no rows); the tests build every conversation on them.
+- **Not read yet:** annotations' archived and pinned state, `brain/`, battle-mode infos,
+  `executor_metadata`, and the account (PR 2, V8).

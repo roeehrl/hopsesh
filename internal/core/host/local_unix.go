@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -77,6 +78,32 @@ func lockHolders(ctx context.Context, p string) ([]int, error) {
 		return nil, err
 	}
 	return pidList(string(out)), nil
+}
+
+// lockOpeners finds the processes holding a lock on each file (/proc/locks on Linux) or
+// having it open (lsof elsewhere), without taking any lock. Missing files, and files
+// nobody has open, are left out; a machine without lsof cannot tell (ErrUnsupported).
+func lockOpeners(ctx context.Context, paths []string) (map[string][]int, error) {
+	out := map[string][]int{}
+	for _, p := range paths {
+		if _, err := os.Stat(p); err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return nil, err
+		}
+		pids, err := lockHolders(ctx, p)
+		if errors.Is(err, exec.ErrNotFound) {
+			return nil, fmt.Errorf("%w: lsof is not installed", agent.ErrUnsupported)
+		}
+		if err != nil {
+			return nil, err
+		}
+		if len(pids) > 0 {
+			out[p] = pids
+		}
+	}
+	return out, nil
 }
 
 // parseProcLocks reads /proc/locks lines ("1: FLOCK ADVISORY WRITE 4242 08:02:131 0 EOF")

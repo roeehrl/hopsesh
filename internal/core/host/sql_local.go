@@ -198,6 +198,7 @@ func storedNames(ctx context.Context, conn *sql.Conn) ([]string, error) {
 
 // SQLite's authorizer action codes, as every SQLite numbers them (sqlite3.h).
 const (
+	sqlPragma      = 19
 	sqlRead        = 20
 	sqlSelect      = 21
 	sqlTransaction = 22
@@ -207,11 +208,14 @@ const (
 
 // sqlAuthorized is the authorizer's answer: reading is allowed, nothing else; once
 // limited, only reads of the allowed tables, the table-valued functions and WITH names,
-// and never a denied table. Functions that reach files or load code are refused.
+// and never a denied table. Functions that reach files or load code are refused; of the
+// pragmas, only agent.SQLPragmas are read, and never set.
 func sqlAuthorized(action int, arg1, arg2 string, stored []string, limited bool, allow, deny []string) bool {
 	switch action {
 	case sqlSelect, sqlTransaction, sqlRecursive:
 		return true
+	case sqlPragma:
+		return arg2 == "" && containsFold(agent.SQLPragmas(), arg1)
 	case sqlFunction:
 		switch strings.ToLower(arg2) {
 		case "load_extension", "readfile", "writefile", "edit", "fts3_tokenizer":

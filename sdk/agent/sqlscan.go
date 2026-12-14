@@ -79,8 +79,14 @@ var sqlBannedFuncs = map[string]bool{"load_extension": true, "readfile": true, "
 
 // SQLTableFuncs are the table-valued functions a query may read from. A Host's
 // authorizer allows reads of them (SQLite reports a read of json_each.value) on top of
-// the module's tables.
-func SQLTableFuncs() []string { return []string{"json_each", "json_tree"} }
+// the module's tables. pragma_user_version is the number a program stamps its database's
+// format with (SQLPragmas).
+func SQLTableFuncs() []string { return []string{"json_each", "json_tree", "pragma_user_version"} }
+
+// SQLPragmas are the pragmas a query may read, through their table-valued function
+// (SELECT user_version FROM pragma_user_version()), and never set: a Host's authorizer is
+// asked about the pragma itself as well as about the read.
+func SQLPragmas() []string { return []string{"user_version"} }
 
 // sqlClauseEnd ends a FROM list.
 var sqlClauseEnd = map[string]bool{"WHERE": true, "GROUP": true, "ORDER": true, "LIMIT": true, "HAVING": true,

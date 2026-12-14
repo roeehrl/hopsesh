@@ -326,6 +326,12 @@ func (localLocks) Holders(ctx context.Context, paths []string) (map[string][]int
 	return out, nil
 }
 
+// Openers names the processes that hold a lock on each file or have it open, without
+// taking any lock (lockOpeners).
+func (localLocks) Openers(ctx context.Context, paths []string) (map[string][]int, error) {
+	return lockOpeners(ctx, paths)
+}
+
 // LocalFS is this machine's filesystem.
 func LocalFS() FS { return withCompressed(localFS{}) }
 

@@ -143,8 +143,12 @@ func TestFakeHostAuthorizer(t *testing.T) {
 	if _, err := limited.Query(ctx, db, "SELECT * FROM session_v2"); err != nil {
 		t.Fatal(err)
 	}
+	// The format number a program stamps its database with is read, never set.
+	if r, err := limited.Query(ctx, db, "SELECT user_version FROM pragma_user_version()"); err != nil || len(r.Rows) != 1 {
+		t.Fatalf("user_version: %+v, %v", r, err)
+	}
 	for _, q := range []string{"SELECT * FROM credential", "SELECT * FROM leak", "SELECT * FROM session_message",
-		"SELECT * FROM 'credential'", "SELECT * FROM sqlite_master", "SELECT 'x' IN credential"} {
+		"SELECT * FROM 'credential'", "SELECT * FROM sqlite_master", "SELECT 'x' IN credential", "SELECT * FROM pragma_journal_mode()"} {
 		if r, err := limited.Query(ctx, db, q); err == nil {
 			t.Errorf("%s read %v", q, r.Rows)
 		}

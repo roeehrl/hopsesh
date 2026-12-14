@@ -37,6 +37,10 @@ type FakeHost struct {
 	PIDNames    map[int]string
 	// PIDCommands are processes' command lines (ProcCommands); nil leaves it unsupported.
 	PIDCommands map[int]string
+	// NoOpeners makes the machine one that cannot name a lock file's openers
+	// (agent.LockOpeners); Probed records every lock file a probe took a moment's lock on.
+	NoOpeners bool
+	Probed    []string
 	// Writes records every write, in order.
 	Writes []string
 
@@ -279,6 +283,9 @@ type memLocks struct{ h *FakeHost }
 
 func (l memLocks) Probe(_ context.Context, paths []string) (map[string]agent.LockState, error) {
 	out := map[string]agent.LockState{}
+	l.h.mu.Lock()
+	l.h.Probed = append(l.h.Probed, paths...)
+	l.h.mu.Unlock()
 	for _, p := range paths {
 		switch {
 		case l.h.LocksHeld[p]:
@@ -291,6 +298,21 @@ func (l memLocks) Probe(_ context.Context, paths []string) (map[string]agent.Loc
 }
 
 func (l memLocks) Holders(_ context.Context, paths []string) (map[string][]int, error) {
+	out := map[string][]int{}
+	for _, p := range paths {
+		if l.h.LocksHeld[p] {
+			out[p] = append([]int(nil), l.h.LockHolders[p]...)
+		}
+	}
+	return out, nil
+}
+
+// Openers are the holders of the held locks, keyed even when none is named; no lock is
+// probed.
+func (l memLocks) Openers(_ context.Context, paths []string) (map[string][]int, error) {
+	if l.h.NoOpeners {
+		return nil, agent.ErrUnsupported
+	}
 	out := map[string][]int{}
 	for _, p := range paths {
 		if l.h.LocksHeld[p] {

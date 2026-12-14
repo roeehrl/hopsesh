@@ -368,7 +368,25 @@ func (l remoteLocks) Holders(ctx context.Context, paths []string) (map[string][]
 	if len(held) == 0 {
 		return out, nil
 	}
-	res, err := l.m.Conn.RunSh(ctx, holdersScript, held...)
+	return l.holders(ctx, held)
+}
+
+// Openers names the processes holding a lock on each file or having it open, with the
+// holders script alone: no lock is probed, even for a moment.
+func (l remoteLocks) Openers(ctx context.Context, paths []string) (map[string][]int, error) {
+	if len(paths) == 0 {
+		return map[string][]int{}, nil
+	}
+	if l.m.Facts.OS == "windows" {
+		return nil, fmt.Errorf("%w: finding which program has a lock file open on Windows", agent.ErrUnsupported)
+	}
+	return l.holders(ctx, paths)
+}
+
+// holders runs holdersScript on paths.
+func (l remoteLocks) holders(ctx context.Context, paths []string) (map[string][]int, error) {
+	out := map[string][]int{}
+	res, err := l.m.Conn.RunSh(ctx, holdersScript, paths...)
 	if err != nil {
 		return nil, err
 	}

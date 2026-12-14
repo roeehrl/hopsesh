@@ -37,6 +37,7 @@ func TestCheckSQLQuery(t *testing.T) {
 		"SELECT * FROM (job)",
 		"SELECT * FROM other.session_v2",
 		"SELECT * FROM pragma_table_info('session_v2')",
+		"SELECT * FROM pragma_journal_mode()",
 		"SELECT * FROM sqlite_master",
 		"SELECT load_extension('x')",
 		"SELECT readfile('/etc/passwd')",

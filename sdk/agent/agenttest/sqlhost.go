@@ -235,11 +235,16 @@ func (s fakeSQL) open(ctx context.Context, db string) (*sql.Conn, func(), error)
 }
 
 // authorize allows reading, and once limited only the allowed tables, the table-valued
-// functions and WITH names.
+// functions and WITH names; of the pragmas, only agent.SQLPragmas are read, never set.
 func (s fakeSQL) authorize(stored []string, action sqlite.AuthorizerActionCode, arg1, arg2 string) sqlite.AuthorizerReturnCode {
 	switch action {
 	case sqlite.AuthSelect, sqlite.AuthTransaction, sqlite.AuthRecursive:
 		return sqlite.AuthorizerOK
+	case sqlite.AuthPragma:
+		if arg2 == "" && containsFold(agent.SQLPragmas(), arg1) {
+			return sqlite.AuthorizerOK
+		}
+		return sqlite.AuthorizerDeny
 	case sqlite.AuthFunction:
 		switch strings.ToLower(arg2) {
 		case "load_extension", "readfile", "writefile", "edit", "fts3_tokenizer":
