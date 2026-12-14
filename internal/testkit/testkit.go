@@ -1,6 +1,7 @@
 // Package testkit builds a demo home for tests and the browser test server: a git
 // repository, Claude Code sessions, Codex threads and OpenCode sessions from the agents'
-// fixtures, with paths pointed at it. It is test infrastructure, not part of hopsesh.
+// fixtures, and Antigravity conversations made up for it (fakeagy.Demo), with paths
+// pointed at it. It is test infrastructure, not part of hopsesh.
 package testkit
 
 import (
@@ -14,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/roeehrl/hopsesh/agents/claude"
+	"github.com/roeehrl/hopsesh/internal/testkit/fakeagy"
 	"github.com/roeehrl/hopsesh/internal/testkit/fakeopencode"
 )
 
@@ -84,7 +86,7 @@ func Environ(base []string, env map[string]string) []string {
 // own environment from this process's must not pass them on: on a machine that sets them,
 // hopsesh under test would read (and run the agents on) the machine's real sessions.
 var AgentVars = []string{"CLAUDE_CONFIG_DIR", "CODEX_HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME",
-	"XDG_CACHE_HOME", "OPENCODE_CONFIG_DIR", "OPENCODE_DB"}
+	"XDG_CACHE_HOME", "OPENCODE_CONFIG_DIR", "OPENCODE_DB", "HOPSESH_ANTIGRAVITY_GEMINI_DIR"}
 
 // UnsetAgentEnv unsets AgentVars for a test (restored after it), for a test with a home of
 // its own: the agents then keep their data under that home. Set the variables a test
@@ -107,9 +109,26 @@ func OpenCodeEnv(dir string) map[string]string {
 }
 
 // DemoHome fills h (which should be empty) with a repository at git/demo whose remote is
-// github.com/example/demo, Claude Code 2.1.284 sessions, Codex 0.153.2 threads and
-// OpenCode 2.3.0 sessions (DemoOpenCode) in it.
+// github.com/example/demo, Claude Code 2.1.284 sessions, Codex 0.153.2 threads, OpenCode
+// 2.3.0 sessions (DemoOpenCode) and Antigravity conversations (DemoAntigravity) in it.
 func DemoHome(h string) error {
+	return demoHome(h, true)
+}
+
+// DemoHomeWithoutAntigravity is DemoHome without Antigravity's conversations: the world the
+// browser specs are written for until they cover Antigravity (PR 6 of the Antigravity
+// plan).
+func DemoHomeWithoutAntigravity(h string) error {
+	return demoHome(h, false)
+}
+
+// DemoAntigravity are the Antigravity conversations of the demo home that hopsesh lists by
+// default: agy's, one with a subagent (its conversation is counted, not listed) and one
+// the person titled. The desktop app's fakeagy.DemoAppConv is there too, a kind hidden by
+// default.
+var DemoAntigravity = []string{fakeagy.DemoMain, fakeagy.DemoRenamed}
+
+func demoHome(h string, antigravity bool) error {
 	repo := repoRoot()
 	demo := filepath.Join(h, "git", "demo")
 	if err := os.MkdirAll(demo, 0o700); err != nil {
@@ -157,7 +176,13 @@ func DemoHome(h string) error {
 	if err := copyTree(filepath.Join(repo, "agents", "codex", "testdata", "0.153.2"), filepath.Join(h, ".codex")); err != nil {
 		return err
 	}
-	return demoOpenCode(filepath.Join(h, ".local", "share", "opencode", "opencode.db"), demo)
+	if err := demoOpenCode(filepath.Join(h, ".local", "share", "opencode", "opencode.db"), demo); err != nil {
+		return err
+	}
+	if antigravity {
+		return fakeagy.Demo(filepath.Join(h, ".gemini"), demo)
+	}
+	return nil
 }
 
 // DemoOpenCode are the OpenCode sessions of the demo home, from the 2.3.0 sandbox capture:

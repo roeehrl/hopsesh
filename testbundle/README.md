@@ -2,7 +2,7 @@
 
 A project that bundles or drives hopsesh can test against exactly the hopsesh it ships with
 this bundle: hopsesh's stand-in agents (programs that answer like Claude Code, Codex,
-OpenCode and the vendors' cloud CLIs, without a model, a login or a network), the agents' fixtures, the
+OpenCode, Antigravity's agy and the vendors' cloud CLIs, without a model, a login or a network), the agents' fixtures, the
 specs of the compiled-in modules, and payloads other projects contributed.
 
 Every release publishes it as `hopsesh-testbundle-<version>.tar.gz`, with
@@ -48,7 +48,7 @@ hopsesh-testbundle-<version>/
 (`2.1.284`): payloads depend on the agent's version, the bundle as a whole on hopsesh's.
 
 **The stand-in program** plays whichever program it is named as. Copy or link it as `claude`,
-`codex`, `opencode`, `gh`, `jules`, `devin`, `amp` or `fakecloud` on a `PATH` of its own:
+`codex`, `opencode`, `agy`, `gh`, `jules`, `devin`, `amp` or `fakecloud` on a `PATH` of its own:
 
 ```sh
 b=hopsesh-testbundle-$v
@@ -85,6 +85,18 @@ not cover (media in `blob`, events, `--sanitize`, rows from before 2.1) may diff
 background service is make-believe and stopped unless `$FAKE_OPENCODE_SERVICE` says
 otherwise; a command run without `--standalone`, or the TUI, "starts" it and logs that, so a
 test can check nothing did. It prints an error for anything else it is asked.
+
+As `agy` it plays Antigravity's CLI 1.5.30 on the gemini folder (`--gemini_dir`, else
+`~/.gemini`): `--version` prints the version alone; `-r <id>` (or `--conversation`,
+`--resume`; `-p` and `--output-format` are accepted) checks that agy's own store holds the
+conversation and that it reads in the format hopsesh reads, prints one line and runs no
+turn, or exits 1 with `conversation "<id>" not found`; `conversations list` prints agy's
+table (`--limit`, `--sort size|age`), titles from the store's summaries cache. With
+`$FAKE_AGY_HOLD` set to a file, `-r` holds the conversation's presence lock, as agy does while
+it has a conversation open, writes that file, and keeps the lock until the file is removed.
+Anything else exits 2, saying the stand-in does not implement it. `agents/antigravity` has no
+captured conversations: hopsesh's tests make theirs up (`internal/testkit/fakeagy`), in the
+tables agy 1.5.30 creates (`antigravity/1.5.30/home/*.sql`).
 
 ## Contributing payloads
 

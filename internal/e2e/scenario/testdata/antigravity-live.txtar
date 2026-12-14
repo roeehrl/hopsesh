@@ -1,0 +1,33 @@
+# A conversation agy has open (its presence lock held) is live: hopsesh says so, does not
+# rename it (agy keeps its annotation in memory and would write it back) and does not start
+# a second agy on it. hopsesh only asks the machine who has the lock file open (lsof, or
+# /proc/locks on Linux); it never takes the lock.
+[windows] skip 'the open-handle check is not built on Windows'
+git-repo repo https://github.com/example/demo.git
+agy-conv -title 'Speed up the search index' 11111111-1111-4111-8111-111111111111 repo 'The search page is slow. Find out why.' 'The index is rebuilt on every request.'
+
+exec hopsesh ls --host local --agent antigravity
+stdout 'Speed up the search index +ended'
+
+# The stand-in agy holds the conversation open until $WORK/held is removed.
+env FAKE_AGY_HOLD=$WORK/held
+exec agy -r 11111111-1111-4111-8111-111111111111 &holder&
+env FAKE_AGY_HOLD=
+wait-file held
+
+exec hopsesh ls --host local --agent antigravity
+stdout 'Speed up the search index +live idle'
+! exec hopsesh-rename antigravity/11111111-1111-4111-8111-111111111111 'Index cache'
+stderr 'the session is open: close it in Antigravity to rename it'
+! exists home/.gemini/antigravity-cli/annotations/11111111-1111-4111-8111-111111111111.pbtxt
+! exec hopsesh open antigravity/11111111-1111-4111-8111-111111111111 --here
+stderr 'already running'
+grep -count=1 '^agy -r 11111111-1111-4111-8111-111111111111$' $WORK/agents.log
+
+# Closed, it is renamed.
+rm held
+wait holder
+exec hopsesh-rename antigravity/11111111-1111-4111-8111-111111111111 'Index cache'
+grep '^title: "Index cache"$' home/.gemini/antigravity-cli/annotations/11111111-1111-4111-8111-111111111111.pbtxt
+exec hopsesh ls --host local --agent antigravity
+stdout 'Index cache +ended'
