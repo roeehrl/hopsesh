@@ -52,6 +52,7 @@ func (m *Module) Live(ctx context.Context, h agent.Host, in agent.Install, ids [
 	if err != nil {
 		return nil, err
 	}
+	names, commands := processInfo(ctx, h, held)
 	statuses := map[string]map[string]summaryRow{}
 	for _, p := range paths {
 		l := locks[p]
@@ -63,9 +64,14 @@ func (m *Module) Live(ctx context.Context, h agent.Host, in agent.Install, ids [
 		if !open {
 			continue
 		}
+		// The app's and the IDE's stores are opened by their own language servers; a
+		// process that is the app's (by its name or its arguments) is the app's whatever
+		// the store.
 		info := agent.LiveInfo{State: agent.Live, App: l.st.Kind != ""}
 		for _, pid := range pids {
-			info.Procs = append(info.Procs, agent.LiveProc{PID: pid, App: info.App})
+			app := l.st.Kind != "" || appProcess(names[pid], commands[pid])
+			info.App = info.App || app
+			info.Procs = append(info.Procs, agent.LiveProc{PID: pid, App: app})
 		}
 		if len(pids) > 0 {
 			info.PID = pids[0]
@@ -130,4 +136,53 @@ func runStatus(s string) string {
 		return "idle"
 	}
 	return ""
+}
+
+// processInfo names the processes that have a lock open and gives their command lines,
+// best effort: none when the machine cannot tell.
+func processInfo(ctx context.Context, h agent.Host, held map[string][]int) (names, commands map[int]string) {
+	var pids []int
+	for _, ps := range held {
+		pids = append(pids, ps...)
+	}
+	if len(pids) == 0 || h.Procs() == nil {
+		return nil, nil
+	}
+	names, _ = h.Procs().Names(ctx, pids)
+	if pc, ok := h.Procs().(agent.ProcCommands); ok {
+		commands, _ = pc.Commands(ctx, pids)
+	}
+	return names, commands
+}
+
+// appProcess: the process is the Antigravity desktop app's. That is the app itself (the
+// Electron app, bundle com.google.antigravity: "Antigravity" and its "Antigravity
+// Helper (…)" processes, cut to 16 bytes by macOS), or the language server it starts,
+// which holds the app's conversations open: language_server run with --subclient_type
+// hub or --app_data_dir antigravity (the app's store; agy's is antigravity-cli), or run
+// from inside the app's bundle (Antigravity.app/Contents/Resources/bin/language_server).
+// agy itself, which has its own conversations open in-process, is not.
+func appProcess(name, command string) bool {
+	if strings.HasPrefix(name, "Antigravity") {
+		return true
+	}
+	if strings.Contains(command, "Antigravity.app/Contents/") {
+		return true
+	}
+	if name != "language_server" && !strings.Contains(command, "language_server") {
+		return false
+	}
+	f := strings.Fields(command)
+	for i, a := range f {
+		next := ""
+		if i+1 < len(f) {
+			next = f[i+1]
+		}
+		switch {
+		case a == "--subclient_type" && next == "hub", a == "--subclient_type=hub",
+			a == "--app_data_dir" && next == "antigravity", a == "--app_data_dir=antigravity":
+			return true
+		}
+	}
+	return false
 }

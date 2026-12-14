@@ -7,6 +7,7 @@ import (
 
 	"github.com/roeehrl/hopsesh/agents/claude"
 	"github.com/roeehrl/hopsesh/agents/codex"
+	"github.com/roeehrl/hopsesh/internal/agents/all"
 	"github.com/roeehrl/hopsesh/internal/core/registry"
 	"github.com/roeehrl/hopsesh/internal/testkit/thirdagent"
 )
@@ -38,5 +39,18 @@ func TestHelpNamesThirdAgent(t *testing.T) {
 	}
 	if !strings.HasPrefix(add.Use, "add <claude|codex|third>") {
 		t.Errorf("accounts add: %q", add.Use)
+	}
+}
+
+// A command takes a module's alias for its id (agy for antigravity), and passes an id or
+// an unknown name on as it is.
+func TestAgentArgAliases(t *testing.T) {
+	prev := modules
+	t.Cleanup(func() { modules = prev })
+	modules = all.Registry()
+	for in, want := range map[string]string{"agy": "antigravity", "antigravity": "antigravity", "codex": "codex", "nope": "nope", "": ""} {
+		if got := agentArg(in); got != want {
+			t.Errorf("agentArg(%q) = %q, want %q", in, got, want)
+		}
 	}
 }

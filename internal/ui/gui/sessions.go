@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -121,6 +122,9 @@ type EntryDTO struct {
 	// App names the agent's desktop app ("Claude") when that app, not a terminal, runs the
 	// open session.
 	App string `json:"app,omitempty"`
+	// Kinds are the kinds of session it is, of those its agent hides by default (an
+	// Antigravity app conversation, a Codex voice thread), as the user turned them on.
+	Kinds []EntryKindDTO `json:"kinds,omitempty"`
 	// RemoteControl is "on" or "off" when the open session says whether Remote Control
 	// reaches it ("" when it doesn't say or isn't open); RemoteURL is its page then.
 	RemoteControl     string           `json:"remoteControl,omitempty"`
@@ -143,6 +147,32 @@ type EntryDTO struct {
 	// this machine.
 	Handoff []app.HandoffTarget `json:"handoff"`
 	Hop     []app.HandoffTarget `json:"hop"`
+}
+
+// EntryKindDTO is a kind of session (agent.SessionKind) a session is: its id ("app") and
+// what the agent's kinds call it ("Antigravity app conversations").
+type EntryKindDTO struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// kindsOf are the Spec.Kinds the session is, in the Spec's order; a kind the module does
+// not declare is left out.
+func kindsOf(core *app.App, e app.Entry) []EntryKindDTO {
+	if len(e.Session.Kinds) == 0 {
+		return nil
+	}
+	m, ok := core.Module(e.Agent)
+	if !ok {
+		return nil
+	}
+	var out []EntryKindDTO
+	for _, k := range m.Spec().Kinds {
+		if slices.Contains(e.Session.Kinds, k.ID) {
+			out = append(out, EntryKindDTO{ID: k.ID, Name: k.Name})
+		}
+	}
+	return out
 }
 
 // CopyDTO is one copy of a session, on some machine and in some agent.
@@ -615,6 +645,7 @@ func entryDTO(core *app.App, inv *app.Inventory, it app.Item, targets []AgentOpt
 	if e.Live.State == agent.Live && e.Live.App {
 		d.App = appName(core, inv.Machine(e.Machine), e)
 	}
+	d.Kinds = kindsOf(core, e)
 	if e.Live.State == agent.Live {
 		d.RemoteControl, d.RemoteURL = e.Live.RemoteControl, e.Live.RemoteURL
 	}

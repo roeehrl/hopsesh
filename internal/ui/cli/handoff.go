@@ -451,7 +451,7 @@ func (r *run) hop(cmd *cobra.Command, from string, id agent.SessionID, to string
 	}
 	via := ""
 	if f := cmd.Flags().Lookup("in"); f != nil {
-		via = f.Value.String()
+		via = agentArg(f.Value.String())
 	}
 	if f := cmd.Flags().Lookup("to-dir"); f != nil && f.Value.String() != "" {
 		opt.TargetDir = expandHome(f.Value.String())

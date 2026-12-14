@@ -206,6 +206,7 @@ func pull(cmd *cobra.Command, refArg string) error {
 		return r.pullCloud(cmd, cloud, id, opt)
 	}
 	in, _ := cmd.Flags().GetString("in")
+	in = agentArg(in)
 	ref := app.ParseRef(refArg)
 	inv := r.scanFor(cmd, ref.Machine, ref)
 	defer inv.Close()

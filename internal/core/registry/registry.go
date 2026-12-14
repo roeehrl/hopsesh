@@ -19,15 +19,16 @@ var idSyntax = regexp.MustCompile(`^[a-z][a-z0-9]{1,15}$`)
 
 // Registry is the set of agent modules.
 type Registry struct {
-	mods   []agent.Module
-	byID   map[agent.ID]agent.Module
-	names  map[string]agent.ID
-	clouds map[string]agent.ID // cloud name → the module that reaches it
+	mods    []agent.Module
+	byID    map[agent.ID]agent.Module
+	names   map[string]agent.ID
+	aliases map[string]agent.ID // a short name commands accept → its module's id
+	clouds  map[string]agent.ID // cloud name → the module that reaches it
 }
 
 // New checks and registers modules (in display order).
 func New(mods ...agent.Module) (*Registry, error) {
-	r := &Registry{byID: map[agent.ID]agent.Module{}, names: map[string]agent.ID{}, clouds: map[string]agent.ID{}}
+	r := &Registry{byID: map[agent.ID]agent.Module{}, names: map[string]agent.ID{}, aliases: map[string]agent.ID{}, clouds: map[string]agent.ID{}}
 	for _, m := range mods {
 		s := m.Spec()
 		switch {
@@ -55,9 +56,23 @@ func New(mods ...agent.Module) (*Registry, error) {
 				return nil, fmt.Errorf("agent module %s marks %s experimental but does not implement it", s.ID, c)
 			}
 		}
+		for _, a := range s.Aliases {
+			if !idSyntax.MatchString(a) {
+				return nil, fmt.Errorf("agent module %s: its alias %q is not valid", s.ID, a)
+			}
+			if other, ok := r.aliases[a]; ok {
+				return nil, fmt.Errorf("agent modules %s and %s both use the alias %s", other, s.ID, a)
+			}
+			r.aliases[a] = s.ID
+		}
 		r.mods = append(r.mods, m)
 		r.byID[s.ID] = m
 		r.names[s.Name] = s.ID
+	}
+	for a, id := range r.aliases {
+		if r.byID[agent.ID(a)] != nil {
+			return nil, fmt.Errorf("agent module %s's alias %s is another module's id", id, a)
+		}
 	}
 	return r, nil
 }
@@ -69,6 +84,16 @@ func (r *Registry) All() []agent.Module { return r.mods }
 func (r *Registry) Get(id agent.ID) (agent.Module, bool) {
 	m, ok := r.byID[id]
 	return m, ok
+}
+
+// Resolve is the module id a command's agent name means: an id as it is, an alias
+// ("agy") as its module's id. Anything else comes back unchanged, for the caller to refuse
+// as an unknown agent.
+func (r *Registry) Resolve(name string) agent.ID {
+	if id, ok := r.aliases[name]; ok {
+		return id
+	}
+	return agent.ID(name)
 }
 
 // ByName returns the id of a module by its display name ("Claude Code").

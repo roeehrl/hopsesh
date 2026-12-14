@@ -461,6 +461,7 @@ function row(e, level) {
  const chips = presenceChips(e);
 if(accountShown(e)) chips.push(h("span", {class:"chip account-chip"+(e.owner?.recorded?"":" unrecorded"),title:accountTitle(e)},h("span",{class:"chip-t"},accountShown(e))));
   if (e.cloud) chips.push(cloudChip(e.machine));
+  for (const k of e.kinds || []) chips.push(h("span", { class: "chip kind-chip", title: k.name.replace(/s$/, "") }, k.id));
   // An old copy (the copy a move left behind) says where it went and what to watch for
   // instead of its role; the active copy carries one chip for its old copies' worst.
   const away = isOldCopy(e);

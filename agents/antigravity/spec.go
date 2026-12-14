@@ -60,7 +60,9 @@ var sqlDenied = []string{
 // conversations in stores side by side in ~/.gemini.
 func (*Module) Spec() agent.Spec {
 	return agent.Spec{
-		ID:            id,
+		ID: id,
+		// The command's own name, so `--in agy` and `--agent agy` work.
+		Aliases:       []string{binName},
 		Name:          "Antigravity",
 		Vendor:        "Google",
 		Stability:     agent.Experimental,

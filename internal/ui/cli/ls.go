@@ -30,6 +30,7 @@ shows the cloud sessions only, with the local sessions their vendor mirrors.`,
 			defer r.app.Catalog.Close()
 			host, _ := cmd.Flags().GetString("host")
 			agentID, _ := cmd.Flags().GetString("agent")
+			agentID = agentArg(agentID)
 			repo, _ := cmd.Flags().GetString("repo")
 			liveOnly, _ := cmd.Flags().GetBool("live")
 			noLocal, _ := cmd.Flags().GetBool("no-local")

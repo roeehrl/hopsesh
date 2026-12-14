@@ -71,7 +71,7 @@ const maxDepth = 64
 
 // Classify walks up from pid's parent to the first ancestor it knows: hopsesh itself
 // (self, or any process named like hopsesh's app), iTerm2, Terminal, tmux, an ssh login,
-// an editor, Windows Terminal, or an agent's desktop app (Claude, Codex, OpenCode). The nearest one wins (a
+// an editor, Windows Terminal, or an agent's desktop app (Claude, Codex, OpenCode, Antigravity). The nearest one wins (a
 // session in tmux inside iTerm2 is tmux's). The walk is bounded and safe against cycles
 // (Windows keeps a parent's pid after the parent exits, and it can be reused). Nothing
 // known gives KindUnknown.
@@ -172,6 +172,13 @@ var unixNames = []rule{
 	// window shares: a server, never where a session is shown, so not a host.
 	{name: "OpenCode", kind: KindApp("opencode"), app: "OpenCode"},
 	{name: "OpenCode Helper", prefix: true, kind: KindApp("opencode"), app: "OpenCode"},
+	// The Antigravity app (Electron, bundle com.google.antigravity): "Antigravity" and its
+	// "Antigravity Helper (Renderer)" and the like. Its language_server, which the app
+	// starts and which holds the app's conversations open (agents/antigravity knows it by
+	// its arguments), is the app's child, so a program it runs (a tool's command) walks up
+	// through it to the app. agy, the CLI, runs in a terminal and is not a host.
+	{name: "Antigravity", kind: KindApp("antigravity"), app: "Antigravity"},
+	{name: "Antigravity Helper", prefix: true, kind: KindApp("antigravity"), app: "Antigravity"},
 	// Editors: the macOS app and its helpers, then the Linux program.
 	{name: "Code", kind: KindIDE, app: "VS Code"},
 	{name: "Code Helper", prefix: true, kind: KindIDE, app: "VS Code"},

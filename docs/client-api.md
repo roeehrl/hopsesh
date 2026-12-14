@@ -108,7 +108,7 @@ Sessions come newest first.
 | `live.state` | `live`, `ended` or `unknown` |
 | `live.status` | the agent's own words (`busy`, `idle`, `waiting for …`) |
 | `live.pids` | the processes that have the session open |
-| `live.app` | it is open in the agent's desktop app |
+| `live.app` | it is open in the agent's desktop app (for Antigravity: the app, or its language server, holds the conversation open) |
 | `live.remoteControl`, `live.remoteUrl` | Claude Code's Remote Control: `on` with its claude.ai page, `off`, or absent when the agent doesn't say |
 | `replica` | this copy in the session's lineage (see Identity below) |
 | `hop` | how this copy came here: `{operation, kind, machine, agent, at}`; `kind` is `moved`, `continued`, `fetched`, `handoff`, `returned` or `continuation` |
@@ -168,7 +168,7 @@ Works out a move or continuation. Nothing changes.
 |---|---|
 | `session` | a ref from the catalog |
 | `to` | `""` (or this machine's name) brings the session here. Another machine's name sends it there; only a session on this machine can be sent (feature `plan.push`). To bring a session to another machine, ask hopsesh there. |
-| `agent` | continue it in another agent (`"claude"`, `"codex"`, `"opencode"`); `""` keeps its own |
+| `agent` | continue it in another agent (`"claude"`, `"codex"`, `"opencode"`, `"antigravity"`); `""` keeps its own. The id, not the command line's short name (`agy`). |
 | `dir` | the folder it goes to (`""`: hopsesh finds or clones the same repository) |
 | `fork` | keep the original usable instead of blocking it |
 | `clone` | clone the repository there when it isn't (into hopsesh's repositories folder) |

@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -63,5 +64,46 @@ func TestAccountKeysOpenCode(t *testing.T) {
 		if !strings.Contains(b.String(), want) {
 			t.Errorf("the view lacks %q:\n%s", want, b.String())
 		}
+	}
+}
+
+// Antigravity is in the TUI like the others: its conversations are rows that name it, the
+// agent picker offers it for another agent's session, and the others for its own.
+func TestAntigravityInTheTUI(t *testing.T) {
+	m := newModel(t)
+	m.width, m.height = 140, 50
+	m.Update(m.Init()())
+	defer m.inv.Close()
+	view := m.View().Content
+	for _, want := range []string{"Antigravity", "Speed up the search index", "Parser notes"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("the list lacks %q:\n%s", want, view)
+		}
+	}
+	targets := func(agentID agent.ID) []agent.ID {
+		for _, r := range m.rows {
+			if r.item != nil && r.item.Entry.Agent == agentID {
+				m.sel, m.target = r, ""
+				break
+			}
+		}
+		if m.sel.item == nil || m.sel.item.Entry.Agent != agentID {
+			t.Fatalf("no %s row", agentID)
+		}
+		var out []agent.ID
+		for range 8 {
+			m.target = m.nextAgent()
+			if m.target == "" {
+				break
+			}
+			out = append(out, m.target)
+		}
+		return out
+	}
+	if got := targets("claude"); !slices.Contains(got, "antigravity") {
+		t.Errorf("a Claude Code session's picker: %v", got)
+	}
+	if got := targets("antigravity"); !slices.Contains(got, "claude") || !slices.Contains(got, "codex") || slices.Contains(got, "antigravity") {
+		t.Errorf("an Antigravity conversation's picker: %v", got)
 	}
 }

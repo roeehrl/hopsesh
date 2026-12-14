@@ -21,9 +21,10 @@ export default async function setup() {
   const home = process.env.HOPSESH_DEMO_HOME || join(tmpdir(), `hopsesh-real-${process.pid}`);
   const env = JSON.parse(execFileSync("go", ["run", "./internal/devtools/webtest", "-home", home, "-prepare", "-world", laptop ? "empty" : "test"],
     { cwd: root, encoding: "utf8" }));
-  // Stand-ins come first on PATH: opencode for the tests, whose demo home has OpenCode
-  // sessions, so the real app never runs a real OpenCode; codex for the laptop's shots.
-  Object.assign(env, standIns(home, env, laptop ? ["codex"] : ["opencode"]));
+  // Stand-ins come first on PATH: opencode and agy for the tests, whose demo home has
+  // OpenCode sessions and Antigravity conversations, so the real app never runs a real
+  // OpenCode or agy; codex for the laptop's shots.
+  Object.assign(env, standIns(home, env, laptop ? ["codex"] : ["opencode", "agy"]));
   if (laptop) Object.assign(env, laptopWorld(home, env, dirname(exe)));
   const appEnv: Record<string, string | undefined> = { ...process.env, ...env, HOPSESH_E2E_CDP_PORT: port };
   // An empty value is one to unset (testkit.Env): OpenCode reads an empty OPENCODE_DB as set.

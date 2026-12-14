@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
@@ -161,6 +162,9 @@ type AgentDTO struct {
 	Clouds []AgentCloudDTO `json:"clouds"`
 	// Runtime is "app" when the agent runs from its desktop app's bundled runtime here.
 	Runtime string `json:"runtime,omitempty"`
+	// App is its desktop app as found here, with its version ("Antigravity 2.40.0"); ""
+	// when none is.
+	App string `json:"app,omitempty"`
 	// Kinds are sessions hidden unless shown (voice conversations, Work threads).
 	Kinds []AgentKindDTO `json:"kinds"`
 	AgentFacts
@@ -229,6 +233,23 @@ func agentFacts(m agent.Module, goos string) AgentFacts {
 		f.RemoteControlTyped = rc.RemoteControlInSession()
 	}
 	return f
+}
+
+// desktopLine names an agent's desktop app found here, with its version: the product's
+// name (agent.Desktop), else the bundle's ("Antigravity"); "" when none was found.
+func desktopLine(s agent.Spec, in agent.Install) string {
+	d := strings.TrimRight(filepath.ToSlash(in.Desktop), "/")
+	if !strings.HasSuffix(d, ".app") && !strings.HasSuffix(strings.ToLower(d), ".exe") {
+		return ""
+	}
+	name := strings.TrimSuffix(strings.TrimSuffix(path.Base(d), ".app"), ".exe")
+	if s.Desktop != nil && s.Desktop.Product != "" {
+		name = s.Desktop.Product
+	}
+	if in.DesktopVersion != "" {
+		name += " " + in.DesktopVersion
+	}
+	return name
 }
 
 // AgentKindDTO is a kind of session hidden by default, and whether the user shows it.
@@ -427,6 +448,9 @@ func (a *App) agentsLocked() []AgentDTO {
 		}
 		if st, ok := here[s.ID]; ok && (st.Install.Present || st.Install.Binary != "") {
 			d.Version, d.Runtime, d.Folder = st.Install.Version, st.Install.Runtime, st.Install.Main()
+		}
+		if st, ok := here[s.ID]; ok {
+			d.App = desktopLine(s, st.Install)
 		}
 		out = append(out, d)
 	}

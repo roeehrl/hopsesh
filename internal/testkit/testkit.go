@@ -108,27 +108,16 @@ func OpenCodeEnv(dir string) map[string]string {
 	}
 }
 
-// DemoHome fills h (which should be empty) with a repository at git/demo whose remote is
-// github.com/example/demo, Claude Code 2.1.284 sessions, Codex 0.153.2 threads, OpenCode
-// 2.3.0 sessions (DemoOpenCode) and Antigravity conversations (DemoAntigravity) in it.
-func DemoHome(h string) error {
-	return demoHome(h, true)
-}
-
-// DemoHomeWithoutAntigravity is DemoHome without Antigravity's conversations: the world the
-// browser specs are written for until they cover Antigravity (PR 6 of the Antigravity
-// plan).
-func DemoHomeWithoutAntigravity(h string) error {
-	return demoHome(h, false)
-}
-
 // DemoAntigravity are the Antigravity conversations of the demo home that hopsesh lists by
 // default: agy's, one with a subagent (its conversation is counted, not listed) and one
 // the person titled. The desktop app's fakeagy.DemoAppConv is there too, a kind hidden by
 // default.
 var DemoAntigravity = []string{fakeagy.DemoMain, fakeagy.DemoRenamed}
 
-func demoHome(h string, antigravity bool) error {
+// DemoHome fills h (which should be empty) with a repository at git/demo whose remote is
+// github.com/example/demo, Claude Code 2.1.284 sessions, Codex 0.153.2 threads, OpenCode
+// 2.3.0 sessions (DemoOpenCode) and Antigravity conversations (DemoAntigravity) in it.
+func DemoHome(h string) error {
 	repo := repoRoot()
 	demo := filepath.Join(h, "git", "demo")
 	if err := os.MkdirAll(demo, 0o700); err != nil {
@@ -179,10 +168,7 @@ func demoHome(h string, antigravity bool) error {
 	if err := demoOpenCode(filepath.Join(h, ".local", "share", "opencode", "opencode.db"), demo); err != nil {
 		return err
 	}
-	if antigravity {
-		return fakeagy.Demo(filepath.Join(h, ".gemini"), demo)
-	}
-	return nil
+	return fakeagy.Demo(filepath.Join(h, ".gemini"), demo)
 }
 
 // DemoOpenCode are the OpenCode sessions of the demo home, from the 2.3.0 sandbox capture:

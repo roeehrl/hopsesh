@@ -263,7 +263,7 @@ hopsesh terminals attach shows it again. Needs hopsesh set up there (hopsesh hos
 			defer r.app.Catalog.Close()
 			f := cmd.Flags()
 			ag, _ := f.GetString("agent")
-			req := peer.TerminalRequest{Kind: peer.TerminalNew, Agent: agent.ID(ag)}
+			req := peer.TerminalRequest{Kind: peer.TerminalNew, Agent: agent.ID(agentArg(ag))}
 			req.Profile, _ = f.GetString("profile")
 			req.Dir, _ = f.GetString("dir")
 			if s, _ := f.GetString("resume"); s != "" {

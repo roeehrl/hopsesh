@@ -74,6 +74,7 @@ func push(cmd *cobra.Command, refArg, machine string) error {
 		return err
 	}
 	in, _ := cmd.Flags().GetString("in")
+	in = agentArg(in)
 	ref := app.ParseRef(refArg)
 	if ref.Machine != "" && ref.Machine != app.LocalName() && ref.Machine != "local" {
 		return errors.New("push sends a session from this machine; to bring one here from elsewhere, use pull")

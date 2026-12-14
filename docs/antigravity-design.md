@@ -77,7 +77,7 @@ means it works with a stated loss. "N/P" means not possible; "✗" means intenti
 | Accounts / multiple profiles | Full / Partial | **✗ in this round** | D6. |
 | Account probe | Full / Partial | **Partial** | D6. |
 | Capacity / usage | Full | **Full (context) / Partial (plan)** | Model from `gen_metadata.chat_model.response_model`. Window from a table of Gemini models in the module (refreshed by the drift check). Usage from `CortexStepMetadata.model_usage`. Plan from `agy usage` only if V8 passes. |
-| Desktop app awareness | Full / Partial | **Partial** | Detect `/Applications/Antigravity.app` (macOS) and its install folders on Windows and Linux; list its store (D1). |
+| Desktop app awareness | Full / Partial | **Partial** | Detect `/Applications/Antigravity.app` (macOS) and its install folders on Windows and Linux; list its store (D1). As built in PR 6: on a Mac only; Settings › Agents names the app and its version, and presence knows its processes. |
 | Lineage / forks / undo | Full | **Full** | Lineage sidecar in hopsesh's state (as for OpenCode). Undo deletes the files hopsesh wrote, guarded by a stamp (as built: the steps' count, last `idx`, payload bytes and statuses), so work done since is never deleted, and it refuses while `agy` has the conversation open. |
 | Cloud hand-off from Antigravity | Full | **Full (to Claude / Codex clouds)** | Reader → IR → the existing cloud drivers. Built in PR 5 (tested to Claude Code cloud with the stand-ins). |
 | Antigravity's own cloud | — | **✗** | D11. |
@@ -85,7 +85,7 @@ means it works with a stated loss. "N/P" means not possible; "✗" means intenti
 | Continue Antigravity → Claude/Codex/OpenCode | — | **Full** | The reader lifts steps to IR (§4). Built in PR 5. |
 | Return into an existing Antigravity conversation | Full / Partial | **✗ in this round** | Appending steps to an existing conversation DB is the riskiest write. A return creates a new linked conversation, as OpenCode's does. |
 | Peer push | Full | **Full** | Bundle files are ordinary files once snapshotted (the conversation files hopsesh makes, its brain files and annotation). |
-| GUI / TUI / CLI / client API | Full | **Full** | Agent `antigravity`, short name `agy` accepted in commands (`--in agy`). |
+| GUI / TUI / CLI / client API | Full | **Full** | Agent `antigravity`, short name `agy` accepted in commands (`--in agy`). Built in PR 6 (`Spec.Aliases`; the client API takes the id). |
 
 ---
 
@@ -706,3 +706,53 @@ gates the PR named.
   sandbox `--gemini_dir`) resumed the written conversation and answered from its history. So the
   text-only writer ships (D4), and the fallback (a seeded conversation started with `agy -i`) is
   not needed.
+
+**Left by PR 6** (the window, the TUI and the CLI; presence; the browser specs):
+- **The `agy` alias.** `agent.Spec` gained `Aliases` (Antigravity declares `agy`, its command's
+  name). The registry refuses an alias that is not a valid name, that two modules declare, or
+  that is another module's id, and `Registry.Resolve` turns an alias into its id. The CLI
+  resolves every agent name a person types: `--in` (pull, push, a cloud's pull, a hop's `--in`),
+  `ls --agent`, `terminals run --agent`, `accounts add|register <agent>` and `notices
+  --agent`. The ids in help texts and in `hopsesh agents --json` (which now lists `aliases`)
+  are unchanged; a session ref (`antigravity/<id>`) and the client API take the id only.
+- **The window.** Antigravity has its own colour (`--antigravity`, a berry: `#7c2357` on
+  `#f7e3ee` in the light theme, `#eea7cf` on `#3b1f2e` in the dark one; each over 7:1, and apart
+  from the other agents' and from Moved's indigo), its chip and its preview label; the mark is
+  the module's `icon.svg`. Sessions lists, the Agent filter and grouping, the continue-in
+  menus, the TUI's agent picker and its rows needed nothing new: they come from the modules.
+  New and generic: a session's kinds reach the window (`EntryDTO.Kinds`), so an app
+  conversation, once Settings › Agents shows them, has an `app` chip and "Antigravity app
+  conversation" in its details (Codex's voice and Work threads and OpenCode's archived
+  sessions show theirs the same way); Settings › Agents names a kind that starts with its
+  agent's name as it is ("Show Antigravity app conversations"); and every agent whose desktop
+  app was found says so there ("Desktop app installed on this Mac: Antigravity 2.40.0",
+  `AgentDTO.App`). Antigravity declares no `agent.Desktop`: its app reads "Antigravity app" in
+  presence places and "Antigravity desktop" in the protection card, and nothing treats it as a
+  shared app hopsesh must not quit, since hopsesh never stops it anyway.
+- **Protection in Settings.** The hook's state comes from PR 4's `HookTrust`. An agent that
+  runs hooks with no approval step (no `HookApprover`, not a plugin) reads "Installed ·
+  Antigravity runs it without asking", not "trusted by the agent".
+- **Resuming an app conversation** still refuses (V9, PR 7): the window shows the module's
+  "this conversation is the Antigravity app's: open it there".
+- **Presence.** `presence.go` knows the app's processes, "Antigravity" and "Antigravity
+  Helper (…)" (cut to 16 bytes by macOS), as `antigravity-app`. The language server the app
+  starts is its child, so a program it runs walks up to the app without a rule of its own; agy,
+  which has its conversations open in-process, is a terminal's. The module's `Live` marks a
+  presence lock's holder as the app's when it is in the app's or the IDE's store, or when the
+  process is the app's by name or by its arguments (`language_server` with `--subclient_type
+  hub` or `--app_data_dir antigravity`, or run from inside `Antigravity.app/Contents/`), read
+  through `ProcCommands`. A drift format, `antigravity-desktop-process`, watches those names.
+  Not done: Windows and Linux names for the app (it is detected on a Mac only), and telling an
+  IDE's language server apart from the app's.
+- **The browser specs** run on the full demo home again (`DemoHomeWithoutAntigravity` is
+  gone): the webtest program plays `agy` too, first on PATH, as do the real-window tests'
+  stand-ins. `?antigravity=app` puts the app's `Info.plist` (2.40.0) in the demo home's
+  `~/Applications`. New: `antigravity.spec.ts` (listing with sizes in messages, the subagent
+  counted, the preview and its colour in both themes, the Agent filter, continuing in and out
+  and undo, the app's conversations and their kind, the protection hook offered and installed,
+  the desktop app line on a Mac). The specs that count sessions or name agents were updated for
+  the two new rows.
+- **Client API docs:** the `agent` values gain `"antigravity"` (the id; not `agy`).
+- **Not in this PR:** the TUI and the window have no Antigravity-specific copy for a moved
+  original's tool calls being refused (the notice says it); the app's own `antigravity://`
+  link and the matrices are PR 7's.
