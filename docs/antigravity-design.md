@@ -1,7 +1,7 @@
 # Plan: first-class Google Antigravity support in hopsesh
 
-**Status: proposed.** Nothing is built yet. Implementation starts once the decisions in §0 are
-answered.
+**Status: approved 2026-12-14.** The decisions in §0 were accepted as recommended, except D9,
+which the user widened (the table shows the decision as taken). Nothing is built yet.
 
 Baseline: hopsesh `main` @ 15cef7d (0.9.1). On the machine the plan was written on:
 - Antigravity CLI `agy` 1.5.30 (`~/.local/bin/agy`, Go, arm64);
@@ -28,7 +28,7 @@ Each has a recommendation.
 | D6 | **Accounts and profiles.** Sign-in lives in the macOS keychain (go-keyring), per macOS user, not per data folder. A second data folder (`agy --gemini_dir`) may therefore share the sign-in (UNVERIFIED). | Ship one account, with no profiles, in this round. Add profiles in an optional PR 9 only if the sandbox shows that a second `--gemini_dir` keeps its own sign-in (V7). The account probe reports only "signed in" or "not signed in", from `agy usage` if it prints no secrets (V8), else not at all. |
 | D7 | **Protection hooks.** Antigravity reads hooks from `~/.gemini/config/hooks.json`, a map from a hook-set name to its events, shared by the CLI and the app. The other option is a plugin under `~/.gemini/config/plugins/hopsesh/`, which needs `config.json`'s `plugins.hopsesh.enabled` set. | One `"hopsesh"` entry in `hooks.json`. hopsesh adds, updates and removes only that key and leaves the others as they are, as it does with Claude's `settings.json`. User hooks fail open, so hopsesh's hook blocks by printing `{"decision":"deny"}` and exiting 0. It also returns `allow` for the user's hopsesh allow-rules. |
 | D8 | **Test fixtures.** Most fixtures can be built by hopsesh's own encoder. Checking that `agy` really resumes a written conversation needs real `agy` runs in a sandbox (`--gemini_dir` in the scratchpad), and each run is a model turn on your Google account (a few short prompts, under 20 turns in total). An app-conversation sample needs one turn in the desktop app. | Yes to sandbox `agy` runs with short prompts. For the app sample, you run one short turn in the app and hopsesh copies the files into the scratchpad. No real conversation of yours is committed; committed fixtures are synthesized or scrubbed sandbox ones. |
-| D9 | **Version range.** The format changes between releases: `step_format`, a legacy `.pb` store, a "DB trajectory V2" switch, and new step types (the changelog notes "unknown step type" errors when older conversations are resumed). | Support `agy` 1.5.x and the app 2.40.x only, with conversation DB `user_version` 1 and `step_format` 0. Anything else is listed with an "unsupported version" note and never moved or written. Each new release widens the range after the drift check passes. |
+| D9 | **Version range.** The format changes between releases: `step_format`, a legacy `.pb` store, a "DB trajectory V2" switch, and new step types (the changelog notes "unknown step type" errors when older conversations are resumed). | **Decided:** `agy` 1.5 and later, and the app 2.40 and later, with no upper bound. Older versions are "unsupported". Newer versions are not refused by number; the format itself is gated instead: a conversation DB `user_version` other than 1, a `step_format` other than 0, or a field that the partial schema knows changing type makes that conversation read-only, with an "unsupported format" note, never moved or written. CI's drift check installs the latest `agy` and runs the format and resume checks against it, so a later release that breaks hopsesh is caught there, before users report it (§6, PR 7). |
 | D10 | **Stability.** | Ship as `Experimental`. Move to `Stable` after two green weeks of the nightly real-agent job and a pass of the manual checklist (§7.4), as for OpenCode. |
 | D11 | **Antigravity's own cloud** (`agy --remote-agent`, remote projects). | Not in this round: no hand-off into it and no listing of remote agents. |
 
@@ -156,7 +156,8 @@ All under `~/.gemini/` (moved by `HOME`, or by `agy`'s hidden `--gemini_dir=<abs
 
 ### 2.5 Versions
 
-- `agy --version` prints `1.5.30`; `agy update` self-updates.
+- `agy --version` prints `1.5.30`; `agy update` self-updates. Supported: 1.5 and later; the app
+  2.40 and later (D9).
 - The app version is in `Info.plist` (`CFBundleShortVersionString`); the app updates with
   electron-updater.
 - Format signals:
@@ -197,8 +198,10 @@ The agent id is `antigravity`, with the CLI alias `agy`. It registers in `agents
   - `geminiDir` is `~/.gemini`, or `HOPSESH_ANTIGRAVITY_GEMINI_DIR` for tests;
   - `appDir` is one of `antigravity-cli`, `antigravity`, `antigravity-ide`.
 - **Installed** means `agy` was found on PATH or in `~/.local/bin`, or the desktop app was found.
-- **Unsupported** stores are listed with a note and are read-only: a conversation DB
-  `user_version` other than 1, or any step with `step_format` ≠ 0 (D9).
+- **Unsupported:** an `agy` older than 1.5 or an app older than 2.40 is "unsupported version".
+  Newer versions are accepted (D9). A conversation whose format is not the known one (conversation
+  DB `user_version` ≠ 1, a step with `step_format` ≠ 0, or a known field with another wire type)
+  is listed with an "unsupported format" note and is read-only.
 
 ### 3.3 Reading safely
 
@@ -294,9 +297,21 @@ the store is written.
 - **Capacity:** a Gemini window table, in `agents/antigravity/capacity.go`.
 - **Presence:** process rules for `agy` and the app's `language_server --subclient_type hub`.
 - **GUI:** agent colour token and chip, and the app awareness line.
-- **Drift:** `internal/devtools/agydrift`. It extracts descriptors from a local `agy` binary, in
-  memory only, and checks that every field number and type in the partial schema still matches.
-  The nightly job runs it.
+- **Drift (D9):** a new `antigravity` target (and `antigravity-desktop`) in
+  `internal/devtools/driftmanifest`, so the weekly drift workflow (`.github/workflows/drift.yml`,
+  `ci/drift/probe.sh`) installs the latest `agy` on its runner and checks it:
+  - `internal/devtools/agydrift` extracts the descriptors from that `agy` binary, in memory only,
+    and fails when a field number, wire type or enum value in the partial schema no longer
+    matches, or when the conversation DB schema (tables, columns, `user_version`) changed.
+  - The stand-in `agy` is compared command by command with the real one (`--version`, `-r` on a
+    missing id, `conversations list` on a fixture store under a scratch `--gemini_dir`), as is
+    done for OpenCode's stand-in.
+  - A format snapshot (`snapshots/antigravity/`) records what the latest release produced, so the
+    review sees what changed.
+  - A failure goes into the drift issue (label `upstream-drift`) with the version that broke.
+  - The nightly real-agent job also runs the resume checks (V1, V4, V5) against the latest `agy`
+    when its Google sign-in secret is configured; without it, that part is skipped and says so.
+  - How `agy` is installed on a CI runner without signing in is an open item for PR 7.
 
 ---
 
@@ -364,13 +379,13 @@ gates the PR named.
 | 4 | `hooks.json` protection, allow/ask rules, notice; skill template examples | ~0.6k + 0.5k |
 | 5 | Reader → IR and Writer (D4); continue in both directions; cloud hand-off through IR | ~1.1k + 0.9k |
 | 6 | GUI, TUI and CLI surfaces; presence process rules; Playwright specs | ~0.5k + 0.6k |
-| 7 | Desktop-app store and resume link (D1, V9); matrices; nightly real-agent job; drift tool | ~0.8k + 0.9k |
+| 7 | Desktop-app store and resume link (D1, V9); matrices; nightly real-agent job; drift target, `agydrift` and the latest-`agy` checks in CI (D9) | ~0.9k + 1.0k |
 | 8 | Docs (`docs/antigravity.md`, README in 3 languages), plugin/skill, packaging, CHANGELOG | copy |
 | 9 *(optional, D6)* | Profiles | ~0.6k + 0.4k |
 
 **Risks:**
-- **Format drift:** a closed, fast-moving format. Mitigated by the version gate (D9), the drift
-  check and refusing unknown step formats.
+- **Format drift:** a closed, fast-moving format, and no upper version bound (D9). Mitigated by
+  the format gate, CI's drift check against the latest `agy`, and refusing unknown step formats.
 - **Resume of written conversations:** the stand-in cannot prove it; V1/V4/V5 and the nightly job
   can.
 - **The model's view of a converted history:** D4's text rendering loses structure.
