@@ -5,7 +5,8 @@ name: mesh
 # and no secret), and the runners swap tickets and keys through this run's artifacts
 # (internal/devtools/meshrdv). Pull requests run macOS ↔ Windows, the one pair no single
 # runner covers, without blocking the PR (public relays are best effort); the nightly run
-# covers all three systems and blocks. Rows use Claude Code, Codex and OpenCode (stand-ins).
+# covers all three systems and blocks. Rows use Claude Code, Codex, OpenCode and Antigravity
+# (stand-ins).
 
 on:
   pull_request:
@@ -30,7 +31,7 @@ jobs:
       matrix:
         node: ${{ fromJSON(github.event_name == 'pull_request' && '["macos","windows"]' || '["linux","windows","macos"]') }}
     runs-on: ${{ fromJSON('{"linux":"ubuntu-24.04","windows":"windows-2025","macos":"macos-15"}')[matrix.node] }}
-    timeout-minutes: 75
+    timeout-minutes: 90 # Antigravity took the pairwise rows from 98 to 126 per peer
     env:
       NODE: ${{ matrix.node }}
       NODES: ${{ github.event_name == 'pull_request' && 'macos windows' || 'linux windows macos' }}

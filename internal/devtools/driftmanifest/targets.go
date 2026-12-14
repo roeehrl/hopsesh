@@ -38,7 +38,11 @@ type target struct {
 	// Package is the npm package with the CLI that Watch.Help runs. The probe installs it
 	// at Tested and at its latest version and diffs the two; without a package the help
 	// comes from the runner's own CLI (gh) and is compared with last week's.
-	Package     string   `json:"package,omitempty"`
+	Package string `json:"package,omitempty"`
+	// Installer is a script of hopsesh's checkout that installs the CLI where npm has no
+	// package (`<installer> latest|<version> <folder>` puts it in <folder>/bin): the
+	// probe installs the latest with it, and the baseline when the script pins that version.
+	Installer   string   `json:"installer,omitempty"`
 	VersionArgv []string `json:"versionArgv,omitempty"` // prints the version hopsesh parses
 	Watch       watch    `json:"watch"`
 }
@@ -98,6 +102,11 @@ type watch struct {
 	// Tests is a `go test -run` pattern for hopsesh's real-agent tests, run against the
 	// latest CLI (no model calls).
 	Tests string `json:"tests,omitempty"`
+	// Checks are hopsesh's own programs run against the latest CLI (no model calls), from
+	// its checkout: {bin} is the CLI's folder, {snapshots} the target's snapshot folder.
+	// Exit 0 is a match, 1 a mismatch (a break for the review), anything else no check.
+	// Their output is Markdown for the review.
+	Checks [][]string `json:"checks,omitempty"`
 }
 
 // feed is a changelog or release feed. markdown: a CHANGELOG, cut at the tested version
@@ -260,22 +269,34 @@ var agentWatch = map[agent.ID]target{
 			{Version: "2.2.7", Gates: "the protection plugin: a folder plugin through Plugin.define (tool, permission and session hooks, session events, instruction entries, plugin storage) and GET /api/plugin", Source: "agents/opencode/hooks.go", Relies: []string{"api"}},
 		},
 	},
-	// Read side only for now (docs/antigravity-design.md, PR 1); the full watch list, with
-	// help probes, the partial schema's descriptors and the latest-agy checks, is PR 7's.
+	// agy is not on npm: scripts/install-agy.sh installs the latest from Google's release
+	// server, checked against its SHA-512, with no sign-in (docs/antigravity-design.md, D9).
 	"antigravity": {
 		Group: "local",
 		Surface: "Antigravity's stores in ~/.gemini (antigravity-cli for agy, antigravity for the desktop app, antigravity-ide), read without running agy: " +
 			"one SQLite database per conversation (conversations/<id>.db: trajectory_meta, steps with step_payload protobufs and step_format, gen_metadata, trajectory_metadata_blob; user_version 1), " +
 			"decoded with hopsesh's own partial schema of field numbers (agents/antigravity/pb), the summaries cache conversation_summaries.db (user_version 3; never its full-text index), " +
 			"annotations/<id>.pbtxt titles, presence/<id>.lock locks (never taken where the machine can name their openers), `agy -r <id>` and --gemini_dir, GEMINI.md and AGENTS.md",
-		Priority: "high",
-		Latest:   latest{From: "json", Ref: antigravityReleases, Field: ".latest.cli.version"},
+		Priority:    "high",
+		Latest:      latest{From: "json", Ref: antigravityReleases, Field: ".latest.cli.version"},
+		Installer:   "scripts/install-agy.sh",
+		VersionArgv: []string{"agy", "--version"},
 		Watch: watch{
-			Docs: antigravityDocs("cli/conversations", "cli/commands/resume", "cli/commands/title", "changelog", "customization-discovery", "fork"),
-			Grep: `conversation|conversations/|summar|annotation|pbtxt|presence|lock|step_format|trajectory|gemini_dir|\.gemini|antigravity-cli|resume|-r |title|subagent|fork|import|export|sqlite|database|deprecat|remov|rename|breaking`,
+			Docs: antigravityDocs("cli/conversations", "cli/commands/resume", "cli/commands/title", "changelog", "customization-discovery", "fork", "install", "cli/headless"),
+			Grep: `conversation|conversations/|summar|annotation|pbtxt|presence|lock|step_format|trajectory|gemini_dir|\.gemini|antigravity-cli|resume|-r |title|subagent|fork|import|export|sqlite|database|install|manifest|GEMINI_API_KEY|modelProvider|deprecat|remov|rename|breaking`,
+			Help: [][]string{{"agy", "--help"}, {"agy", "conversations", "--help"}, {"agy", "conversations", "list", "--help"}},
+			// --gemini_dir, which the tests pass on every call, is hidden from the help.
+			Relies: []string{"-r", "--conversation", "--resume", "-p", "--print", "--add-dir", "conversations", "list", "--limit", "--sort"},
+			// The stand-in against the real agy (no turn, no sign-in), and the partial
+			// schema's messages, field numbers, wire kinds and enum values, and the
+			// databases' tables and columns, against the binary's own descriptors and
+			// schema (read in memory, never written).
+			Tests:  "TestRealAgyMatchesStandIn",
+			Checks: [][]string{{"go", "run", "./internal/devtools/agydrift", "-agy", "{bin}/agy", "-snapshots", "{snapshots}"}},
 			Formats: []format{
 				{ID: "antigravity-conversation", What: "a conversation's database: its tables, its format (user_version, step_format), the steps' payloads and metadata, the model calls and the conversation's metadata", Fields: []string{"trajectory_meta", "steps", "step_format", "step_payload", "metadata", "gen_metadata", "trajectory_metadata_blob", "user_version"}, Readers: []string{"agents/antigravity/store.go", "agents/antigravity/preview.go", "agents/antigravity/capacity.go"}},
-				{ID: "antigravity-steps", What: "the partial protobuf schema hopsesh keeps: the messages and field numbers it reads (prompts, replies, tool calls, usage, workspaces, context window)", Fields: []string{"gemini_coder.Step", "CortexStepUserInput", "CortexStepPlannerResponse", "ChatToolCall", "ModelUsageStats", "CortexTrajectoryMetadata", "CortexStepGeneratorMetadata", "ContextWindowMetadata"}, Readers: []string{"agents/antigravity/pb/schema.go"}},
+				{ID: "antigravity-steps", What: "the partial protobuf schema hopsesh keeps: the messages and field numbers it reads (prompts, replies, tool calls, usage, workspaces, context window), checked each week against the latest agy's own descriptors by agydrift", Fields: []string{"gemini_coder.Step", "CortexStepUserInput", "CortexStepPlannerResponse", "ChatToolCall", "ModelUsageStats", "CortexTrajectoryMetadata", "CortexStepGeneratorMetadata", "ContextWindowMetadata"}, Readers: []string{"agents/antigravity/pb/schema.go"}},
+				{ID: "antigravity-enums", What: "the enum values hopsesh reads or writes: step types, statuses and sources, a conversation's trajectory type and source, and the summaries cache's run statuses (by name)", Fields: []string{"CortexStepType", "CortexStepStatus", "CortexStepSource", "CortexTrajectoryType", "CortexTrajectorySource", "CascadeRunStatus"}, Readers: []string{"agents/antigravity/pb/enums.go"}},
 				{ID: "antigravity-summaries", What: "a store's summaries cache: titles, previews, folders, run status and subagents' parents", Fields: []string{"conversation_summaries", "conversation_parents", "parent_conversation_id", "nesting_depth", "workspace_uris", "last_modified_time", "CASCADE_RUN_STATUS_"}, Readers: []string{"agents/antigravity/store.go", "agents/antigravity/live.go"}},
 				{ID: "antigravity-annotation", What: "a conversation's annotation, whose top-level title field hopsesh reads and sets", Fields: []string{"annotations", ".pbtxt", "title"}, Readers: []string{"agents/antigravity/store.go", "agents/antigravity/titles.go"}},
 				{ID: "antigravity-presence", What: "the lock a program holds while it has a conversation open", Fields: []string{"presence", ".lock"}, Readers: []string{"agents/antigravity/store.go", "agents/antigravity/live.go"}},
@@ -383,7 +404,8 @@ var apps = []target{
 	{
 		ID: "antigravity-desktop", Name: "Antigravity desktop", Kind: "app", Group: "local", Vendor: "Google",
 		Surface: "the Antigravity desktop app (bundle com.google.antigravity, /Applications/Antigravity.app): its version (Info.plist), and its own store of conversations " +
-			"in ~/.gemini/antigravity, which hopsesh lists and previews; it does not open them in the app yet",
+			"in ~/.gemini/antigravity, which hopsesh lists, previews and moves; it does not open them in the app: the app's antigravity:// links (2.40) open its home with a prompt " +
+			"(open?prompt=), a plugin page or a sign-in's return, none a given conversation (V9), so a link that opens one is what to look for",
 		Priority: "high",
 		Latest:   latest{From: "json", Ref: antigravityReleases, Field: ".latest.hub.version"},
 		Floors: []floor{
@@ -391,8 +413,9 @@ var apps = []target{
 		},
 		Watch: watch{
 			Docs: antigravityDocs("overview", "features", "changelog"),
-			Grep: `desktop|app|conversation|bundle|com\.google\.antigravity|antigravity://|deep.link|url scheme|\.gemini|store|deprecat|remov|rename|breaking`,
+			Grep: `desktop|app|conversation|bundle|com\.google\.antigravity|antigravity://|deep.link|deeplink|url scheme|open\?prompt|\.gemini|store|deprecat|remov|rename|breaking`,
 			Formats: []format{
+				{ID: "antigravity-desktop-link", What: "the app's URL scheme (CFBundleURLSchemes antigravity): its links open the home with a prompt, a plugin page or a sign-in's return; none opens a given conversation, so hopsesh says to open an app conversation there", Fields: []string{"antigravity", "CFBundleURLSchemes", "open?prompt"}, Readers: []string{"agents/antigravity/antigravity.go", "agents/antigravity/spec.go"}},
 				{ID: "antigravity-desktop-bundle", What: "the app bundle: its identifier and version", Fields: []string{"com.google.antigravity", "CFBundleShortVersionString"}, Readers: []string{"agents/antigravity/antigravity.go"}},
 				{ID: "antigravity-desktop-process", What: "the app's processes, which presence counts as the Antigravity app, and its language server, which holds the app's conversations open (language_server --subclient_type hub --app_data_dir antigravity, in the bundle's Resources/bin)", Fields: []string{"Antigravity", "Antigravity Helper", "language_server", "--subclient_type", "--app_data_dir"}, Readers: []string{"internal/core/presence/presence.go", "agents/antigravity/live.go"}},
 			},

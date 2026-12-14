@@ -39,16 +39,16 @@ var (
 )
 
 // writtenSource is trajectory_meta.source of a conversation agy's CLI started.
-const writtenSource = 17
+const writtenSource = pb.TrajectoryCLI
 
 // Step sources (CortexStepSource): the person, and the model.
 const (
-	sourceUser  = 4
-	sourceModel = 2
+	sourceUser  = pb.SourceUser
+	sourceModel = pb.SourceModel
 )
 
 // stepDone is CORTEX_STEP_STATUS_DONE.
-const stepDone = 3
+const stepDone = pb.StatusDone
 
 // Profile is the fallback window (the core reads a write's real one from ContextCapacity),
 // tool calls as text, and no appends to an existing conversation.
@@ -179,7 +179,7 @@ func render(h agent.Host, req ir.WriteRequest, sid agent.SessionID, base time.Ti
 		ws.String(4, req.Header.GitBranch)
 	}
 	traj := new(pb.Builder).Message(1, ws).Message(2, timestamp(created)).String(6, string(sid)).String(7, uri).String(18, defaultProject).Encode()
-	conv.Rows["trajectory_meta"] = [][]any{{derivedID(string(sid), "trajectory"), string(sid), int64(4), int64(writtenSource)}}
+	conv.Rows["trajectory_meta"] = [][]any{{derivedID(string(sid), "trajectory"), string(sid), int64(pb.TrajectoryCascade), int64(writtenSource)}}
 	conv.Rows["trajectory_metadata_blob"] = [][]any{{"main", traj}}
 	last := created
 	var idx int64

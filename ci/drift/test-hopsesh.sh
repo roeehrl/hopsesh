@@ -21,9 +21,21 @@ jq -e '
   ([.targets[].watch.formats // [] | .[].id] | index("codex-session-meta") != null and index("claude-live-registry") != null and
     index("claude-remote-control-default") != null and index("claude-desktop-handoff") != null and
     index("opencode-session") != null and index("opencode-plugin") != null and index("opencode-desktop-bundle") != null and
-    index("antigravity-conversation") != null and index("antigravity-steps") != null and index("antigravity-desktop-bundle") != null) and
+    index("antigravity-conversation") != null and index("antigravity-steps") != null and index("antigravity-enums") != null and
+    index("antigravity-desktop-bundle") != null and index("antigravity-desktop-link") != null) and
   ([.targets[] | select(.id == "opencode") | .watch.tests == "TestRealOpenCode" and (.floors | length >= 2)] | all)
 ' "$OUT/manifest.json" > /dev/null
+# agy, which npm does not have: hopsesh's installer, its tests against the stand-in, and
+# agydrift against the binary's own descriptors and schema; the installer is executable and
+# the check is a package of the checkout.
+jq -e '
+  [.targets[] | select(.id == "antigravity")] | length == 1 and (.[0] |
+    .installer == "scripts/install-agy.sh" and (.package // "") == "" and .versionArgv == ["agy", "--version"] and
+    .watch.tests == "TestRealAgyMatchesStandIn" and (.watch.help | length >= 2) and (.watch.relies | index("-r") != null) and
+    (.watch.checks | length == 1) and (.watch.checks[0] | index("./internal/devtools/agydrift") != null and index("{bin}/agy") != null and index("{snapshots}") != null))
+' "$OUT/manifest.json" > /dev/null
+test -x scripts/install-agy.sh
+test -d internal/devtools/agydrift
 jq -e 'map(select(.id == "claude")) | .[0].baseline == "2.1.300"' "$OUT/versions.json" > /dev/null
 for id in claude codex opencode antigravity claude-desktop codex-desktop opencode-desktop antigravity-desktop; do test -s "$OUT/formats/$id.tsv"; done
 grep -q '^auth status	' "$OUT/help/claude/relies.tsv" 2> /dev/null || ! command -v claude > /dev/null

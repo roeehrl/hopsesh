@@ -25,8 +25,8 @@ import (
 
 // SeedReq makes a repository (if missing) and one session in it.
 type SeedReq struct {
-	Agent   string `json:"agent"` // claude | codex | opencode
-	ID      string `json:"id"`    // an OpenCode session's is ses_…
+	Agent   string `json:"agent"` // claude | codex | opencode | antigravity
+	ID      string `json:"id"`    // an OpenCode session's is ses_…; the others' are UUIDs
 	Title   string `json:"title"`
 	Text    string `json:"text"`    // the user's message (with the row's marker)
 	Large   bool   `json:"large"`   // pad the conversation to about 2 MB
@@ -86,8 +86,11 @@ func removeSession(r RemoveReq) error {
 	}
 	for _, f := range found {
 		if f.Agent == r.Agent && f.ID == r.ID {
-			if f.Agent == "opencode" {
+			switch f.Agent {
+			case "opencode":
 				return opencodeRemove(f.ID) // the anchor and its lineage stay
+			case "antigravity":
+				return agyRemove(f.ID) // the anchor and its lineage stay
 			}
 			return os.Remove(f.Path)
 		}
@@ -162,6 +165,9 @@ func seed(r SeedReq) (SeedRes, error) {
 	if err := ocRanOnce(); err != nil {
 		return res, err
 	}
+	if err := agyRanOnce(); err != nil {
+		return res, err
+	}
 	if r.State == "none" {
 		res.Cwd = filepath.Join(base(), "loose-"+short(r.ID))
 		if err := os.MkdirAll(res.Cwd, 0o755); err != nil {
@@ -224,6 +230,8 @@ func seed(r SeedReq) (SeedRes, error) {
 		res.File, err = codexThread(r, res.Cwd)
 	case "opencode":
 		res.File, err = opencodeSession(r, res.Cwd)
+	case "antigravity":
+		res.File, err = agyConversation(r, res.Cwd)
 	default:
 		err = fmt.Errorf("unknown agent %q", r.Agent)
 	}
@@ -416,7 +424,11 @@ func find(r FindReq) ([]Found, error) {
 	if err != nil {
 		return nil, err
 	}
-	return append(out, oc...), nil
+	ag, err := agyFind(r)
+	if err != nil {
+		return nil, err
+	}
+	return append(append(out, oc...), ag...), nil
 }
 
 // jsonEscape is s as it appears inside a JSON string (paths on Windows have \\).
@@ -426,8 +438,11 @@ func jsonEscape(s string) string {
 }
 
 func appendTurn(r AppendReq) error {
-	if r.Agent == "opencode" {
+	switch r.Agent {
+	case "opencode":
 		return opencodeTurn(r)
+	case "antigravity":
+		return agyTurn(r)
 	}
 	var rec map[string]any
 	now := time.Now().UTC()

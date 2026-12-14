@@ -61,7 +61,7 @@ func TestCloudRows(t *testing.T) {
 			t.Fatalf("no %s row: %v", k, n)
 		}
 	}
-	if n["handoff@claude-cloud"]+n["handoff@codex-cloud"] < 4 || len(rows) > 100 {
+	if n["handoff@claude-cloud"]+n["handoff@codex-cloud"] < 4 || len(rows) > 130 {
 		t.Fatalf("%v of %d rows", n, len(rows))
 	}
 }
@@ -118,5 +118,40 @@ func TestOpenCodeRows(t *testing.T) {
 	}
 	if err := setAgents("claude,gemini"); err == nil {
 		t.Fatal("an unknown agent must be refused")
+	}
+}
+
+// Antigravity is a source and a target of every operation between machines, paired with
+// itself, Claude Code and Codex, and of no cloud row; -agents leaves it out, giving the
+// three-agent rows.
+func TestAntigravityRows(t *testing.T) {
+	ops, pairs := map[string]bool{}, map[string]bool{}
+	for _, r := range pairwise(1) {
+		if r.From != "antigravity" && r.To != "antigravity" {
+			continue
+		}
+		if cloudOp(r.Op) || r.Op == "skill" || r.Repo == "worktree" && r.From == "antigravity" || r.From == "opencode" || r.To == "opencode" {
+			t.Fatalf("row %s", r)
+		}
+		ops[r.Op], pairs[r.From+">"+r.To] = true, true
+	}
+	for _, op := range []string{"move", "continue", "bounded", "push", "roundtrip", "quiet-roundtrip", "new-session", "conflict", "undo-used"} {
+		if !ops[op] {
+			t.Errorf("no Antigravity %s row", op)
+		}
+	}
+	for _, p := range []string{"antigravity>antigravity", "claude>antigravity", "antigravity>claude", "codex>antigravity", "antigravity>codex"} {
+		if !pairs[p] {
+			t.Errorf("no %s row", p)
+		}
+	}
+	if err := setAgents("claude,codex,opencode"); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = setAgents("") }()
+	for _, r := range pairwise(1) {
+		if r.From == "antigravity" || r.To == "antigravity" {
+			t.Fatalf("-agents claude,codex,opencode gave %s", r)
+		}
 	}
 }

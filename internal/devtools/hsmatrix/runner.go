@@ -529,8 +529,10 @@ func (r *runner) skill() error {
 		return err
 	}
 	paths := []string{filepath.Join(claudeDir(), "skills", "hopsesh", "SKILL.md")}
-	if ok, _ := standIn(); ok {
-		// OpenCode reads the copy Codex shares in ~/.agents/skills.
+	ocOK, _ := standIn()
+	agyOK, _ := agyStandIn()
+	if ocOK || agyOK {
+		// OpenCode and Antigravity read the copy Codex shares in ~/.agents/skills.
 		paths = append(paths, filepath.Join(homeDir(), ".agents", "skills", "hopsesh", "SKILL.md"))
 	}
 	for _, p := range paths {

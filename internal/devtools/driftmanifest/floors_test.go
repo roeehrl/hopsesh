@@ -197,7 +197,7 @@ func TestFormatsRead(t *testing.T) {
 	for _, id := range []string{"claude-oauth-account", "claude-transcript-identity", "claude-live-registry", "claude-hooks", "claude-desktop-identity",
 		"codex-auth", "codex-session-meta", "codex-writer-lock", "codex-hooks", "codex-app-bundle", "codex-app-link", "claude-desktop-link",
 		"opencode-session", "opencode-message", "opencode-catalog", "opencode-plugin", "opencode-desktop-bundle", "opencode-desktop-staged", "opencode-desktop-process",
-		"antigravity-desktop-bundle", "antigravity-desktop-process"} {
+		"antigravity-conversation", "antigravity-steps", "antigravity-enums", "antigravity-desktop-bundle", "antigravity-desktop-process", "antigravity-desktop-link"} {
 		if !all[id] {
 			t.Errorf("no format %s", id)
 		}

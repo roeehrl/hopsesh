@@ -225,7 +225,7 @@ func (pj projector) subagent(p *projection, st pb.Step, idx int64, add func(ir.N
 }
 
 // stepError is CORTEX_STEP_STATUS_ERROR.
-const stepError = 7
+const stepError = pb.StatusError
 
 // lastAnswer is a conversation's last reply.
 func lastAnswer(steps []pb.Step) string {

@@ -2,14 +2,17 @@ package e2e
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/roeehrl/hopsesh/agents/antigravity"
 	"github.com/roeehrl/hopsesh/agents/claude"
 	"github.com/roeehrl/hopsesh/agents/codex"
 	"github.com/roeehrl/hopsesh/agents/opencode"
@@ -24,11 +27,16 @@ import (
 
 // These cases run in the existing macOS/Linux/Windows context scenario matrix.
 // Native readers, writers, archives, receipts and undo all participate. OpenCode is the
-// stand-in 2.3.0 (not on Windows: it runs as a link to the test binary).
+// stand-in 2.3.0 (not on Windows: it runs as a link to the test binary); Antigravity's
+// conversations are agy 1.5.30's (fakeagy), on POSIX only.
 func TestContextReadableTransferBothDirections(t *testing.T) {
-	for _, pair := range [][2]string{{"claude", "codex"}, {"codex", "claude"}, {"claude", "opencode"}, {"codex", "opencode"}, {"opencode", "claude"}, {"opencode", "codex"}} {
+	for _, pair := range [][2]string{{"claude", "codex"}, {"codex", "claude"}, {"claude", "opencode"}, {"codex", "opencode"}, {"opencode", "claude"}, {"opencode", "codex"},
+		{"claude", "antigravity"}, {"codex", "antigravity"}, {"antigravity", "claude"}, {"antigravity", "codex"}} {
 		from, to := pair[0], pair[1]
 		t.Run(from+">"+to, func(t *testing.T) {
+			if (from == "antigravity" || to == "antigravity") && runtime.GOOS == "windows" {
+				t.Skip("Antigravity's presence lock and folders are tested on POSIX (as in agymove_test.go)")
+			}
 			ctx := context.Background()
 			root := t.TempDir()
 			ocBin := ""
@@ -36,12 +44,15 @@ func TestContextReadableTransferBothDirections(t *testing.T) {
 				ocBin = ocOnPath(t, root)
 			}
 			a, b := newLocation(t, "A", root), newLocation(t, "B", root)
-			mods := map[string]agent.Module{"claude": claude.New(), "codex": codex.New(), "opencode": opencode.New()}
-			installs := map[string]func(location) agent.Install{"claude": func(l location) agent.Install { return l.in }, "codex": codexInstall, "opencode": ocInstall}
+			mods := map[string]agent.Module{"claude": claude.New(), "codex": codex.New(), "opencode": opencode.New(), "antigravity": antigravity.New()}
+			installs := map[string]func(location) agent.Install{"claude": func(l location) agent.Install { return l.in }, "codex": codexInstall, "opencode": ocInstall, "antigravity": agyInstall}
 			for _, l := range []location{a, b} {
 				if ocBin != "" {
 					l.m.Facts.Binaries["opencode"] = agent.BinaryFact{Path: ocBin, Version: "opencode v2.3.0"}
 					os.MkdirAll(ocInstall(l).Main(), 0o700)
+				}
+				if from == "antigravity" || to == "antigravity" {
+					os.MkdirAll(agyStore(l), 0o700)
 				}
 			}
 			src, dst := mods[from], mods[to]
@@ -64,7 +75,9 @@ func TestContextReadableTransferBothDirections(t *testing.T) {
 			}
 			copy := findRouteSession(t, b, dst, di, p.Placement.Key)
 			seg := readAll(t, b, dst, di, copy)
-			if !strings.Contains(seg.Nodes[0].Text, "Transfer context") || !strings.Contains(seg.Nodes[0].Text, "never count forfeited alpha as paid") {
+			// Antigravity keeps a compaction as a CHECKPOINT step, which its reader counts and
+			// does not lift (Left by PR 5): from it there is no earlier summary to keep.
+			if !strings.Contains(seg.Nodes[0].Text, "Transfer context") || from != "antigravity" && !strings.Contains(seg.Nodes[0].Text, "never count forfeited alpha as paid") {
 				t.Fatal("first message lost the substantive earlier summary")
 			}
 			requests := 0
@@ -76,7 +89,9 @@ func TestContextReadableTransferBothDirections(t *testing.T) {
 					}
 				}
 			}
-			if requests != 1 || copy.LastPrompt != current || p.Continue.Report.Used > p.Continue.Report.Budget {
+			// An Antigravity conversation's last prompt is its last USER_INPUT step, which in a
+			// written one is hopsesh's own notice: the listing shows none (a gap of the module).
+			if requests != 1 || copy.LastPrompt != current && to != "antigravity" || p.Continue.Report.Used > p.Continue.Report.Budget {
 				t.Fatalf("request identity, last prompt or capacity changed: %d requests, last prompt %q, %d of %d", requests, copy.LastPrompt, p.Continue.Report.Used, p.Continue.Report.Budget)
 			}
 			graph, err := lineage.Read(host.LocalFS(), copy.Path)
@@ -84,7 +99,7 @@ func TestContextReadableTransferBothDirections(t *testing.T) {
 				t.Fatalf("invalid conversion lineage: %v", err)
 			}
 			archive, err := os.ReadFile(p.Continue.Report.Archive)
-			if err != nil || !strings.Contains(string(archive), "never count forfeited alpha") {
+			if err != nil || from != "antigravity" && !strings.Contains(string(archive), "never count forfeited alpha") || !strings.Contains(string(archive), "Historical worker evidence.") {
 				t.Fatal("portable summary archive missing")
 			}
 			if !unchanged() {
@@ -95,8 +110,11 @@ func TestContextReadableTransferBothDirections(t *testing.T) {
 				t.Fatal(err)
 			}
 			reach := journal.Files(func(string) (host.FS, error) { return host.LocalFS(), nil })
-			if to == "opencode" {
+			switch to {
+			case "opencode":
 				reach = ocReach(opencode.New(), b)
+			case "antigravity":
+				reach = agyReach(antigravity.New(), b)
 			}
 			if err = j.Undo(ctx, reach, false); err != nil {
 				t.Fatal(err)
@@ -106,6 +124,9 @@ func TestContextReadableTransferBothDirections(t *testing.T) {
 			}
 			if to == "opencode" && sessionThere(t, b, copy.Key.Session) {
 				t.Fatal("undo left the OpenCode session")
+			}
+			if _, err := os.Stat(agyDB(b, string(copy.Key.Session))); to == "antigravity" && !os.IsNotExist(err) {
+				t.Fatal("undo left the Antigravity conversation's database")
 			}
 		})
 	}
@@ -119,6 +140,40 @@ func pressuredSession(t *testing.T, l location, m agent.Module, in agent.Install
 	ctx := context.Background()
 	from := string(m.Spec().ID)
 	long := strings.Repeat("Historical worker evidence.\n", 150)
+	if from == "antigravity" {
+		seedJournal, err := journal.New(t.TempDir(), journal.KindContinue, "context source fixture")
+		if err != nil {
+			t.Fatal(err)
+		}
+		h, err := l.m.For(ctx, m.Spec(), in, seedJournal)
+		if err != nil {
+			t.Fatal(err)
+		}
+		const id = "a0a0a0a0-0000-4000-8000-0000000000cc"
+		if _, err := m.(agent.Writer).Write(ctx, h, in, ir.WriteRequest{Mode: ir.WriteNew, SessionID: id, Header: ir.Header{CWD: l.repo},
+			Items: []ir.Item{{Role: ir.RoleUser, Node: "initial", Text: "Investigate the worker payout presentation."}, {Role: ir.RoleAgent, Node: "reply", Text: "I will check the payout records."}}}); err != nil {
+			t.Fatal(err)
+		}
+		for i := 1; i <= 50; i++ {
+			agyTurn(t, l, id, long, long)
+		}
+		agyTurn(t, l, id, current, "")
+		s := findRouteSession(t, l, m, in, agent.SessionKey{Agent: "antigravity", Session: id})
+		snapshot := func() string {
+			db, err := sql.Open("sqlite", "file:"+agyDB(l, id)+"?mode=ro")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			var all string
+			if err := db.QueryRow(`SELECT group_concat(hex(step_payload), ',') FROM (SELECT step_payload FROM steps ORDER BY idx)`).Scan(&all); err != nil {
+				t.Fatal(err)
+			}
+			return all
+		}
+		before := snapshot()
+		return s, func() bool { return snapshot() == before }
+	}
 	if from == "opencode" {
 		seedJournal, err := journal.New(t.TempDir(), journal.KindContinue, "context source fixture")
 		if err != nil {

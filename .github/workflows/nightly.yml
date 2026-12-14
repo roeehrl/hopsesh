@@ -1,9 +1,11 @@
 name: nightly
 
 # What changes under hopsesh without a commit, and what is too slow for every pull request:
-# the latest Claude Code and Codex and a pinned OpenCode 2.x (no model calls), the real
+# the latest Claude Code, Codex and agy and a pinned OpenCode 2.x (no model calls), the real
 # desktop app on macOS and Linux, the terminal UI in a real pseudo-terminal (ConPTY on
-# Windows), and the scenario matrix at triple coverage. No secrets.
+# Windows), and the scenario matrix at triple coverage. One optional secret:
+# AGY_GEMINI_API_KEY, a Gemini API key for agy's model-turn checks (V1, V4, V5 of
+# docs/antigravity-design.md), which skip without it; pull requests never get it.
 
 on:
   schedule:
@@ -23,6 +25,9 @@ on:
       - internal/e2e/tuipty/**
       - internal/e2e/realagents_test.go
       - internal/e2e/realopencode_test.go
+      - internal/e2e/realagy*_test.go
+      - internal/devtools/agydrift/**
+      - scripts/install-agy.sh
 
 permissions:
   contents: read
@@ -104,6 +109,41 @@ jobs:
         env:
           HOPSESH_REAL_AGENTS: "1"
         run: go test ./internal/e2e/ -run 'TestRealOpenCode' -count=1 -v
+      # agy is not on npm. Google's release server names the latest build and its SHA-512,
+      # which scripts/install-agy.sh checks; it needs no sign-in and skips `agy install`
+      # (shell profiles). ~/.local/bin is where Google's installer puts it. Linux and macOS:
+      # the stand-in it is compared with is POSIX here.
+      - name: install the latest agy
+        if: runner.os != 'Windows'
+        run: scripts/install-agy.sh latest "$HOME/.local"
+      - name: hopsesh finds agy and reads its version
+        if: runner.os != 'Windows'
+        run: |
+          export HOPSESH_CONFIG_DIR="$RUNNER_TEMP/cfg" HOPSESH_STATE_DIR="$RUNNER_TEMP/state"
+          mkdir -p ~/.gemini/antigravity-cli # agy has run here once
+          bin/hopsesh agents --json > agents.json
+          got=$(jq -r '.[] | select(.id == "antigravity") | .install.version // empty' agents.json)
+          echo "antigravity: installed $AGY_VERSION, hopsesh read $got from $(jq -r '.[] | select(.id == "antigravity") | .install.binary' agents.json)"
+          [ "$got" = "$AGY_VERSION" ] || { echo "::error::hopsesh read agy $got, the installer installed $AGY_VERSION"; exit 1; }
+      - name: real-agent tests with agy (no model calls, the tests' own homes and gemini folders)
+        if: runner.os != 'Windows'
+        env:
+          HOPSESH_REAL_AGENTS: "1"
+        run: go test ./internal/e2e/ -run 'TestRealAgyMatchesStandIn' -count=1 -v
+      - name: agydrift, hopsesh's partial schema and databases against the latest agy's own
+        if: runner.os != 'Windows'
+        run: go run ./internal/devtools/agydrift -agy "$HOME/.local/bin/agy" | tee -a "$GITHUB_STEP_SUMMARY"
+      # A turn each: a moved conversation resumes in its new folder (V1, V4), and one hopsesh
+      # wrote answers from its history (V5). agy bills the key (modelProvider gemini in the
+      # tests' own gemini folders) and never signs in. Not on pull requests.
+      - name: model turns in agy (V1, V4, V5), with the AGY_GEMINI_API_KEY secret only
+        if: runner.os != 'Windows' && github.event_name != 'pull_request'
+        env:
+          HOPSESH_REAL_AGENTS: "1"
+          GEMINI_API_KEY: ${{ secrets.AGY_GEMINI_API_KEY }}
+        run: |
+          [ -n "$GEMINI_API_KEY" ] || echo "::notice::agy's model-turn checks skip: no AGY_GEMINI_API_KEY secret is configured"
+          go test ./internal/e2e/ -run 'TestRealAgyResumes' -count=1 -v
 
   app:
     name: real app (${{ matrix.family }})
@@ -165,13 +205,13 @@ jobs:
         run: go test ./internal/e2e/tuipty/ -count=1 -v
 
   matrix-triples:
-    name: scenario matrix, every triple (linux ${{ matrix.shard }}/3)
+    name: scenario matrix, every triple (linux ${{ matrix.shard }}/4)
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4] # 631 rows with Antigravity
     steps:
       - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
@@ -191,16 +231,16 @@ jobs:
         env:
           HOPSESH_LINEAGE_NIGHTLY: "1"
         run: go test ./internal/e2e -run 'TestMovement|TestLineage|TestAccountProfile|TestContext' -skip 'TestLineageRoutesThreeAgents' -race -count=1 -timeout 12m
-      # Every assignment of agents to the stops (63 routes, about 11 minutes on a fast Mac
-      # with -race) runs on its own shard and deadline.
+      # Every assignment of agents to the stops (144 routes with Antigravity; 63 took about
+      # 11 minutes on a fast Mac with -race) runs on its own shard and deadline.
       - name: lineage routes through three agents, every assignment
         if: matrix.shard == 2
         env:
           HOPSESH_LINEAGE_NIGHTLY: "1"
-        run: go test ./internal/e2e -run 'TestLineageRoutesThreeAgents' -race -count=1 -timeout 40m
+        run: go test ./internal/e2e -run 'TestLineageRoutesThreeAgents' -race -count=1 -timeout 60m
       - run: scripts/matrix-loopback.sh bin "linux→linux, covering triples $SHARD" "$RUNNER_TEMP/hsmatrix" -t 3 -shard "$SHARD"
         env:
-          SHARD: ${{ matrix.shard }}/3
+          SHARD: ${{ matrix.shard }}/4
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ failure() }}
         with:

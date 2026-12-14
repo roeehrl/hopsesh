@@ -139,10 +139,13 @@ func (m *Module) Resume(in agent.Install, key agent.SessionKey, p agent.Placemen
 }
 
 // ResumeOn is Resume for a conversation agy can open: one in its own store. The app's and
-// the IDE's are opened there.
+// the IDE's are opened there. The app registers the scheme antigravity (CFBundleURLSchemes),
+// but its links (2.40) open its home with a prompt (antigravity://open?prompt=…), a plugin
+// page or a sign-in's return, never a given conversation (V9): there is no link to resume
+// one with.
 func (m *Module) ResumeOn(_ context.Context, h agent.Host, in agent.Install, key agent.SessionKey, p agent.Placement, o agent.ResumeOptions) (agent.Command, error) {
 	if o.App {
-		return agent.Command{}, fmt.Errorf("%w: hopsesh cannot open a conversation in the Antigravity app yet", agent.ErrUnsupported)
+		return agent.Command{}, fmt.Errorf("%w: hopsesh cannot open a conversation in the Antigravity app: the app has no link that opens one", agent.ErrUnsupported)
 	}
 	if o.Fork {
 		return agent.Command{}, fmt.Errorf("%w: agy cannot fork a conversation", agent.ErrUnsupported)
@@ -152,7 +155,7 @@ func (m *Module) ResumeOn(_ context.Context, h agent.Host, in agent.Install, key
 		return agent.Command{}, err
 	}
 	if s.Kind != "" {
-		return agent.Command{}, fmt.Errorf("%w: this conversation is the Antigravity %s's: open it there", agent.ErrUnsupported, s.Kind)
+		return agent.Command{}, fmt.Errorf("%w: this conversation is the Antigravity %s's: open it there (the app has no link that opens a conversation)", agent.ErrUnsupported, s.Kind)
 	}
 	return m.Resume(in, key, p, o), nil
 }

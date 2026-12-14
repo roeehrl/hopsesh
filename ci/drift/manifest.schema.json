@@ -71,6 +71,7 @@
           }
         },
         "package": {"type": "string", "description": "The npm package whose CLI runs the help commands, installed at tested and at latest. Without one the help comes from the CLI on the runner and is compared with last week's."},
+        "installer": {"type": "string", "description": "hopsesh only: a script of its checkout that installs a CLI npm does not have (installer latest|VERSION FOLDER puts it in FOLDER/bin): the latest, and the baseline when the script pins it. Refused in a caller's manifest."},
         "versionArgv": {"$ref": "#/$defs/list", "description": "A command that prints the version the project parses."},
         "watch": {
           "type": "object",
@@ -118,6 +119,7 @@
               }
             },
             "tests": {"type": "string", "description": "hopsesh only: a go test -run pattern for its real-agent tests. Refused in a caller's manifest."},
+            "checks": {"type": ["array", "null"], "items": {"type": "array", "minItems": 1, "items": {"type": "string"}}, "description": "hopsesh only: its own programs run against the latest CLI ({bin}: the CLI's folder, {snapshots}: the target's snapshot folder); exit 1 is a mismatch. Refused in a caller's manifest."},
             "formats": {
               "type": ["array", "null"],
               "description": "Records and identities the project reads in the target's files. The probe counts each field in the target's docs, in the week's changes and in the upstream code it checks out.",

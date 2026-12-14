@@ -238,7 +238,7 @@ func moveWarnings(ctx context.Context, h agent.Host, st store, s agent.Summary) 
 		out = append(out, fmt.Sprintf("the conversation belongs to the Antigravity project %q; where that project is not set up, the copy moves to %s (hopsesh does not copy project settings)", c.Trajectory.ProjectID, defaultProject))
 	}
 	if st.Kind != "" {
-		out = append(out, fmt.Sprintf("this is the Antigravity %s's conversation: it lands in the %s's store, and hopsesh cannot open it there yet", st.Kind, st.Kind))
+		out = append(out, fmt.Sprintf("this is the Antigravity %s's conversation: it lands in the %s's store, and hopsesh cannot open it there (the app has no link that opens a conversation)", st.Kind, st.Kind))
 	}
 	return out
 }
