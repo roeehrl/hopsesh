@@ -203,7 +203,8 @@ type noticeCall struct {
 // there is no transcript path: the core finds the session's anchor from its id.
 func (*Module) DecodeNoticeHook(raw []byte) (agent.NoticeHookCall, bool) {
 	var c noticeCall
-	if json.Unmarshal(raw, &c) != nil || len(c.Directory) > 4096 {
+	// The plugin sends only these events (it refuses tool calls itself).
+	if json.Unmarshal(raw, &c) != nil || len(c.Directory) > 4096 || c.Event != "SessionStart" && c.Event != "UserPromptSubmit" {
 		return agent.NoticeHookCall{}, false
 	}
 	return agent.NoticeHookCall{Session: c.SessionID, Event: c.Event}, true

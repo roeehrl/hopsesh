@@ -304,13 +304,15 @@ As built in PR 1 (`agents/antigravity/pb/rewrite.go`); moves use it from PR 3.
 
 ## 5. Protection, rules and skills
 
-- **The hook set:** `hooks.json` gets `"hopsesh": {"enabled": true, "PreToolUse": [{"matcher":
-  ".*", "hooks": [{"type": "command", "command": "<hopsesh> hook antigravity pre-tool"}]}],
-  "SessionStart": […], "PreInvocation": […]}`.
+- **The hook set:** `{gemini}/config/hooks.json` gets `"hopsesh": {"enabled": true,
+  "SessionStart": [h], "PreInvocation": [h], "PreToolUse": [{"matcher": "*", "hooks": [h]}]}`,
+  where `h` is `{"type": "command", "command": "<hopsesh> notice-hook --agent antigravity
+  --profile '' --rules <rules file>", "timeout": 5}` (as built in PR 4).
   - The hopsesh hook command answers in Antigravity's protojson, through the hook protocol that
     PR 6 of OpenCode generalised.
   - A stale copy gets `deny` with the notice as its reason.
-  - Allow-rules return `allow`; ask-rules return `ask`.
+  - Allow-rules return `allow`; ask-rules return `force_ask` (V6: agy's `ask` defers to its own
+    review, which let the command run).
 - **Who it reaches:** the app reads the same `hooks.json`, so protection covers app conversations
   too.
 - **Hook trust:** none. Antigravity has no approval step for global hooks; workspace hooks need a
@@ -379,7 +381,7 @@ gates the PR named.
 | V3 | A title in `annotations/<id>.pbtxt` shows in `agy`, before and after its summaries rebuild. **Partial:** only when `agy` builds the row; an existing row's title wins (§2.3) | PR 1 (rename), PR 3 |
 | V4 | A rewritten conversation (paths moved to another folder) resumes, and the model sees the new folder. **Passed:** folder A appears in `step_payload`, `gen_metadata`, `executor_metadata` and `trajectory_metadata_blob`; rewritten, `agy` resumes in B and the model answers B. Not rewritten, it resumes but the model still answers A, so the rewrite is required. The DB also holds `file://` links into the source store's `brain/`, so the gemini dir is rewritten too. Of the copy columns only `steps.metadata` is set, byte-identical to Step field 5 | PR 3 |
 | V5 | A synthesized text-only conversation resumes and the model answers | PR 5 |
-| V6 | The hopsesh hook entry is called with the documented input; `deny` blocks; `allow` skips the prompt | PR 4 |
+| V6 | The hopsesh hook entry is called with the documented input; `deny` blocks; `allow` skips the prompt. **Passed** (1.5.30, 4 runs in `-p`): the input is as documented (plus `rootConversationId`, `lastUserInput`, `modelName`, `artifactDirectoryPath`; `invocationNum` is sent as 0); no output is accepted silently; `deny` refused a `run_command` and the model saw the reason; the notice from `PreInvocation` reached the model on a resumed conversation (`SessionStart` does not run on `agy -r`). `allow` ran the command with no prompt, but in `-p` an undecided command also runs, so the prompt it skips was not seen. `ask` let the command run (agy's review allowed it); `force_ask` refused it in `-p`, so ask rules answer `force_ask` | PR 4 |
 | V7 | A second `--gemini_dir` keeps its own sign-in | PR 9 (optional) |
 | V8 | `agy usage` prints no secrets. **Passed:** four tab-separated lines (model group, limit, percent left, reset time), no account details; it is a real start, though (§2.3) | PR 2 |
 | V9 | An `antigravity://` link opens a given app conversation | PR 7 |
@@ -611,3 +613,43 @@ gates the PR named.
   sidecars (§3.3; left as they are).
 - **Not checked on a real agy yet:** that it lists a moved conversation before its summaries
   cache has a row in every case, and the trajectory-id renaming above.
+
+**Left by PR 4** (`hooks.json` protection, allow/ask rules, notice; skill examples):
+- **The set.** hopsesh owns the one key `hopsesh` in `{gemini}/config/hooks.json` (D7), the file
+  agy and the app share. Install replaces that key and leaves every other key as it was, written
+  back indented by two spaces; a remove takes the key out only when it is exactly hopsesh's (as
+  for Claude Code and Codex). The edit goes through the same lock and atomic write as the other
+  agents' hook files (no change, no write) (`HookFile` gained `Dir`, a folder under the root, so `config/` is
+  made when missing). A user's `"enabled": false` is kept on install and reported as off
+  (`DisabledReason`, `HookDisabled`). Trust is `HookTrusted` when the set is on: Antigravity runs
+  its hooks without an approval step. Not offered on Windows yet (the command is run by `sh -c`)
+  or below agy 1.5.27, the first that applies `deny`/`ask` to every tool (`hookFloor`); an
+  app-only install, with no `agy` to report a version, is not offered either.
+- **Events.** `SessionStart` (a new conversation) and `PreInvocation` with `invocationNum` 0 (a
+  turn's first model call; later calls are not answered, to keep the hook off every model call)
+  get the notice as a system message (`injectSteps`), which stays in the conversation. A blocked
+  conversation's message adds that every tool call is refused. Subagents get no notice; their
+  tool calls are judged by `rootConversationId`. `PreToolUse` on a blocked conversation answers
+  `deny` with the notice as reason; otherwise, for `run_command` only, the rules decide. The
+  turn is not ended (`terminationBehavior` is not used) and `metadata.user_markdown` is not used.
+  Anything else gets no output, which agy reads as no decision (an empty JSON object would be
+  `allow`).
+- **Rules.** `skill install --add-rules` writes `{gemini}/hopsesh/antigravity/rules.json`
+  (`agent.RulesFile`: format, bin, allow and ask prefixes), which the hook reads through
+  `--rules`. `Rules.Decide`: `force_ask` when any segment of the command (split at `&&`, `||`,
+  `|`, `;`, `&`, newlines, backquotes, `$(`) is the bin with an ask prefix; `allow` only when the
+  whole command is the bin with an allow prefix and has no shell syntax; else no answer. The
+  `notice-hook` command took `PreToolUse` (with `Tool` and `Command`) and `--rules`; Claude's,
+  Codex's and OpenCode's decoders refuse it.
+- **Skill.** The templates say how a blocked Antigravity conversation behaves, that
+  `$ANTIGRAVITY_ROOT_CONVERSATION_ID` names it (V6 saw it in `run_command`'s environment, with
+  `ANTIGRAVITY_CONVERSATION_ID`), where its hook is, that its rules work through the hook, and
+  that `cd` says how to carry on with agy itself (the skill may name only hopsesh's flags). The plugin's copy of the skill is regenerated at
+  release (PR 8).
+- **Tests:** `agents/antigravity` unit tests (the file edit, off and unreadable sets, versions,
+  the JSON), `TestNoticeHookAntigravityProtocol`, `TestRulesDecide`,
+  `antigravity-protection.txtar` (install beside another set, rules, block, unblock, remove) and
+  `skill.txtar`.
+- **Drift:** the `antigravity` target declares the 1.5.27 floor (`agents/antigravity/hooks.go`).
+- **Not done:** the interactive prompt `force_ask` shows was not seen (the sandbox runs are `-p`); the app was not
+  checked to read the same `hooks.json`.

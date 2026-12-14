@@ -224,6 +224,16 @@ func TestHookPlacement(t *testing.T) {
 		{HookFile{Root: "config", Path: "/c/settings.json"}, true},
 		{HookFile{Root: "nope", Path: "/c/settings.json"}, false},
 		{HookFile{Path: "/d"}, false},
+		// A file in a folder of its root (Antigravity's {gemini}/config/hooks.json).
+		{HookFile{Root: "config", Dir: "sub", Path: "/c/sub/hooks.json"}, true},
+		{HookFile{Dir: "a/b", Path: "/d/a/b/hooks.json"}, true},
+		{HookFile{Root: "config", Dir: "sub", Path: "/c/hooks.json"}, false},
+		{HookFile{Root: "config", Dir: "sub", Path: "/c/sub/x/hooks.json"}, false},
+		{HookFile{Root: "config", Dir: "sub", Path: "/c/sub"}, false},
+		{HookFile{Root: "config", Dir: "../d", Path: "/d/hooks.json"}, false},
+		{HookFile{Root: "config", Dir: "/c/sub", Path: "/c/sub/hooks.json"}, false},
+		{HookFile{Root: "config", Dir: ".", Path: "/c/hooks.json"}, false},
+		{HookFile{Root: "config", Dir: "sub/", Path: "/c/sub/hooks.json"}, false},
 	} {
 		if got := c.f.In(in, pa); got != c.want {
 			t.Errorf("%+v: In = %v", c.f, got)

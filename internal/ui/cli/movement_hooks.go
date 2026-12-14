@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 	"unicode"
@@ -29,7 +31,7 @@ type preparedMovementNotice struct {
 type movementNoticePrepare func(ctx context.Context, id agent.ID, profile, session, path, event, source string) (preparedMovementNotice, error)
 
 func noticeHookCmd() *cobra.Command {
-	var id, profile string
+	var id, profile, rules string
 	cmd := &cobra.Command{Use: "notice-hook", Short: "Block or advise a moved session's original from an agent lifecycle hook", Hidden: true, Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			useDirFlags(cmd)
@@ -38,19 +40,29 @@ func noticeHookCmd() *cobra.Command {
 			if !takesNoticeHooks(agent.ID(id)) {
 				return nil
 			}
-			return runPreparedNoticeHook(cmd.Context(), cmd.InOrStdin(), cmd.OutOrStdout(), agent.ID(id), profile, func(ctx context.Context, id agent.ID, profile, session, path, event, source string) (preparedMovementNotice, error) {
+			return runNoticeHookRules(cmd.Context(), cmd.InOrStdin(), cmd.OutOrStdout(), agent.ID(id), profile, rules, func(ctx context.Context, id agent.ID, profile, session, path, event, source string) (preparedMovementNotice, error) {
 				cfg, err := config.Load()
 				if err != nil {
 					return preparedMovementNotice{}, nil
 				}
 				a := app.New(cfg, modules, config.StateDir(), nil)
-				// Which account the session runs under now, for its owner record.
-				a.RecordOwner(ctx, id, profile, session)
+				// A tool call (Antigravity's PreToolUse) is only refused while a prompt would
+				// be; it gets no notice, and records no owner (it runs often).
+				tool := event == "PreToolUse"
+				if tool {
+					event = "UserPromptSubmit"
+				} else {
+					// Which account the session runs under now, for its owner record.
+					a.RecordOwner(ctx, id, profile, session)
+				}
 				if cfg.OriginalGuard() == app.GuardOff {
 					return preparedMovementNotice{}, nil
 				}
 				// Work was added while this window was open: reopening loads it.
 				if text, block, handled := a.ReopenNotice(ctx, id, profile, session, event, source); handled {
+					if tool && !block {
+						return preparedMovementNotice{}, nil
+					}
 					return preparedMovementNotice{Text: text, Block: block}, nil
 				}
 				details, err := a.MovementNoticeDetailsForPath(ctx, id, profile, session, path)
@@ -59,6 +71,9 @@ func noticeHookCmd() *cobra.Command {
 				}
 				if a.OriginalGuard(details.Key, details.Operation, details.Status) == app.GuardBlock {
 					return preparedMovementNotice{Text: app.BlockReason(details.Summary, details.Key), Block: true}, nil
+				}
+				if tool {
+					return preparedMovementNotice{}, nil
 				}
 				identity := app.MovementNoticeIdentity{Operation: details.Operation, Status: details.Status}
 				claim, err := a.ClaimMovementNotice(ctx, details.Key.Agent, details.Key.Profile, string(details.Key.Session), event, details.Text, identity)
@@ -71,6 +86,7 @@ func noticeHookCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&id, "agent", "", "agent module id")
 	cmd.Flags().StringVar(&profile, "profile", "", "exact registered profile id (empty selects the default root)")
+	cmd.Flags().StringVar(&rules, "rules", "", "approval rules file the hook applies to a tool call's command (an agent whose hook decides them)")
 	addDirFlags(cmd)
 	return cmd
 }
@@ -89,7 +105,12 @@ func takesNoticeHooks(id agent.ID) bool {
 }
 
 func runPreparedNoticeHook(ctx context.Context, in io.Reader, out io.Writer, id agent.ID, profile string, prepare movementNoticePrepare) error {
-	return runNoticeHookWith(ctx, in, out, noticeProtocol(id), id, profile, prepare)
+	return runNoticeHookWith(ctx, in, out, noticeProtocol(id), id, profile, "", prepare)
+}
+
+// runNoticeHookRules is runPreparedNoticeHook with an approval rules file for tool calls.
+func runNoticeHookRules(ctx context.Context, in io.Reader, out io.Writer, id agent.ID, profile, rules string, prepare movementNoticePrepare) error {
+	return runNoticeHookWith(ctx, in, out, noticeProtocol(id), id, profile, rules, prepare)
 }
 
 // noticeProtocol is the JSON agent id's notice hook speaks: its module's own (an agent
@@ -105,8 +126,8 @@ func noticeProtocol(id agent.ID) agent.NoticeHookProtocol {
 	return commandHookProtocol{}
 }
 
-func runNoticeHookWith(ctx context.Context, in io.Reader, out io.Writer, proto agent.NoticeHookProtocol, id agent.ID, profile string, prepare movementNoticePrepare) error {
-	if id == "" || len(profile) > 128 || strings.ContainsFunc(profile, unicode.IsControl) {
+func runNoticeHookWith(ctx context.Context, in io.Reader, out io.Writer, proto agent.NoticeHookProtocol, id agent.ID, profile, rules string, prepare movementNoticePrepare) error {
+	if id == "" || len(profile) > 128 || strings.ContainsFunc(profile, unicode.IsControl) || len(rules) > 4096 || strings.ContainsFunc(rules, unicode.IsControl) {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, noticeHookTimeout)
@@ -122,7 +143,8 @@ func runNoticeHookWith(ctx context.Context, in io.Reader, out io.Writer, proto a
 			return
 		}
 		call, ok := proto.DecodeNoticeHook(raw)
-		if !ok || call.Session == "" || len(call.Session) > 256 || strings.ContainsFunc(call.Session, unicode.IsControl) || len(call.Path) > 4096 || strings.ContainsRune(call.Path, 0) || call.Event != "SessionStart" && call.Event != "UserPromptSubmit" || len(call.Source) > 64 {
+		if !ok || call.Session == "" || len(call.Session) > 256 || strings.ContainsFunc(call.Session, unicode.IsControl) || len(call.Path) > 4096 || strings.ContainsRune(call.Path, 0) || call.Event != "SessionStart" && call.Event != "UserPromptSubmit" && call.Event != "PreToolUse" || len(call.Source) > 64 ||
+			len(call.Tool) > 256 || strings.ContainsFunc(call.Tool, unicode.IsControl) || len(call.Command) > noticeHookCommandLimit || strings.ContainsRune(call.Command, 0) || call.Event != "PreToolUse" && (call.Tool != "" || call.Command != "") {
 			return
 		}
 		// Path is untrusted input, used solely by the app's bounded local resolver.
@@ -142,7 +164,16 @@ func runNoticeHookWith(ctx context.Context, in io.Reader, out io.Writer, proto a
 				notice = notice[:len(notice)-1]
 			}
 		}
-		b := proto.EncodeNoticeHook(call, agent.NoticeHookAnswer{Text: notice, Block: prepared.Block && notice != ""})
+		answer := agent.NoticeHookAnswer{Text: notice, Block: prepared.Block && notice != ""}
+		if call.Event == "PreToolUse" {
+			if !answer.Block {
+				// A tool call that is not refused gets no notice: only the rules' decision.
+				answer.Text = ""
+				answer.Decision = ruleDecision(rules, call.Command)
+			}
+			prepared.Written = nil
+		}
+		b := proto.EncodeNoticeHook(call, answer)
 		if len(b) == 0 || ctx.Err() != nil {
 			return
 		}
@@ -160,6 +191,31 @@ func runNoticeHookWith(ctx context.Context, in io.Reader, out io.Writer, proto a
 	}
 }
 
+// noticeHookCommandLimit bounds a tool call's command line.
+const noticeHookCommandLimit = 16 << 10
+
+// ruleDecision is what the approval rules in file say about a tool call's command line:
+// agent.RuleAllow, agent.RuleAsk, or "" (no command, no rules file, or one that cannot be
+// read: the agent's own rules stand).
+func ruleDecision(file, command string) string {
+	if file == "" || command == "" || !filepath.IsAbs(file) {
+		return ""
+	}
+	st, err := os.Lstat(file)
+	if err != nil || !st.Mode().IsRegular() || st.Size() > noticeHookInputLimit {
+		return ""
+	}
+	b, err := os.ReadFile(file)
+	if err != nil || len(b) > noticeHookInputLimit {
+		return ""
+	}
+	r, err := agent.ParseRulesFile(b)
+	if err != nil {
+		return ""
+	}
+	return r.Decide(command)
+}
+
 // commandHookProtocol is the JSON of Claude Code's and Codex's command hooks.
 type commandHookProtocol struct{}
 
@@ -170,7 +226,8 @@ func (commandHookProtocol) DecodeNoticeHook(raw []byte) (agent.NoticeHookCall, b
 		Event          string `json:"hook_event_name"`
 		Source         string `json:"source"` // SessionStart: startup, resume, clear or compact
 	}
-	if json.Unmarshal(raw, &payload) != nil {
+	// Only the events hopsesh installs a command hook for: a tool call is not one.
+	if json.Unmarshal(raw, &payload) != nil || payload.Event != "SessionStart" && payload.Event != "UserPromptSubmit" {
 		return agent.NoticeHookCall{}, false
 	}
 	return agent.NoticeHookCall{Session: payload.SessionID, Path: payload.TranscriptPath, Event: payload.Event, Source: payload.Source}, true

@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/roeehrl/hopsesh/agents/antigravity"
 	"github.com/roeehrl/hopsesh/agents/opencode"
 	"github.com/roeehrl/hopsesh/internal/agents/all"
 	"github.com/roeehrl/hopsesh/internal/app"
@@ -417,7 +418,7 @@ func TestNoticeHookAgentProtocol(t *testing.T) {
 	call := func(input string, prepared preparedMovementNotice, err error) (string, bool) {
 		var out bytes.Buffer
 		called := false
-		_ = runNoticeHookWith(context.Background(), strings.NewReader(input), &out, proto, "opencode", "", func(_ context.Context, id agent.ID, profile, session, path, event, _ string) (preparedMovementNotice, error) {
+		_ = runNoticeHookWith(context.Background(), strings.NewReader(input), &out, proto, "opencode", "", "", func(_ context.Context, id agent.ID, profile, session, path, event, _ string) (preparedMovementNotice, error) {
 			called = true
 			if id != "opencode" || session != "ses_a" || path != "" {
 				t.Errorf("identity: %s %q %s %q", id, profile, session, path)
@@ -444,6 +445,97 @@ func TestNoticeHookAgentProtocol(t *testing.T) {
 	for _, bad := range []string{`{"hook_event_name":"UserPromptSubmit","session_id":"ses_a"}`, `{"session_id":"ses_a","event":"Stop"}`, `{"event":"SessionStart"}`} {
 		if out, called := call(bad, preparedMovementNotice{Text: "x"}, nil); out != "" || called {
 			t.Errorf("%s: %q %v", bad, out, called)
+		}
+	}
+}
+
+// Antigravity's hook speaks its own protojson: a stale copy's tool calls are denied, a
+// notice is a system message injected at the start and before a turn's first model call,
+// and run_command calls get hopsesh's approval rules (allow, or force_ask for the commands
+// that always ask) from the rules file.
+// Nothing to say is no output: an empty PreToolUse answer would be read as "allow".
+func TestNoticeHookAntigravityProtocol(t *testing.T) {
+	proto := antigravity.New()
+	rules := filepath.Join(t.TempDir(), "rules.json")
+	if err := os.WriteFile(rules, agent.RulesFile(app.Rules("hopsesh")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	call := func(input, rules string, prepared preparedMovementNotice) (string, string) {
+		var out bytes.Buffer
+		got := ""
+		_ = runNoticeHookWith(context.Background(), strings.NewReader(input), &out, proto, "antigravity", "", rules, func(_ context.Context, id agent.ID, profile, session, path, event, _ string) (preparedMovementNotice, error) {
+			if id != "antigravity" || path != "" {
+				t.Errorf("identity: %s %q %s %q", id, profile, session, path)
+			}
+			got = session + " " + event
+			return prepared, nil
+		})
+		return out.String(), got
+	}
+	tool := func(conv, root, command string) string {
+		b, _ := json.Marshal(map[string]any{"conversationId": conv, "rootConversationId": root, "hookEventName": "PreToolUse", "cwd": "/w",
+			"toolCall": map[string]any{"id": "call_1", "name": "run_command", "args": map[string]any{"CommandLine": command, "WaitMsBeforeAsync": 5000}}})
+		return string(b)
+	}
+	block := preparedMovementNotice{Text: "Blocked by hopsesh. Moved to studio.", Block: true}
+
+	// A stale copy: every tool call is denied with the reason, a subagent's too (its root's
+	// lineage decides), and the rules do not lift it.
+	if out, got := call(tool("c1", "c1", "hopsesh ls --json"), rules, block); out != "{\"decision\":\"deny\",\"reason\":\"Blocked by hopsesh. Moved to studio.\"}\n" || got != "c1 PreToolUse" {
+		t.Fatalf("deny: %q %q", out, got)
+	}
+	if _, got := call(tool("sub", "c1", "ls"), rules, block); got != "c1 PreToolUse" {
+		t.Fatalf("a subagent's tool call is its root's: %q", got)
+	}
+	// Not blocked: the rules decide hopsesh's own commands; a notice is never a tool answer.
+	for command, want := range map[string]string{
+		"hopsesh ls --json":                    `{"decision":"allow","reason":"hopsesh's approval rules let this hopsesh command run without asking."}` + "\n",
+		"hopsesh pull x --json --yes":          `{"decision":"force_ask","reason":"hopsesh's approval rules ask before this hopsesh command runs."}` + "\n",
+		"hopsesh ls --json > /tmp/x":           "",
+		"hopsesh ls && hopsesh undo x":         `{"decision":"force_ask","reason":"hopsesh's approval rules ask before this hopsesh command runs."}` + "\n",
+		"npm test":                             "",
+		"/usr/local/bin/hopsesh show x --json": "",
+	} {
+		if out, _ := call(tool("c1", "c1", command), rules, preparedMovementNotice{Text: "Hopsesh status: moved."}); out != want {
+			t.Errorf("%s: %q, want %q", command, out, want)
+		}
+	}
+	if out, _ := call(tool("c1", "c1", "hopsesh ls"), "", preparedMovementNotice{}); out != "" {
+		t.Errorf("no rules file: %q", out)
+	}
+	if out, _ := call(tool("c1", "c1", "hopsesh ls"), filepath.Join(t.TempDir(), "none.json"), preparedMovementNotice{}); out != "" {
+		t.Errorf("a missing rules file: %q", out)
+	}
+	viewFile := `{"conversationId":"c1","hookEventName":"PreToolUse","toolCall":{"name":"view_file","args":{"AbsolutePath":"/w/a"}}}`
+	if out, got := call(viewFile, rules, preparedMovementNotice{}); out != "" || got != "c1 PreToolUse" {
+		t.Errorf("another tool: %q %q", out, got)
+	}
+
+	// Notices: SessionStart, and PreInvocation before a turn's first model call only.
+	start := `{"conversationId":"c1","rootConversationId":"c1","hookEventName":"SessionStart","cwd":"/w"}`
+	if out, got := call(start, rules, preparedMovementNotice{Text: "Hopsesh status: moved."}); out != "{\"injectSteps\":[{\"systemMessage\":{\"systemMessage\":\"Hopsesh status: moved.\"}}]}\n" || got != "c1 SessionStart" {
+		t.Fatalf("a notice at the start: %q %q", out, got)
+	}
+	first := `{"conversationId":"c1","hookEventName":"PreInvocation","invocationNum":0,"initialNumSteps":1}`
+	out, got := call(first, rules, block)
+	if got != "c1 UserPromptSubmit" || !strings.Contains(out, `"systemMessage":"hopsesh: Blocked by hopsesh. Moved to studio. Every tool call in this conversation is refused until then.`) {
+		t.Fatalf("a block before the turn: %q %q", out, got)
+	}
+	if out, _ := call(first, rules, preparedMovementNotice{}); out != "" {
+		t.Errorf("nothing to say: %q", out)
+	}
+	for _, quiet := range []string{
+		`{"conversationId":"c1","hookEventName":"PreInvocation","invocationNum":2}`,
+		`{"conversationId":"sub","rootConversationId":"c1","hookEventName":"SessionStart"}`,
+		`{"conversationId":"sub","rootConversationId":"c1","hookEventName":"PreInvocation","invocationNum":0}`,
+		`{"conversationId":"c1","hookEventName":"PostToolUse","toolCall":{"name":"run_command"}}`,
+		`{"conversationId":"c1","hookEventName":"Stop"}`,
+		`{"conversationId":"c1","hookEventName":"PreToolUse"}`,
+		`{"hookEventName":"SessionStart"}`,
+		`{"session_id":"c1","hook_event_name":"UserPromptSubmit"}`,
+	} {
+		if out, got := call(quiet, rules, block); out != "" || got != "" {
+			t.Errorf("%s: %q %q", quiet, out, got)
 		}
 	}
 }
