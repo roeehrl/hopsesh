@@ -113,10 +113,13 @@ func init() {
 			31:  anyMsg("error"),
 			47:  anyMsg("mcp_tool"),
 			98:  anyMsg("file_change"),
+			114: anyMsg("system_message"),
 			133: anyMsg("permissions"),
 			140: anyMsg("generic"),
 			143: anyMsg("invoke_subagent"),
+			147: {Name: "completed_interactions", Kind: Msg, Repeated: true},
 			148: anyMsg("task_details"),
+			158: anyMsg("custom_extensions"),
 			159: msg("generic_step", StepMessage),
 		}),
 		spec("exa.cortex_pb.CortexStepMetadata", map[protowire.Number]FieldSpec{
