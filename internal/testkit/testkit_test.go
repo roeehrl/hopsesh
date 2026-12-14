@@ -8,6 +8,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/roeehrl/hopsesh/internal/testkit/fakeagy"
 	"github.com/roeehrl/hopsesh/internal/testkit/fakeopencode"
 )
 
@@ -54,6 +55,31 @@ func TestDemoHomeOpenCode(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(h, ".local", "state", "opencode", "fake-service")); err == nil {
 		t.Error("listing with --standalone started the background service")
+	}
+}
+
+// The demo home's Antigravity conversations are agy's to open, from the gemini folder in
+// it; the browser specs' world has none.
+func TestDemoHomeAntigravity(t *testing.T) {
+	h := t.TempDir()
+	if err := DemoHome(h); err != nil {
+		t.Fatal(err)
+	}
+	env := Env(h)
+	for _, sid := range DemoAntigravity {
+		var out, errOut bytes.Buffer
+		code := fakeagy.Main(fakeagy.Proc{Args: []string{"-r", sid, "-p"}, Dir: h, Stdout: &out, Stderr: &errOut,
+			Getenv: func(k string) (string, bool) { v, ok := env[k]; return v, ok && v != "" }})
+		if code != 0 {
+			t.Errorf("agy -r %s: %d %s", sid, code, errOut.String())
+		}
+	}
+	w := t.TempDir()
+	if err := DemoHomeWithoutAntigravity(w); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(w, ".gemini")); err == nil {
+		t.Error("DemoHomeWithoutAntigravity made a gemini folder")
 	}
 }
 

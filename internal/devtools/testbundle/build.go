@@ -21,6 +21,7 @@ import (
 	"github.com/roeehrl/hopsesh/internal/agents/all"
 	"github.com/roeehrl/hopsesh/internal/core/registry"
 	"github.com/roeehrl/hopsesh/internal/devtools/schemalite"
+	"github.com/roeehrl/hopsesh/internal/testkit/fakeagy"
 	"github.com/roeehrl/hopsesh/internal/testkit/fakecloud"
 	"github.com/roeehrl/hopsesh/internal/testkit/fakeopencode"
 )
@@ -29,7 +30,7 @@ import (
 var platforms = []string{"darwin-amd64", "darwin-arm64", "linux-amd64", "linux-arm64", "windows-amd64", "windows-arm64"}
 
 // standInNames are the names the program answers to (internal/devtools/fakeagent).
-var standInNames = []string{"claude", "codex", "opencode", "gh", "jules", "devin", "amp", "fakecloud"}
+var standInNames = []string{"claude", "codex", "opencode", "agy", "gh", "jules", "devin", "amp", "fakecloud"}
 
 var semver = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$`)
 
@@ -109,7 +110,7 @@ func build(root, version, commit, out string) (string, error) {
 	m.StandIns.Program = "fakeagent"
 	m.StandIns.Names = standInNames
 	m.StandIns.Platforms = platforms
-	m.StandIns.Versions = map[string]string{"claude": fakecloud.ClaudeVersionLine, "codex": fakecloud.CodexVersionLine, "opencode": fakecloud.OpenCodeVersionLine}
+	m.StandIns.Versions = map[string]string{"claude": fakecloud.ClaudeVersionLine, "codex": fakecloud.CodexVersionLine, "opencode": fakecloud.OpenCodeVersionLine, "agy": fakeagy.Version}
 	m.StandIns.Env = map[string]string{
 		"FAKE_AGENT_LOG":                "a file each call is appended to: the program, its arguments, app-server methods",
 		"FAKE_CLOUD_DIR":                "the stand-in clouds' state (sessions as JSON files)",
@@ -119,6 +120,8 @@ func build(root, version, commit, out string) (string, error) {
 		"FAKE_OPENCODE_VERSION":         "opencode: the program's version, default " + fakeopencode.Version,
 		"FAKE_OPENCODE_ACTIVE":          "opencode: session ids with a turn running in the background service (GET /api/session/active; their rows claim the turn), comma-separated",
 		"FAKE_OPENCODE_AUTH":            "opencode: what `auth list --format json` prints, default []",
+		"FAKE_AGY_VERSION":              "agy: the program's version, default " + fakeagy.Version,
+		"FAKE_AGY_HOLD":                 "agy: with -r <id>, a file to write once the conversation's presence lock is held; the lock is kept until the file is removed",
 	}
 
 	add := func(f file, mf manifestFile) {

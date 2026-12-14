@@ -1,5 +1,5 @@
 // Package scenario runs hopsesh's command line through scripted scenarios (testdata/*.txtar)
-// with stand-in claude, codex and opencode programs on the PATH, on every OS, with no
+// with stand-in claude, codex, opencode and agy programs on the PATH, on every OS, with no
 // network.
 package scenario
 
@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"testing"
@@ -22,6 +23,7 @@ import (
 	"github.com/roeehrl/hopsesh/internal/app"
 	"github.com/roeehrl/hopsesh/internal/config"
 	"github.com/roeehrl/hopsesh/internal/testkit/fakeagent"
+	"github.com/roeehrl/hopsesh/internal/testkit/fakeagy"
 	"github.com/roeehrl/hopsesh/internal/testkit/fakecloud"
 	"github.com/roeehrl/hopsesh/internal/ui/cli"
 	"github.com/roeehrl/hopsesh/sdk/agent"
@@ -33,6 +35,7 @@ func TestMain(m *testing.M) {
 		"claude":   func() { os.Exit(fakeagent.Claude()) },
 		"codex":    func() { os.Exit(fakeagent.Codex()) },
 		"opencode": func() { os.Exit(fakeagent.OpenCode()) },
+		"agy":      func() { os.Exit(fakeagent.Agy()) },
 		// What the GUI does with a session that the command line has no command for.
 		"hopsesh-preview": func() { os.Exit(sessionAction("preview")) },
 		"hopsesh-rename":  func() { os.Exit(sessionAction("rename")) },
@@ -132,7 +135,7 @@ func TestScenarios(t *testing.T) {
 			env.Setenv("GIT_AUTHOR_EMAIL", "sam@example.com")
 			env.Setenv("GIT_COMMITTER_NAME", "Sam Doe")
 			env.Setenv("GIT_COMMITTER_EMAIL", "sam@example.com")
-			return nil
+			return standInsFirst(env)
 		},
 		Cmds: map[string]func(ts *testscript.TestScript, neg bool, args []string){
 			"agent-turn":     agentTurn,
@@ -144,8 +147,95 @@ func TestScenarios(t *testing.T) {
 			"cloud-world":    cloudWorld,
 			"cloud-work":     cloudWork,
 			"git-repo":       gitRepo,
+			"agy-conv":       agyConv,
+			"wait-file":      waitFile,
 		},
 	})
+}
+
+// standInsFirst checks that the stand-in programs come first on the scripts' PATH (the
+// folder testscript puts the TestMain programs in), so a real claude, codex, opencode or
+// agy installed on this machine (~/.local/bin/agy, say) is never the one a script runs.
+func standInsFirst(env *testscript.Env) error {
+	first, _, _ := strings.Cut(env.Getenv("PATH"), string(os.PathListSeparator))
+	for _, name := range []string{"claude", "codex", "opencode", "agy"} {
+		if runtime.GOOS == "windows" {
+			name += ".exe"
+		}
+		if _, err := os.Stat(filepath.Join(first, name)); err != nil {
+			return fmt.Errorf("the stand-in %s is not first on PATH (%s): %v", name, first, err)
+		}
+	}
+	return nil
+}
+
+// agyConv writes an Antigravity conversation into $HOME/.gemini, as agy 1.5.30 keeps one
+// (fakeagy.Write): agy-conv [-app] [-parent ID] [-format N] [-uncached] [-title T]
+// [-annotation T] [-status S] ID DIR PROMPT REPLY [TOOL...] (DIR is relative to the
+// script's work folder).
+func agyConv(ts *testscript.TestScript, neg bool, args []string) {
+	usage := "usage: agy-conv [-app] [-parent ID] [-format N] [-uncached] [-title T] [-annotation T] [-status S] ID DIR PROMPT REPLY [TOOL...]"
+	if neg {
+		ts.Fatalf("%s", usage)
+	}
+	var c fakeagy.Conversation
+	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
+		flag := args[0]
+		args = args[1:]
+		value := func() string {
+			if len(args) == 0 {
+				ts.Fatalf("%s", usage)
+			}
+			v := args[0]
+			args = args[1:]
+			return v
+		}
+		switch flag {
+		case "-app":
+			c.Store = fakeagy.App
+		case "-uncached":
+			c.Uncached = true
+		case "-parent":
+			c.Parent, c.Nesting = value(), 1
+		case "-format":
+			fmt.Sscan(value(), &c.StepFormat)
+		case "-title":
+			c.Title = value()
+		case "-annotation":
+			c.Annotation = value()
+		case "-status":
+			c.Status = value()
+		default:
+			ts.Fatalf("%s", usage)
+		}
+	}
+	if len(args) < 4 {
+		ts.Fatalf("%s", usage)
+	}
+	dir := ts.MkAbs(args[1])
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		ts.Fatalf("%v", err)
+	}
+	if real, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = real
+	}
+	c.ID, c.Dir = args[0], dir
+	c.Turns = []fakeagy.Turn{{Prompt: args[2], Reply: args[3], Tools: args[4:]}}
+	ts.Check(fakeagy.Write(filepath.Join(ts.Getenv("HOME"), ".gemini"), c))
+}
+
+// waitFile waits (up to a minute) until a file exists: wait-file FILE.
+func waitFile(ts *testscript.TestScript, neg bool, args []string) {
+	if neg || len(args) != 1 {
+		ts.Fatalf("usage: wait-file FILE")
+	}
+	f := ts.MkAbs(args[0])
+	for end := time.Now().Add(time.Minute); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		if _, err := os.Stat(f); err == nil {
+			return
+		}
+	}
+	ts.Fatalf("%s did not appear", args[0])
 }
 
 // claudeSession writes a Claude Code session: claude-session [-desktop] ID DIR TITLE

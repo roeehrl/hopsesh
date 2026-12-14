@@ -459,3 +459,49 @@ gates the PR named.
   (no rows); the tests build every conversation on them.
 - **Not read yet:** annotations' archived and pinned state, `brain/`, battle-mode infos,
   `executor_metadata`, and the account (PR 2, V8).
+
+**Left by PR 2** (the stand-in `agy`, the demo home and the scenarios):
+- **The stand-in** is `internal/testkit/fakeagy` (`fakeagent.Agy()`; the fakeagent program as
+  `agy`; in the test bundle, with `FAKE_AGY_VERSION` and `FAKE_AGY_HOLD`). It plays agy 1.5.30
+  on the gemini folder (`--gemini_dir`/`--gemini-dir`, else `$HOME/.gemini`): `--version`
+  prints the version alone; `-r`/`--conversation`/`--resume <id>` (with `-p`/`--print`/
+  `--prompt` and `--output-format` accepted) checks that agy's own store has the `.db` and
+  that it reads (database version 1, step format 0, and pb's `Check` of every step, its
+  metadata, the trajectory and each generation), prints one line and runs no turn, or exits 1
+  with `conversation "<id>" not found`; `conversations list [--limit] [--sort size|age]`
+  prints `Saved conversations: N (total X)`, a blank line and the `ID SIZE MODIFIED STATUS
+  TITLE` table of agy's store (subagents' too; the title from `conversation_summaries.db`,
+  else `(untitled)`), or `No saved conversations found.`. `FAKE_AGY_HOLD=<file>` makes `-r`
+  hold the presence lock (flock; `LockFileEx` on Windows) until that file is removed, as agy
+  does while a conversation is open. Anything else exits 2, saying it is not implemented.
+  Taken from agy's help and its binary's strings, not yet from runs: the table's exact
+  spacing, its size and time formats and status words, whether subagents' conversations are
+  listed, how a bad `--sort` exits, and what `-r` prints when it succeeds (the stand-in's own
+  line).
+- **The differential check** is `TestRealAgyMatchesStandIn` (`internal/e2e/realagy_test.go`),
+  run only with `HOPSESH_REAL_AGENTS=1`, like OpenCode's. Each side gets a scratch home and
+  `--gemini_dir`, and only `--version` and `conversations list` run (no `-r`: with an existing
+  conversation it would start a turn). It has not been run yet: the nightly job does not
+  install agy until PR 7.
+- **Fixtures.** `fakeagy.Write` makes conversations from Go values (made-up text and folders,
+  steps built with `pb.Builder`, in the tables of `agents/antigravity/testdata/1.5.30`, which
+  the package embeds as copies a test keeps equal): agy's, the app's or the IDE's store, a
+  subagent's, one missing from the summaries cache, one with a person's title (annotation),
+  one in another step format. `fakeagy.Demo` writes the demo conversations, and `DemoHome` now
+  has them (`testkit.DemoAntigravity`: two listed, one subagent counted, one app conversation
+  hidden). The browser specs run on `DemoHomeWithoutAntigravity` until PR 6 covers Antigravity
+  in the window. The module's own tests keep their builders on the fake host.
+- **Scenarios.** `antigravity-list.txtar` lists (agy's and the app's stores, the subagent
+  counted, the newer format listed with its note), shows, previews, renames through the
+  annotation (and refuses the newer format), and resumes with `hopsesh open --here`, which
+  runs `agy -r <id>`; the app's conversation is listed once its kind is turned on, and is not
+  opened by agy. `antigravity-live.txtar` holds the presence lock with the stand-in: the
+  conversation is live, rename and a second `agy` are refused, and after it closes the rename
+  goes through. It is skipped on Windows, where the open-handle check is not built. The
+  harness registers `agy` beside the other stand-ins and fails a script whose PATH does not
+  start with them, so an `agy` in `~/.local/bin` is never the one run; the scripts check that
+  the stand-in answered `--version`. New script commands: `agy-conv` and `wait-file`.
+- **Not in this PR:** the account probe (V8: that `agy usage` prints no secrets, to be checked in
+  the sandbox first) is left for a later PR, and "Not read yet" above still lists the account.
+  Scenarios for move, undo, fork and continue (§7.2) come with PRs 3 and 5. `hopsesh show`
+  prints no agy version for a conversation, since a conversation does not record one.

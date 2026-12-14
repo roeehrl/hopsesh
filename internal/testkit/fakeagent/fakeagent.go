@@ -1,4 +1,4 @@
-// Package fakeagent is the stand-in Claude Code, Codex and OpenCode the tests (and the
+// Package fakeagent is the stand-in Claude Code, Codex, OpenCode and agy the tests (and the
 // Windows screenshots in CI) run in place of the real agents.
 package fakeagent
 
@@ -14,6 +14,7 @@ import (
 
 	"golang.org/x/term"
 
+	"github.com/roeehrl/hopsesh/internal/testkit/fakeagy"
 	"github.com/roeehrl/hopsesh/internal/testkit/fakecloud"
 	"github.com/roeehrl/hopsesh/internal/testkit/fakeopencode"
 )
@@ -70,6 +71,13 @@ func Codex() int {
 func OpenCode() int {
 	dir, _ := os.Getwd()
 	return fakeopencode.Main(fakeopencode.Proc{Args: os.Args[1:], Dir: dir, Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr})
+}
+
+// Agy is the stand-in agy 1.5.30, Antigravity's CLI (internal/testkit/fakeagy): its
+// version, opening a conversation without a model, and its list of conversations.
+func Agy() int {
+	dir, _ := os.Getwd()
+	return fakeagy.Main(fakeagy.Proc{Args: os.Args[1:], Dir: dir, Stdout: os.Stdout, Stderr: os.Stderr})
 }
 
 // Vendor is the stand-in for a second-wave cloud's CLI (gh, jules, devin, amp), by the
