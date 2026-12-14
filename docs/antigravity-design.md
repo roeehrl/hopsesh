@@ -65,12 +65,12 @@ means it works with a stated loss. "N/P" means not possible; "✗" means intenti
 | Rename | Full | **Partial** | `annotations/<id>.pbtxt` `title:"…"`, the user-title mechanism. Written only while the conversation is not live. hopsesh shows it; `agy` shows it only for a conversation it has not indexed yet, because its cache's title wins (V3, §2.3). |
 | Live / busy detection | Full | **Full** | The presence lock (D5), plus the summaries `status`/`not_fully_idle` columns. |
 | Stop | Partial–Full | **Partial** | Only an `agy` that hopsesh started (an owned tab). The app's language server is never signalled. |
-| Move to another machine | Full | **Full** | Snapshot `.db` (§3.3), `brain/<id>/`, the annotation, and child subagent conversations. Paths rewritten (§3.5). Not carried: the summaries row (rebuilt by `agy`), `history.jsonl`, `--continue`'s last-conversation entry, and a custom project's `config/projects/<id>.json` (the conversation is moved to `default-cli-project` when the project is unknown on the target). |
+| Move to another machine | Full | **Full** | Snapshot of the `.db` in one read transaction (§3.3, as built in PR 3), `brain/<id>/`, the annotation, and child subagent conversations; the target's `.db` is made from it. Paths rewritten (§3.5). Not carried: the summaries row (rebuilt by `agy`), `history.jsonl`, `--continue`'s last-conversation entry, and a custom project's `config/projects/<id>.json` (the conversation is moved to `default-cli-project` when the project is unknown on the target). |
 | Path rewrite | Full | **Full** | Protobuf-aware (§3.5): workspace `file://` URIs, `dynamic_workspace_uris`, terminal `cwd`, `full_output_uri` into `brain/`, path-valued tool arguments, `skills_paths`, permission grants, git roots. The JSON transcript files in `brain/` are rewritten with the existing JSON rewriter. |
 | Repo / worktree setup | Full | **Full** | Generic core. Subagent worktrees live in `brain/<id>/.system_generated/worktrees` and are not set up again on the target. |
-| Change dir in place (`cd`) | Full | **Partial** | Rewrite the workspace URIs of an idle conversation (journaled, with undo). There is no in-session `/cd`; the hint says "resume with `--add-dir`". |
+| Change dir in place (`cd`) | Full | **✗ (refused, PR 3)** | Refused with the hint `agy -r <id> --add-dir <dir>`: the folder is in many rows and in `agy`'s list cache, and an in-place rewrite of a `.db` `agy` may open was not judged safe (Left by PR 3). There is no in-session `/cd`. |
 | Resume / continue command | Full | **Full** | `agy -r <id>` in the workspace folder; for app conversations, see D1. |
-| Fork on resume | Full / Partial | **Partial** | `agy` has no fork flag. hopsesh forks by copying the conversation under a new id (and new child ids), recorded in its lineage sidecar. `agy` sees an unrelated conversation. |
+| Fork on resume | Full / Partial | **Partial** | `agy` has no fork flag. hopsesh forks by copying the conversation under a new id (and new child ids), recorded in its lineage sidecar. `agy` sees an unrelated conversation. As built in PR 3, a fork is the core's copy kept beside the original (`--keep-both`, or a pull the core forks); `ResumeOptions.Fork` stays refused. |
 | Protection (stale-copy guard) | Full / Partial | **Full** | `hooks.json` `"hopsesh"` entry (D7): `PreToolUse` denies tool calls in a stale copy; `SessionStart` and `PreInvocation` add the notice. |
 | Skill install | Full | **Full (no extra install)** | Antigravity already reads `~/.agents/skills`, and hopsesh's skill was loaded on the investigated machine. |
 | Allow-rules for hopsesh commands | Full | **Full** | The same hook returns `allow` or `ask` for `run_command` calls that match the user's rules. |
@@ -78,13 +78,13 @@ means it works with a stated loss. "N/P" means not possible; "✗" means intenti
 | Account probe | Full / Partial | **Partial** | D6. |
 | Capacity / usage | Full | **Full (context) / Partial (plan)** | Model from `gen_metadata.chat_model.response_model`. Window from a table of Gemini models in the module (refreshed by the drift check). Usage from `CortexStepMetadata.model_usage`. Plan from `agy usage` only if V8 passes. |
 | Desktop app awareness | Full / Partial | **Partial** | Detect `/Applications/Antigravity.app` (macOS) and its install folders on Windows and Linux; list its store (D1). |
-| Lineage / forks / undo | Full | **Full** | Lineage sidecar in hopsesh's state (as for OpenCode). Undo deletes the files hopsesh wrote, guarded by a stamp (the `.db`'s `max(idx)` and its WAL size), so work done since is never deleted. |
+| Lineage / forks / undo | Full | **Full** | Lineage sidecar in hopsesh's state (as for OpenCode). Undo deletes the files hopsesh wrote, guarded by a stamp (as built: the steps' count, last `idx`, payload bytes and statuses), so work done since is never deleted, and it refuses while `agy` has the conversation open. |
 | Cloud hand-off from Antigravity | Full | **Full (to Claude / Codex clouds)** | Reader → IR → the existing cloud drivers. |
 | Antigravity's own cloud | — | **✗** | D11. |
 | Continue Claude/Codex/OpenCode → Antigravity | Full | **Partial** | D4: tool calls become text. |
 | Continue Antigravity → Claude/Codex/OpenCode | — | **Full** | The reader lifts steps to IR (§4). |
 | Return into an existing Antigravity conversation | Full / Partial | **✗ in this round** | Appending steps to an existing conversation DB is the riskiest write. A return creates a new linked conversation, as OpenCode's does. |
-| Peer push | Full | **Full** | Bundle files are ordinary files once snapshotted. |
+| Peer push | Full | **Full** | Bundle files are ordinary files once snapshotted (the conversation files hopsesh makes, its brain files and annotation). |
 | GUI / TUI / CLI / client API | Full | **Full** | Agent `antigravity`, short name `agy` accepted in commands (`--in agy`). |
 
 ---
@@ -218,7 +218,9 @@ The agent id is `antigravity`, with the CLI alias `agy`. It registers in `agents
   - SQLite's own WAL handling gives a consistent read without copying;
   - the host opens with `mode=ro`, never `immutable`, because the WAL is live.
 - **Snapshots for a move:** `VACUUM INTO` a file in hopsesh's staging folder. The snapshot is a
-  single self-contained file without a WAL, and the live DB is not touched.
+  single self-contained file without a WAL, and the live DB is not touched. *(As built in PR 3:
+  every row of the seven tables is read in one read transaction, which is the same snapshot, into
+  hopsesh's own conversation file; see Left by PR 3.)*
 - **Remote:**
   - listing reads the remote summaries DB through the existing remote SQL tiers;
   - a move snapshots on the remote with `sqlite3 '.backup'`, else `python3 -I` using the sqlite3
@@ -513,3 +515,76 @@ gates the PR named.
   the sandbox first) is left for a later PR, and "Not read yet" above still lists the account.
   Scenarios for move, undo, fork and continue (§7.2) come with PRs 3 and 5. `hopsesh show`
   prints no agy version for a conversation, since a conversation does not record one.
+
+**Left by PR 3** (same-agent move, undo, children, peer push, fork; `cd` refused):
+- **The snapshot is a read transaction, not `VACUUM INTO`.** The module reads every row of the
+  seven tables of agy 1.5.30 (after checking their columns, the database version, the step format
+  and pb's check of every step, the trajectory and each generation) in one `Batch`, which is one
+  read transaction and so one snapshot, into a conversation file of hopsesh's own
+  (`{gemini}/hopsesh/antigravity/sessions/<id>.jsonl`: a header, then one JSON line per row;
+  blobs base64). Nothing is written on the source, remote machines need no `.backup` tier (the
+  existing remote SQL readers serve it), and a peer's package carries the file. `SQLTables` adds
+  `executor_metadata` and `battle_mode_infos`. One conversation is read whole within the SQL
+  reader's 128 MB budget: a larger one is refused (`ErrTooLarge`).
+- **New SDK contracts** (optional, the smallest that did it): `RewriteModule`, a `RewriteKind`
+  whose files the module rewrites itself (`FileRewriter.RewriteFile`, given the core's text and
+  JSON rewriters as a `TextRewriter`); and `SQLMaker` (`MakeDB`, `RemoveDB`) on the Host's SQL,
+  implemented on this machine only (`internal/core/host/sql_make.go`: a temporary file beside the
+  `.db`, the schema and rows in one transaction under an authorizer that allows only creating
+  tables and indexes, inserting and `user_version`; synced, mode 0600, then hard-linked to the
+  `.db` so an existing one is never replaced; `RemoveDB` takes `-wal`, `-shm` and `-journal`
+  too). The confined Host forwards both, for the module's `SQLFiles` only; elsewhere they are
+  `ErrUnsupported`, so a move *to* a remote machine is not possible (moves install on this
+  machine anyway). The journal gained `OpenSessions`: undo leaves a session it made, and the
+  files placed with it, while the agent has it open (both `SideSessions` and the app's undo ask
+  the module's `LiveDetector`; the activity list does not). The core now saves and passes no
+  start prompt to a resume command that does not end with it (`agy -r` takes none).
+- **The write.** The core places the conversation files, the annotation and the `brain/` files
+  (journaled, mode 0600); then `AfterInstall` (a `VendorInstaller`) makes each `.db` from its
+  file, subagents first, only where no `.db` of that id is and no program holds its presence lock
+  (`Unknown` counts as held). The `.db` is in rollback-journal mode; agy switches it to WAL. An
+  existing `.db` with the same rows is left (a recovery); with other rows it is `ErrDiverged`.
+  The summaries cache, `history.jsonl` and `cache/last_conversations.json` are never written.
+- **Rewrite.** Paths in every form (plain, `file://` percent-encoded, JSON-escaped; the move's
+  mappings include the gemini folder, so links into `brain/` follow) are rewritten in every blob:
+  `step_payload` with the schema; `metadata`, `error_details`, `permissions` and `task_details`
+  taken again from the rewritten step's fields 5, 31, 133 and 148 when they were those fields'
+  bytes (else rewritten on their own); `render_info`, `executor_metadata`, `parent_references`
+  and `battle_mode_infos` with a new `pb.RewriteUnknown`; generations and the trajectory with the
+  schema. NULL stays NULL, and `gen_metadata.size` is kept. A project whose
+  `config/projects/<id>.json` is not on the target becomes `default-cli-project` (a stated loss
+  in the preview); `config/projects` is never written. `brain/` text files are rewritten as text
+  (`.jsonl` as JSON), binary ones copied as they are; subagents' git worktrees
+  (`.system_generated/worktrees`) do not move. The core's redaction does not apply to
+  `RewriteModule` files.
+- **A copy kept beside the original** (`--keep-both`, a fork) gets the id the core mints (a UUID
+  v4, `SessionIDMinter`), and each subagent's conversation an id derived from the new id and its
+  own (so a recovery derives the same); every occurrence of an old id in the rows, the files and
+  the paths changes. Trajectory ids that are not made from the conversation id are kept (they are
+  per database); whether agy minds two conversations sharing one is not checked yet (left for the
+  sandbox). An id of another subagent mentioned in a `brain/` text file is renamed only when
+  that file is the root's or the subagent's own.
+- **A minimal Reader.** The core records lineage only through a module's `Reader`, so PR 3 adds
+  the start of PR 5's: prompts and replies, each anchored to its step (`step:<idx>`), read from
+  the `.db` or from the conversation file (a staged copy, a peer's package). Tool calls, results
+  and reasoning are not lifted, so Antigravity is now a conversion source (`CapRead`) with text
+  only, until PR 5.
+- **`cd` is refused** with the hint `agy -r <id> --add-dir <dir>` (`DirChanger` whose plan only
+  blocks; `InSession` is ""). `pull --to <dir>` on the same machine is a folder change and is
+  refused the same way. Rewriting the workspace of an idle conversation in place (a new `.db`
+  under the same id, the old one set aside) is possible with the pieces above but was left out:
+  agy's list cache keeps the old folder until it is rebuilt.
+- **App and IDE conversations** move into the same store on the target; resuming them stays
+  refused (PR 7).
+- **Tests:** the module's unit tests (every blob column and the derived columns, NULLs, `brain/`
+  text, JSON and binary files, the 0600 mode, the project fallback, keep-both ids, a placed
+  bundle with no SQL, the stamp- and live-guarded `Delete`, `AfterInstall`'s refusals) and the
+  shared `agenttest.Run` suite (now run for Antigravity); `MakeDB`/`RemoveDB` against real files;
+  `internal/e2e/agymove_test.go` (two machines: move, the stand-in `agy -r` on the result, undo
+  refused while the stand-in holds the conversation open, undo after use refused unless forced,
+  keep-both, a fork into another folder, a peer's package); `antigravity-cd.txtar` (the refused
+  `cd` and `pull --to`). The scenarios have one machine, so moves are tested in Go.
+- **Not checked on a real agy yet:** that agy opens a `.db` made this way (rollback journal, rows
+  in key order) and switches it to WAL as it does a `VACUUM INTO` copy; that it lists a moved
+  conversation before its summaries cache has a row; and how it treats a fork's shared
+  trajectory ids.

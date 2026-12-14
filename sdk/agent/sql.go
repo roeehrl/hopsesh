@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io/fs"
 	"math"
 	"strconv"
 	"time"
@@ -39,6 +40,32 @@ type SQL interface {
 	// Columns lists a table's columns, for a module's check of the schema it reads; a
 	// missing table has none.
 	Columns(ctx context.Context, db, table string) ([]string, error)
+}
+
+// SQLMaker is an SQL that also makes and removes whole database files, for an agent that
+// keeps each session in a database of its own (Antigravity): a moved session is a new
+// file, never a change to a database the agent may have open. Only this machine's reader
+// has it; the confined Host's says ErrUnsupported elsewhere. db must be one of the
+// module's SQLFiles.
+type SQLMaker interface {
+	// MakeDB writes a new database at db: schema (CREATE statements and PRAGMA
+	// user_version, nothing else) and then the tables' rows, in one transaction, into a
+	// temporary file beside db that is synced and then linked to db, so no program ever
+	// sees a part of it. The file is in rollback-journal mode, with perm. A file already
+	// at db is fs.ErrExist, and stays as it is.
+	MakeDB(ctx context.Context, db, schema string, tables []SQLTable, perm fs.FileMode) error
+	// RemoveDB removes the database at db with its -wal, -shm and -journal files (a
+	// database that is not there is fs.ErrNotExist). The module checks first that no
+	// program has it open.
+	RemoveDB(ctx context.Context, db string) error
+}
+
+// SQLTable is one table's rows for MakeDB: values as Rows has them (int64, float64,
+// string, []byte or nil), in Columns' order.
+type SQLTable struct {
+	Name    string
+	Columns []string
+	Rows    [][]any
 }
 
 // SQLTableLimiter is an SQL that refuses reads of tables itself, below the query text

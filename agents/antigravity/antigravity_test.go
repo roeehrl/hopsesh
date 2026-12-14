@@ -397,7 +397,7 @@ func TestConfined(t *testing.T) {
 	if _, err := sq.Query(ctx, cliDir+"/conversation_summaries.db", `SELECT * FROM conversations_fts`); err == nil {
 		t.Fatal("the full-text index was read")
 	}
-	if _, err := sq.Query(ctx, cliDir+"/conversations/"+convMain+".db", `SELECT data FROM executor_metadata`); err == nil {
+	if _, err := sq.Query(ctx, cliDir+"/conversation_summaries.db", `SELECT * FROM search_schema_version`); !errors.Is(err, agent.ErrDenied) {
 		t.Fatal("a table off the list was read")
 	}
 	if _, err := sq.Query(ctx, cliDir+"/conversations/"+convMain+".db", `SELECT user_version FROM pragma_user_version()`); err != nil {
@@ -626,21 +626,6 @@ func TestResume(t *testing.T) {
 		t.Fatalf("an app conversation resumed in agy: %v", err)
 	}
 	if _, err := m.ResumeOn(ctx, h, in, key, agent.Placement{CWD: demoDir}, agent.ResumeOptions{App: true}); !errors.Is(err, agent.ErrUnsupported) {
-		t.Fatalf("got %v", err)
-	}
-}
-
-// Conversations cannot move yet.
-func TestMovesUnsupported(t *testing.T) {
-	fh, m, in := fixture(t)
-	ctx := context.Background()
-	if _, err := m.Bundle(ctx, confined(fh, m, in), in, agent.Summary{Key: agent.SessionKey{Agent: id, Session: convMain}}); !errors.Is(err, agent.ErrUnsupported) {
-		t.Fatalf("got %v", err)
-	}
-	if _, err := m.PlanMove(in, in, agent.Summary{}, agent.Bundle{}, agent.Placement{}); !errors.Is(err, agent.ErrUnsupported) {
-		t.Fatalf("got %v", err)
-	}
-	if err := m.Verify(ctx, fh, agent.MovePlan{}, nil, agent.Placement{}); !errors.Is(err, agent.ErrUnsupported) {
 		t.Fatalf("got %v", err)
 	}
 }

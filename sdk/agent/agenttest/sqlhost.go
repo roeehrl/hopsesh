@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -281,4 +282,87 @@ func containsFold(list []string, s string) bool {
 		}
 	}
 	return false
+}
+
+// MakeDB makes a database on the fake machine (agent.SQLMaker): a real file in a temporary
+// folder, as LoadSQL's, with a placeholder at db. A database already there is fs.ErrExist.
+func (s fakeSQL) MakeDB(ctx context.Context, db, schema string, tables []agent.SQLTable, perm fs.FileMode) error {
+	if _, ok := s.h.Get(db); ok {
+		return fmt.Errorf("%w: %s", fs.ErrExist, db)
+	}
+	// Beside a database LoadSQL made (in the test's temporary folder), else in a new one.
+	dir := ""
+	s.h.mu.Lock()
+	for _, f := range s.h.dbs {
+		dir = filepath.Dir(f)
+		break
+	}
+	s.h.mu.Unlock()
+	if dir == "" {
+		var err error
+		if dir, err = os.MkdirTemp("", "agenttest-db-"); err != nil {
+			return err
+		}
+	}
+	f, err := os.CreateTemp(dir, "made-*.db")
+	if err != nil {
+		return err
+	}
+	file := f.Name()
+	f.Close()
+	d, err := sql.Open("sqlite", writeDSN(file))
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	tx, err := d.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, schema); err != nil {
+		return err
+	}
+	for _, t := range tables {
+		if len(t.Columns) == 0 {
+			continue
+		}
+		marks := strings.TrimSuffix(strings.Repeat("?, ", len(t.Columns)), ", ")
+		q := "INSERT INTO " + t.Name + " (" + strings.Join(t.Columns, ", ") + ") VALUES (" + marks + ")"
+		for _, row := range t.Rows {
+			if _, err := tx.ExecContext(ctx, q, row...); err != nil {
+				return err
+			}
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.h.mu.Lock()
+	if s.h.dbs == nil {
+		s.h.dbs = map[string]string{}
+	}
+	s.h.dbs[path.Clean(db)] = file
+	s.h.mu.Unlock()
+	s.h.Put(db, []byte("SQLite format 3\x00"), time.Now())
+	return nil
+}
+
+// RemoveDB removes a database made by LoadSQL or MakeDB, with its -wal, -shm and -journal
+// files on the fake machine.
+func (s fakeSQL) RemoveDB(_ context.Context, db string) error {
+	s.h.mu.Lock()
+	defer s.h.mu.Unlock()
+	p := path.Clean(db)
+	if f, ok := s.h.files[p]; !ok || f.dir {
+		return fmt.Errorf("%w: %s", fs.ErrNotExist, db)
+	}
+	for _, x := range []string{p, p + "-wal", p + "-shm", p + "-journal"} {
+		delete(s.h.files, x)
+	}
+	if file, ok := s.h.dbs[p]; ok {
+		os.Remove(file)
+		delete(s.h.dbs, p)
+	}
+	return nil
 }

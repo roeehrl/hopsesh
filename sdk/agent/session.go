@@ -78,7 +78,26 @@ const (
 	RewriteJSONL RewriteKind = "jsonl" // JSON lines: string values only, with the module's policy
 	RewriteText  RewriteKind = "text"  // plain text
 	RewriteNone  RewriteKind = "none"  // copied byte for byte
+	// RewriteModule: the module rewrites the file itself (FileRewriter), with the core's
+	// text and JSON rewriters: a format the core does not read (Antigravity's
+	// conversations, whose rows hold protobuf messages).
+	RewriteModule RewriteKind = "module"
 )
+
+// TextRewriter is the core's path rewriting, handed to a FileRewriter: Text maps the paths
+// in plain text, JSON those in the string values of JSON text (keys, numbers and layout
+// kept), each with the mappings given (a move's, and any the module adds).
+type TextRewriter interface {
+	Text(s string, maps []Mapping) string
+	JSON(s string, maps []Mapping) (string, error)
+}
+
+// FileRewriter rewrites a staged RewriteModule file for its placement: data is the file as
+// it left the source (or as Materialize made it), and the result is what the core places.
+// h and in are the target's. A module whose bundle names RewriteModule files implements it.
+type FileRewriter interface {
+	RewriteFile(ctx context.Context, h Host, in Install, f PlacedFile, data []byte, p Placement, rw TextRewriter) ([]byte, error)
+}
 
 // BundleFile is one file of a session, relative to a root of its install.
 type BundleFile struct {

@@ -53,6 +53,10 @@ func (r renamedSessions) Stamp(ctx context.Context, machine string, key agent.Se
 	return r.SideSessions.Stamp(ctx, r.name(machine), key)
 }
 
+func (r renamedSessions) Open(ctx context.Context, machine string, key agent.SessionKey) (bool, error) {
+	return r.SideSessions.Open(ctx, r.name(machine), key)
+}
+
 func (r renamedSessions) Delete(ctx context.Context, machine string, key agent.SessionKey, expect agent.SessionStamp) error {
 	return r.SideSessions.Delete(ctx, r.name(machine), key, expect)
 }
@@ -85,6 +89,24 @@ func (s SideSessions) Stamp(ctx context.Context, machine string, key agent.Sessi
 		err = fmt.Errorf("%w: %s does not stamp its sessions", agent.ErrUnsupported, sd.Module.Spec().Name)
 	}
 	return st, err
+}
+
+// Open reports whether the agent has the session open (journal.OpenSessions): only a
+// module that detects open sessions can tell, and an unknown state is not open.
+func (s SideSessions) Open(ctx context.Context, machine string, key agent.SessionKey) (bool, error) {
+	sd, h, err := s.side(ctx, machine, key)
+	if err != nil {
+		return false, err
+	}
+	ld, ok := sd.Module.(agent.LiveDetector)
+	if !ok {
+		return false, nil
+	}
+	live, err := ld.Live(ctx, h, sd.Install, []agent.SessionID{key.Session})
+	if err != nil {
+		return false, err
+	}
+	return live[key.Session].State == agent.Live, nil
 }
 
 func (s SideSessions) Delete(ctx context.Context, machine string, key agent.SessionKey, expect agent.SessionStamp) error {

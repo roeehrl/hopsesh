@@ -1,0 +1,18 @@
+# hopsesh does not change an Antigravity conversation's folder in place: the folder is in
+# many of its rows, and agy keeps it in its list cache too. Asked to, hopsesh says how to
+# carry on in the other folder with agy itself, and changes nothing.
+git-repo repo https://github.com/example/demo.git
+agy-conv -title 'Speed up the search index' 11111111-1111-4111-8111-111111111111 repo 'The search page is slow. Find out why.' 'The index is rebuilt on every request.' read_file
+mkdir elsewhere
+
+! exec hopsesh cd antigravity/11111111-1111-4111-8111-111111111111 $WORK/elsewhere --other-repo --yes
+stderr 'agy -r 11111111-1111-4111-8111-111111111111 --add-dir .*elsewhere'
+! exec hopsesh pull antigravity/11111111-1111-4111-8111-111111111111 --to $WORK/elsewhere --yes
+stderr 'agy -r 11111111-1111-4111-8111-111111111111 --add-dir .*elsewhere'
+
+# Nothing changed: the conversation is where it was, and agy opens it.
+exec hopsesh ls --host local --agent antigravity --json
+stdout '"cwd": ".*repo"'
+! exists home/.gemini/hopsesh/antigravity/sessions
+exec agy -r 11111111-1111-4111-8111-111111111111
+stdout 'conversation 11111111-1111-4111-8111-111111111111 \([0-9]+ steps\)'

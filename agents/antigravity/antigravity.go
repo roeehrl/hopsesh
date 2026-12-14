@@ -5,11 +5,14 @@
 // allowlist of tables, and decodes the steps with a partial schema of its own (package
 // pb). It never runs agy to read: every agy start writes to ~/.gemini.
 //
-// Conversations are read only for now: listed, previewed, renamed (the annotation agy
-// reads titles from), probed for live use and sized. A conversation's anchor, for the
-// lineage hopsesh keeps, is {gemini}/hopsesh/antigravity/sessions/<id>.jsonl. Subagents'
+// Conversations are listed, previewed, renamed (the annotation agy reads titles from),
+// probed for live use and sized, and moved between machines with their subagents' and
+// their brain/ files (move.go, install.go): hopsesh carries a conversation's rows in a
+// file of its own, rewritten for the target, and makes the target's database from it,
+// never writing one agy has. A conversation's anchor, for the lineage hopsesh keeps, is
+// that file's place, {gemini}/hopsesh/antigravity/sessions/<id>.jsonl. Subagents'
 // conversations belong to the conversation that started them: they are counted, not
-// listed.
+// listed, and move with it.
 package antigravity
 
 import (
@@ -37,14 +40,12 @@ var (
 	_ agent.ContextSizer         = (*Module)(nil)
 	_ agent.SessionWatchProvider = (*Module)(nil)
 	_ agent.HostResumer          = (*Module)(nil)
+	_ agent.Reader               = (*Module)(nil)
 )
 
 // VirtualSessions marks Antigravity's conversations as databases, each one's size a count
 // of messages (prompts and replies).
 func (*Module) VirtualSessions() {}
-
-// errNoMoves is every move of a conversation, for now.
-var errNoMoves = fmt.Errorf("%w: hopsesh cannot move Antigravity conversations yet", agent.ErrUnsupported)
 
 // Detect resolves the gemini folder and, on a Mac, the desktop app. Antigravity is
 // present when one of its stores is there: ~/.gemini alone is Gemini CLI's too.
@@ -112,21 +113,6 @@ func versionGate(in agent.Install) error {
 		return &agent.VersionError{Agent: id, Have: "app " + in.DesktopVersion, Blocking: true}
 	}
 	return nil
-}
-
-// Bundle is not supported yet: hopsesh cannot move Antigravity conversations.
-func (m *Module) Bundle(context.Context, agent.Host, agent.Install, agent.Summary) (agent.Bundle, error) {
-	return agent.Bundle{}, errNoMoves
-}
-
-// PlanMove is not supported yet (Bundle).
-func (m *Module) PlanMove(agent.Install, agent.Install, agent.Summary, agent.Bundle, agent.Placement) (agent.MovePlan, error) {
-	return agent.MovePlan{}, errNoMoves
-}
-
-// Verify is not supported yet (Bundle).
-func (m *Module) Verify(context.Context, agent.Host, agent.MovePlan, map[string]string, agent.Placement) error {
-	return errNoMoves
 }
 
 // Resume is `agy -r <id>`, run in the conversation's folder; a gemini folder other than

@@ -118,6 +118,28 @@ func (u *undoSessions) Stamp(ctx context.Context, machine string, key agent.Sess
 	return st, err
 }
 
+// Open reports whether the agent has the session open (journal.OpenSessions): only a
+// module that detects open sessions can tell, and an unknown state is not open. The
+// activity list (checkOnly) does not ask: undo itself does.
+func (u *undoSessions) Open(ctx context.Context, machine string, key agent.SessionKey) (bool, error) {
+	if u.checkOnly {
+		return false, nil
+	}
+	s, err := u.resolve(ctx, machine, key)
+	if err != nil {
+		return false, err
+	}
+	ld, ok := s.mod.(agent.LiveDetector)
+	if !ok {
+		return false, nil
+	}
+	live, err := ld.Live(ctx, s.h, s.in, []agent.SessionID{key.Session})
+	if err != nil {
+		return false, err
+	}
+	return live[key.Session].State == agent.Live, nil
+}
+
 func (u *undoSessions) store(ctx context.Context, machine string, key agent.SessionKey) (agent.SessionStore, undoSession, error) {
 	s, err := u.resolve(ctx, machine, key)
 	if err != nil {

@@ -157,3 +157,42 @@ func (b *Builder) Message(num protowire.Number, m *Builder) *Builder {
 
 // Encode is the message's bytes.
 func (b *Builder) Encode() []byte { return append([]byte(nil), b.b...) }
+
+// FieldBytes is the content of a message's field num as the message holds it (its last
+// occurrence); ok is false when b has none or does not parse.
+func FieldBytes(b []byte, num protowire.Number) ([]byte, bool) {
+	m, err := Decode(b)
+	if err != nil {
+		return nil, false
+	}
+	f, ok := m.Last(num)
+	if !ok || f.Type != protowire.BytesType {
+		return nil, false
+	}
+	return f.Bytes(), true
+}
+
+// SetBytes sets a length-delimited field of an encoded message: every occurrence of num
+// gets v (a field that is not repeated keeps its place), or, when there is none, it is
+// added at the end.
+func SetBytes(b []byte, num protowire.Number, v []byte) ([]byte, error) {
+	m, err := Decode(b)
+	if err != nil {
+		return nil, err
+	}
+	found := false
+	for i := range m {
+		if m[i].Num != num {
+			continue
+		}
+		if m[i].Type != protowire.BytesType {
+			return nil, fmt.Errorf("%w: field %d is wire type %d", ErrFormat, num, m[i].Type)
+		}
+		m[i].SetBytes(v)
+		found = true
+	}
+	if !found {
+		return append(m.Encode(), new(Builder).Raw(num, v).Encode()...), nil
+	}
+	return m.Encode(), nil
+}

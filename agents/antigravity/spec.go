@@ -45,6 +45,7 @@ var desktopApps = []string{"/Applications/Antigravity.app", "~/Applications/Anti
 // store's summaries cache. Nothing else, and never the full-text index.
 var sqlTables = []string{
 	"trajectory_meta", "steps", "gen_metadata", "trajectory_metadata_blob", "parent_references",
+	"executor_metadata", "battle_mode_infos",
 	"conversation_summaries", "conversation_parents",
 }
 
