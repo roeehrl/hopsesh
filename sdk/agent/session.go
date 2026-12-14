@@ -84,12 +84,24 @@ const (
 	RewriteModule RewriteKind = "module"
 )
 
-// TextRewriter is the core's path rewriting, handed to a FileRewriter: Text maps the paths
-// in plain text, JSON those in the string values of JSON text (keys, numbers and layout
-// kept), each with the mappings given (a move's, and any the module adds).
+// TextRewriter is the core's path rewriting and secret scan, handed to a FileRewriter:
+// Text maps the paths in plain text, JSON those in the string values of JSON text (keys,
+// numbers and layout kept), each with the mappings given (a move's, and any the module
+// adds). The core does not scan or redact a RewriteModule file itself: the module hands
+// it the text it holds.
 type TextRewriter interface {
 	Text(s string, maps []Mapping) string
 	JSON(s string, maps []Mapping) (string, error)
+	// Secrets scans s (a piece of text as the file holds it: a field, a JSON text, a
+	// text file) for likely secrets and counts them in the move's result, the way the
+	// core scans other agents' files. It returns s with them masked when the move redacts
+	// (--redact), else s as it is. A module calls it once for each piece of text (twice
+	// would count twice) and applies what it returns; one that cannot (bytes it cannot
+	// re-encode) fails when the result differs, so redaction is never skipped silently.
+	Secrets(s string) string
+	// HasSecrets reports whether b holds a likely secret, counting nothing: to find the
+	// text that holds one.
+	HasSecrets(b []byte) bool
 }
 
 // FileRewriter rewrites a staged RewriteModule file for its placement: data is the file as

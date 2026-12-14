@@ -66,6 +66,10 @@ type convHeader struct {
 	// every other file that moves with it, relative to the gemini folder.
 	Children []string `json:"children,omitempty"`
 	Files    []string `json:"files,omitempty"`
+	// Trajectories are the root's: the trajectory ids of its conversation and its
+	// subagents' (agy's own, not made from the conversation ids), which a copy kept
+	// beside the original renames too.
+	Trajectories []string `json:"trajectories,omitempty"`
 }
 
 // convRow is one row of a conversation file.

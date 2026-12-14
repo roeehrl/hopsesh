@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -348,6 +349,24 @@ func exportConv(ctx context.Context, h agent.Host, st store, hdr convHeader) ([]
 		return nil, err
 	}
 	hdr.UserVersion = convUserVersion
+	if hdr.Root == "" { // the root: its family's trajectory ids
+		hdr.Trajectories = trajectoryIDs(rows)
+		for _, cid := range hdr.Children {
+			sq, err := sqlOf(h)
+			if err != nil {
+				return nil, err
+			}
+			r, err := sq.Query(ctx, st.db(h, cid), "SELECT trajectory_id FROM trajectory_meta")
+			if err != nil {
+				return nil, err
+			}
+			for _, x := range r.Rows {
+				if t, ok := x["trajectory_id"].(string); ok && t != "" && !slices.Contains(hdr.Trajectories, t) {
+					hdr.Trajectories = append(hdr.Trajectories, t)
+				}
+			}
+		}
+	}
 	if hdr.Parent == "" {
 		if c, err := readConv(ctx, h, st.db(h, hdr.ID)); err == nil {
 			hdr.Parent = c.Trajectory.ParentID
@@ -356,12 +375,38 @@ func exportConv(ctx context.Context, h agent.Host, st store, hdr convHeader) ([]
 	return convFile{Header: hdr, Rows: rows}.encode()
 }
 
+// trajectoryIDs are a conversation's trajectory ids, from its rows.
+func trajectoryIDs(rows map[string][][]any) []string {
+	var out []string
+	i := col("trajectory_meta", "trajectory_id")
+	for _, r := range rows["trajectory_meta"] {
+		if t, ok := r[i].(string); ok && t != "" && !slices.Contains(out, t) {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
 // PlanMove places every file at its own place on the target, the conversation's id (and
-// its subagents' and their folders') changed for a copy kept beside the original.
+// its subagents' and their folders') changed for a copy kept beside the original. The
+// conversation files come first, the root's before its subagents': rewriting the root's
+// tells RewriteFile the trajectory ids a copy renames in the other files.
 func (m *Module) PlanMove(_, _ agent.Install, s agent.Summary, b agent.Bundle, p agent.Placement) (agent.MovePlan, error) {
 	ren := renamesFor(string(s.Key.Session), string(p.Key.Session), familyInBundle(string(s.Key.Session), b))
 	var mp agent.MovePlan
-	for _, f := range b.Files {
+	files := slices.Clone(b.Files)
+	anchor := agent.AnchorRel(id, s.Key.Session)
+	rank := func(f agent.BundleFile) int {
+		switch {
+		case f.Rel == anchor:
+			return 0
+		case strings.HasPrefix(f.Rel, "hopsesh/"+string(id)+"/sessions/"):
+			return 1
+		}
+		return 2
+	}
+	slices.SortStableFunc(files, func(a, b agent.BundleFile) int { return rank(a) - rank(b) })
+	for _, f := range files {
 		to := renameRel(f.Rel, ren)
 		if !safeRel(to) {
 			return agent.MovePlan{}, fmt.Errorf("%s is not a file of the Antigravity conversation %s", f.Rel, s.Key.Session)

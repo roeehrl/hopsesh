@@ -216,7 +216,10 @@ The agent id is `antigravity`, with the CLI alias `agy`. It registers in `agents
 
 - **Local reads** use hopsesh's read-only SQL host on the `.db`:
   - SQLite's own WAL handling gives a consistent read without copying;
-  - the host opens with `mode=ro`, never `immutable`, because the WAL is live.
+  - the host opens with `mode=ro`, never `immutable`, because the WAL is live;
+  - the live DB is not written; SQLite may create its `-wal`/`-shm` sidecar files when none
+    exist (reading a closed WAL-mode `.db` leaves an empty `-wal` and a 32 KB `-shm`). agy works
+    with them, and hopsesh does not delete them: agy could open the DB meanwhile.
 - **Snapshots for a move:** `VACUUM INTO` a file in hopsesh's staging folder. The snapshot is a
   single self-contained file without a WAL, and the live DB is not touched. *(As built in PR 3:
   every row of the seven tables is read in one read transaction, which is the same snapshot, into
@@ -528,7 +531,7 @@ gates the PR named.
   reader's 128 MB budget: a larger one is refused (`ErrTooLarge`).
 - **New SDK contracts** (optional, the smallest that did it): `RewriteModule`, a `RewriteKind`
   whose files the module rewrites itself (`FileRewriter.RewriteFile`, given the core's text and
-  JSON rewriters as a `TextRewriter`); and `SQLMaker` (`MakeDB`, `RemoveDB`) on the Host's SQL,
+  JSON rewriters and its secret scan and redaction as a `TextRewriter`); and `SQLMaker` (`MakeDB`, `RemoveDB`) on the Host's SQL,
   implemented on this machine only (`internal/core/host/sql_make.go`: a temporary file beside the
   `.db`, the schema and rows in one transaction under an authorizer that allows only creating
   tables and indexes, inserting and `user_version`; synced, mode 0600, then hard-linked to the
@@ -555,14 +558,30 @@ gates the PR named.
   `config/projects/<id>.json` is not on the target becomes `default-cli-project` (a stated loss
   in the preview); `config/projects` is never written. `brain/` text files are rewritten as text
   (`.jsonl` as JSON), binary ones copied as they are; subagents' git worktrees
-  (`.system_generated/worktrees`) do not move. The core's redaction does not apply to
-  `RewriteModule` files.
+  (`.system_generated/worktrees`) do not move.
+- **Secrets.** The core does not scan or redact a `RewriteModule` file itself (its blobs are
+  base64 in the conversation file); the module hands it the text instead, through
+  `TextRewriter.Secrets` (counts the likely secrets into the move's result, as for other agents,
+  and returns the text masked under `--redact`) and `HasSecrets`. A new `pb.Secrets` walks every
+  blob after the path rewrite: every known string and JSON field (a JSON field whole, checked to
+  stay valid JSON), and unknown fields read as a message when a field of theirs holds the secret,
+  else as UTF-8 text. Bytes it cannot re-encode (an opaque signature, a group, binary bytes, a
+  binary `brain/` file) are counted but must come back unchanged: under `--redact` a secret in
+  them fails the move ("cannot redact") rather than being left. A redacted blob is read again and
+  must hold none. Every other text column, the annotation (its title is often the first prompt)
+  and the `brain/` text and JSON-lines files go through `Secrets` too; the copied step columns are
+  taken again from the redacted step, so each secret is counted once. The count shows in the
+  result as for Claude and Codex (`N likely secret(s) found (not redacted)` / `redacted`); the
+  preview does not scan, for any agent.
 - **A copy kept beside the original** (`--keep-both`, a fork) gets the id the core mints (a UUID
   v4, `SessionIDMinter`), and each subagent's conversation an id derived from the new id and its
   own (so a recovery derives the same); every occurrence of an old id in the rows, the files and
-  the paths changes. Trajectory ids that are not made from the conversation id are kept (they are
-  per database); whether agy minds two conversations sharing one is not checked yet (left for the
-  sandbox). An id of another subagent mentioned in a `brain/` text file is renamed only when
+  the paths changes. agy's trajectory ids (its own UUIDs, in `trajectory_meta.trajectory_id` and
+  the steps' field 147) change too: each to a UUID made from the copy's id and the old one. The
+  root's conversation file lists its family's trajectory ids (`trajectories`); PlanMove places
+  the conversation files first, so rewriting the root's tells the module the ids to rename in
+  every blob, `trajectory_meta` and the `brain/` text and the annotation (a copy's other file
+  rewritten before it fails). An id of another subagent mentioned in a `brain/` text file is renamed only when
   that file is the root's or the subagent's own.
 - **A minimal Reader.** The core records lineage only through a module's `Reader`, so PR 3 adds
   the start of PR 5's: prompts and replies, each anchored to its step (`step:<idx>`), read from
@@ -582,9 +601,13 @@ gates the PR named.
   shared `agenttest.Run` suite (now run for Antigravity); `MakeDB`/`RemoveDB` against real files;
   `internal/e2e/agymove_test.go` (two machines: move, the stand-in `agy -r` on the result, undo
   refused while the stand-in holds the conversation open, undo after use refused unless forced,
-  keep-both, a fork into another folder, a peer's package); `antigravity-cd.txtar` (the refused
-  `cd` and `pull --to`). The scenarios have one machine, so moves are tested in Go.
-- **Not checked on a real agy yet:** that agy opens a `.db` made this way (rollback journal, rows
-  in key order) and switches it to WAL as it does a `VACUUM INTO` copy; that it lists a moved
-  conversation before its summaries cache has a row; and how it treats a fork's shared
-  trajectory ids.
+  keep-both, a fork into another folder with no old id or trajectory id left, a peer's package,
+  and a likely secret in a prompt, a tool's output and a `brain/` file reported, and with
+  `--redact` masked in the steps, which still check, and the file); `antigravity-cd.txtar`
+  (the refused `cd` and `pull --to`). The scenarios have one machine, so moves are tested in Go.
+- **Checked on a real agy 1.5.30** (a sandbox run of the first PR 3 commit): a move, resuming it
+  from a new folder, and a fork open and work. That run found a fork kept the original's
+  trajectory ids (now renamed, above) and that reading a closed source `.db` leaves `-wal`/`-shm`
+  sidecars (§3.3; left as they are).
+- **Not checked on a real agy yet:** that it lists a moved conversation before its summaries
+  cache has a row in every case, and the trajectory-id renaming above.

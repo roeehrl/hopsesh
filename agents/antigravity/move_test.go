@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -16,6 +17,7 @@ import (
 	"github.com/roeehrl/hopsesh/agents/antigravity/pb"
 	"github.com/roeehrl/hopsesh/sdk/agent"
 	"github.com/roeehrl/hopsesh/sdk/agent/agenttest"
+	"github.com/roeehrl/hopsesh/sdk/ir"
 )
 
 // The move's tests: a conversation goes from the fixture's machine to another one (home
@@ -46,8 +48,31 @@ func TestSchemaCopy(t *testing.T) {
 	}
 }
 
-// testRewriter maps paths the way the core does for these tests' plain paths.
-type testRewriter struct{}
+// testRewriter maps paths the way the core does for these tests' plain paths, and finds
+// (and with redact masks) fake secrets the way the core's scan does: fakeKey's pattern.
+type testRewriter struct {
+	redact bool
+	found  *int
+	blind  bool // finds none
+}
+
+var fakeKeyRE = regexp.MustCompile(`sk-ant-[A-Za-z0-9_\-]{20,}`)
+
+func (r testRewriter) Secrets(s string) string {
+	if r.blind {
+		return s
+	}
+	n := len(fakeKeyRE.FindAllStringIndex(s, -1))
+	if r.found != nil {
+		*r.found += n
+	}
+	if !r.redact || n == 0 {
+		return s
+	}
+	return fakeKeyRE.ReplaceAllString(s, "[REDACTED:anthropic-api-key]")
+}
+
+func (r testRewriter) HasSecrets(b []byte) bool { return !r.blind && fakeKeyRE.Match(b) }
 
 func (testRewriter) Text(s string, maps []agent.Mapping) string {
 	sort.SliceStable(maps, func(i, j int) bool { return len(maps[i].From) > len(maps[j].From) })
@@ -124,6 +149,12 @@ type moved struct {
 // and returns the placed files.
 func move(t *testing.T, src *agenttest.FakeHost, m *Module, in agent.Install, sid agent.SessionID, dst *agenttest.FakeHost, tin agent.Install, p agent.Placement) moved {
 	t.Helper()
+	return moveRW(t, src, m, in, sid, dst, tin, p, testRewriter{})
+}
+
+// moveRW is move with the given core rewriter.
+func moveRW(t *testing.T, src *agenttest.FakeHost, m *Module, in agent.Install, sid agent.SessionID, dst *agenttest.FakeHost, tin agent.Install, p agent.Placement, rw testRewriter) moved {
+	t.Helper()
 	ctx := context.Background()
 	h, th := confined(src, m, in), confined(dst, m, tin)
 	l, err := m.List(ctx, h, in)
@@ -162,7 +193,7 @@ func move(t *testing.T, src *agenttest.FakeHost, m *Module, in agent.Install, si
 		if f.From.Rewrite != agent.RewriteModule {
 			t.Fatalf("%s is rewritten %s", f.From.Rel, f.From.Rewrite)
 		}
-		nb, err := m.RewriteFile(ctx, th, tin, f, data, p, testRewriter{})
+		nb, err := m.RewriteFile(ctx, th, tin, f, data, p, rw)
 		if err != nil {
 			t.Fatalf("rewrite %s: %v", f.From.Rel, err)
 		}
@@ -332,20 +363,70 @@ func TestMoveWithSubagent(t *testing.T) {
 // A copy kept beside the original (keep-both, a fork) gets new ids everywhere.
 func TestFork(t *testing.T) {
 	src, m, in := fixture(t)
+	// agy's trajectory ids are UUIDs of their own, kept in trajectory_meta and in the
+	// steps (field 147), and a brain file may name them.
+	const trajMain, trajChild = "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa", "bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb"
+	for sid, tr := range map[string]string{convMain: trajMain, convChild: trajChild} {
+		db := cliDir + "/conversations/" + sid + ".db"
+		if err := src.ExecSQL(db, `UPDATE trajectory_meta SET trajectory_id = ?`, tr); err != nil {
+			t.Fatal(err)
+		}
+	}
+	interactions := new(pb.Builder).Varint(1, pb.StepGeneric).Varint(4, 3).
+		Message(147, new(pb.Builder).String(1, trajMain).String(2, trajChild)).Encode()
+	if err := src.ExecSQL(cliDir+"/conversations/"+convMain+".db", `INSERT INTO steps (idx, step_type, status, has_subtrajectory, step_payload, step_format) VALUES (90, ?, 3, 0, ?, 0)`, pb.StepGeneric, interactions); err != nil {
+		t.Fatal(err)
+	}
+	src.Put(cliDir+"/brain/"+convMain+"/notes.md", []byte("trajectory "+trajMain+", subagent "+trajChild+"\n"), time.Unix(t0, 0))
+
 	const newID = "77777777-7777-4777-8777-777777777777"
 	newChild := derivedID(newID, convChild)
 	res := move(t, src, m, in, convMain, src, in, agent.Placement{Key: agent.SessionKey{Agent: id, Session: newID}, CWD: demoDir, Title: "Build fix (fork)"})
+	old := []string{convMain, convChild, trajMain, trajChild}
 	for rel, b := range res.staged {
-		if strings.Contains(rel, convMain) || strings.Contains(rel, convChild) {
-			t.Errorf("placed at an old id: %s", rel)
+		for _, o := range old {
+			if strings.Contains(rel, o) {
+				t.Errorf("placed at an old id: %s", rel)
+			}
+			if bytes.Contains(b, []byte(o)) {
+				t.Errorf("%s still names the old id %s", rel, o)
+			}
 		}
-		if bytes.Contains(b, []byte(convMain)) || bytes.Contains(b, []byte(convChild)) {
-			t.Errorf("%s still names an old id", rel)
+	}
+	if got := string(res.staged["antigravity-cli/brain/"+newID+"/notes.md"]); got != "trajectory "+derivedID(newID, trajMain)+", subagent "+derivedID(newID, trajChild)+"\n" {
+		t.Errorf("notes.md: %q", got)
+	}
+	// The databases made hold no old id, in any column.
+	for _, sid := range []string{newID, newChild} {
+		db := cliDir + "/conversations/" + sid + ".db"
+		for _, tb := range convTables {
+			for _, r := range rows(t, src, db, "SELECT * FROM "+tb.name) {
+				for c, v := range r {
+					var b []byte
+					switch x := v.(type) {
+					case []byte:
+						b = x
+					case string:
+						b = []byte(x)
+					}
+					for _, o := range old {
+						if bytes.Contains(b, []byte(o)) {
+							t.Errorf("%s: %s.%s still holds %s", sid, tb.name, c, o)
+						}
+					}
+				}
+			}
 		}
 	}
 	db := cliDir + "/conversations/" + newID + ".db"
 	if got := rows(t, src, db, "SELECT cascade_id FROM trajectory_meta")[0].String("cascade_id"); got != newID {
 		t.Errorf("cascade_id %s", got)
+	}
+	if got := rows(t, src, db, "SELECT trajectory_id FROM trajectory_meta")[0].String("trajectory_id"); got != derivedID(newID, trajMain) {
+		t.Errorf("trajectory_id %s", got)
+	}
+	if got := rows(t, src, cliDir+"/conversations/"+newChild+".db", "SELECT trajectory_id FROM trajectory_meta")[0].String("trajectory_id"); got != derivedID(newID, trajChild) {
+		t.Errorf("the subagent's trajectory_id %s", got)
 	}
 	tr := rows(t, src, cliDir+"/conversations/"+newChild+".db", "SELECT data FROM trajectory_metadata_blob")[0]["data"].([]byte)
 	if traj, err := pb.ReadTrajectory(tr); err != nil || traj.ParentID != newID {
@@ -505,5 +586,178 @@ func TestAfterInstallCleansUp(t *testing.T) {
 	}
 	if _, ok := dst.SQLFile(child); ok {
 		t.Fatal("the subagent's database made by the failed run is left")
+	}
+}
+
+// fakeKey is a made-up value in the format of a key the core's scan finds.
+const fakeKey = "sk-ant-FAKEFAKEFAKEFAKEFAKE0123456789"
+
+// convSecret has the fake key in a prompt, a tool call's arguments, a GENERIC tool's
+// output and the full output agy keeps in its brain folder.
+const convSecret = "77777777-7777-4777-8777-777777777777"
+
+func addSecret(t *testing.T, fh *agenttest.FakeHost) {
+	t.Helper()
+	tool := toolStep(t0 + 2)
+	m := meta(t0+2).Message(4, new(pb.Builder).String(1, "call_0").String(2, "run_command"))
+	tool.payload = new(pb.Builder).Varint(1, pb.StepGeneric).Varint(4, 3).Message(5, m).
+		Message(140, new(pb.Builder).String(1, "ANTHROPIC_API_KEY="+fakeKey+"\nin "+demoDir)).Encode()
+	reply := replyStep("Checking", t0+1)
+	pr := new(pb.Builder).String(1, "Checking").Message(7, new(pb.Builder).String(1, "call_0").String(2, "run_command").
+		String(3, `{"cmd":"curl -H 'x-api-key: `+fakeKey+`' https://example.invalid","cwd":"`+demoDir+`"}`))
+	reply.payload = new(pb.Builder).Varint(1, pb.StepPlannerResponse).Varint(4, 3).Message(5, meta(t0+1).Varint(3, 2)).Message(20, pr).Encode()
+	addConv(t, fh, cliDir, convSecret, 17, trajectory(demoURI, "", 0),
+		[]step{userStep("Use the key "+fakeKey+" for "+demoDir, t0), reply, tool})
+	brain := cliDir + "/brain/" + convSecret + "/.system_generated/steps/2/"
+	fh.Put(brain+"output.txt", []byte("ANTHROPIC_API_KEY="+fakeKey+"\ncwd "+demoDir+"\n"), time.Unix(t0, 0))
+}
+
+// decoded is every text a placed conversation's database and brain files hold, with
+// the step payloads checked against the schema.
+func decoded(t *testing.T, dst *agenttest.FakeHost, sid string) string {
+	t.Helper()
+	db := toGemini + "/antigravity-cli/conversations/" + sid + ".db"
+	var all bytes.Buffer
+	for _, tb := range convTables {
+		for _, r := range rows(t, dst, db, "SELECT * FROM "+tb.name) {
+			for _, c := range tb.cols {
+				switch x := r[c].(type) {
+				case []byte:
+					all.Write(x) // protobuf text fields are their bytes
+				case string:
+					all.WriteString(x)
+				}
+			}
+		}
+	}
+	for _, r := range rows(t, dst, db, "SELECT step_payload FROM steps") {
+		if err := pb.Check(r["step_payload"].([]byte), pb.StepMessage); err != nil {
+			t.Errorf("pb.Check: %v", err)
+		}
+	}
+	b, err := dst.FS().ReadFile(toGemini+"/antigravity-cli/brain/"+sid+"/.system_generated/steps/2/output.txt", 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	all.Write(b)
+	return all.String()
+}
+
+func TestMoveSecrets(t *testing.T) {
+	t.Run("reported", func(t *testing.T) {
+		src, m, in := fixture(t)
+		addSecret(t, src)
+		dst, tin := target(t)
+		found := 0
+		res := moveRW(t, src, m, in, convSecret, dst, tin, agent.Placement{CWD: toDir}, testRewriter{found: &found})
+		// Without --redact the bytes are those of a move that scans nothing: the paths
+		// rewritten, nothing else.
+		dst2, tin2 := target(t)
+		blind := moveRW(t, src, m, in, convSecret, dst2, tin2, agent.Placement{CWD: toDir}, testRewriter{blind: true})
+		for rel, b := range blind.staged {
+			if !bytes.Equal(res.staged[rel], b) {
+				t.Errorf("%s differs from a move that scans nothing", rel)
+			}
+		}
+		// The prompt (agy keeps it twice), the arguments, the tool's output, the brain
+		// file, and the annotation's title (the prompt's start): once each.
+		if found != 6 {
+			t.Errorf("found %d likely secrets, want 6", found)
+		}
+		all := decoded(t, dst, convSecret)
+		if n := strings.Count(all, fakeKey); n < 4 {
+			t.Errorf("without --redact the key is kept: %d copies", n)
+		}
+		if strings.Contains(all, demoDir) {
+			t.Error("an old path is left")
+		}
+	})
+	t.Run("redacted", func(t *testing.T) {
+		src, m, in := fixture(t)
+		addSecret(t, src)
+		dst, tin := target(t)
+		found := 0
+		moveRW(t, src, m, in, convSecret, dst, tin, agent.Placement{CWD: toDir}, testRewriter{found: &found, redact: true})
+		if found != 6 {
+			t.Errorf("found %d likely secrets, want 6", found)
+		}
+		all := decoded(t, dst, convSecret)
+		if a, _ := dst.Get(toGemini + "/antigravity-cli/annotations/" + convSecret + ".pbtxt"); bytes.Contains(a, []byte(fakeKey)) || !bytes.Contains(a, []byte("REDACTED")) {
+			t.Errorf("annotation: %q", a)
+		}
+		if strings.Contains(all, fakeKey) || strings.Contains(all, "sk-ant-") {
+			t.Errorf("the key is left after redaction")
+		}
+		if n := strings.Count(all, "[REDACTED:anthropic-api-key]"); n < 4 {
+			t.Errorf("%d masks", n)
+		}
+		if !strings.Contains(all, toDir) {
+			t.Error("the paths are not rewritten")
+		}
+		// The reader still reads it: the prompt, masked.
+		th := confined(dst, m, tin)
+		l, _ := m.List(context.Background(), th, tin)
+		r, err := m.Read(context.Background(), th, tin, byID(l)[convSecret], ir.Cursor{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(r.Nodes) == 0 || !strings.Contains(r.Nodes[0].Text, "[REDACTED:anthropic-api-key] for "+toDir) {
+			t.Errorf("read back: %+v", r.Nodes)
+		}
+	})
+	t.Run("unreadable bytes", func(t *testing.T) {
+		// A secret in bytes hopsesh cannot re-encode (a binary brain file) is counted, and
+		// fails a redacting move rather than being left.
+		src, m, in := fixture(t)
+		addSecret(t, src)
+		src.Put(cliDir+"/brain/"+convSecret+"/blob.bin", append([]byte{0, 1, 2}, fakeKey...), time.Unix(t0, 0))
+		ctx := context.Background()
+		h := confined(src, m, in)
+		l, _ := m.List(ctx, h, in)
+		s := byID(l)[convSecret]
+		b, err := m.Bundle(ctx, h, in, s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dst, tin := target(t)
+		p := agent.Placement{Key: s.Key, SourceID: convSecret, CWD: toDir}
+		mp, err := m.PlanMove(in, tin, s, b, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		th := confined(dst, m, tin)
+		for _, f := range mp.Files {
+			if !strings.HasSuffix(f.From.Rel, "blob.bin") {
+				continue
+			}
+			data, _ := h.FS().ReadFile(h.Path().Join(in.Root(f.From.Root), f.From.Rel), 1<<20)
+			found := 0
+			if _, err := m.RewriteFile(ctx, th, tin, f, data, p, testRewriter{found: &found}); err != nil || found != 1 {
+				t.Errorf("without --redact: %v, %d found", err, found)
+			}
+			if _, err := m.RewriteFile(ctx, th, tin, f, data, p, testRewriter{found: &found, redact: true}); err == nil || !strings.Contains(err.Error(), "cannot redact") {
+				t.Errorf("with --redact: %v", err)
+			}
+			return
+		}
+		t.Fatal("blob.bin does not move")
+	})
+}
+
+func TestSecretsInUnreadableField(t *testing.T) {
+	rw := testRewriter{redact: true}
+	// An opaque field (a signature) is never changed: a secret in it fails redaction.
+	b := new(pb.Builder).Varint(1, pb.StepPlannerResponse).Message(20, new(pb.Builder).String(1, "ok").String(4, fakeKey)).Encode()
+	if err := pb.Check(b, pb.StepMessage); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pb.Secrets(b, pb.StepMessage, "step", rw.HasSecrets, rw.Secrets); err == nil || !strings.Contains(err.Error(), "cannot redact") {
+		t.Errorf("%v", err)
+	}
+	// Without --redact it is counted and kept.
+	n := 0
+	out, err := pb.Secrets(b, pb.StepMessage, "step", rw.HasSecrets, testRewriter{found: &n}.Secrets)
+	if err != nil || !bytes.Equal(out, b) || n != 1 {
+		t.Errorf("%v, %d", err, n)
 	}
 }

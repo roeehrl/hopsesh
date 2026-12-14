@@ -40,10 +40,21 @@ func (m *Module) RewriteFile(ctx context.Context, h agent.Host, in agent.Install
 		for _, cid := range append([]string{c.Header.ID, c.Header.Root, c.Header.Parent}, c.Header.Children...) {
 			addRename(ren, p, cid)
 		}
+		if len(ren) > 0 {
+			m.learnTrajectories(p, append(slices.Clone(c.Header.Trajectories), trajectoryIDs(c.Rows)...))
+		}
+		if err := m.addTrajectories(ren, p); err != nil {
+			return nil, err
+		}
 		if err := rewriteConv(ctx, h, in, &c, maps, ren, rw); err != nil {
 			return nil, fmt.Errorf("%s: %w", f.From.Rel, err)
 		}
 		return c.encode()
+	}
+	if err := m.addTrajectories(ren, p); err != nil {
+		return nil, err
+	}
+	switch {
 	case isAnnotation(f.ToRel):
 		out := idText(rw.Text(string(data), maps), ren)
 		if p.Title != "" && path.Base(f.ToRel) == string(p.Key.Session)+".pbtxt" {
@@ -51,12 +62,17 @@ func (m *Module) RewriteFile(ctx context.Context, h agent.Host, in agent.Install
 			if err != nil {
 				return nil, err
 			}
-			return b, nil
+			out = string(b)
 		}
-		return []byte(out), nil
+		return []byte(rw.Secrets(out)), nil // the title is often the first prompt
 	}
 	if !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
-		return data, nil // a picture, an archive: no path is rewritten in it
+		// A picture, an archive: no path is rewritten in it, and a secret in it is
+		// counted but cannot be redacted.
+		if rw.HasSecrets(data) && rw.Secrets(string(data)) != string(data) {
+			return nil, fmt.Errorf("%s holds a likely secret hopsesh cannot redact (not text); move it without --redact", f.From.Rel)
+		}
+		return data, nil
 	}
 	s := string(data)
 	if strings.HasSuffix(f.ToRel, ".jsonl") {
@@ -64,9 +80,51 @@ func (m *Module) RewriteFile(ctx context.Context, h agent.Host, in agent.Install
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", f.From.Rel, err)
 		}
-		return []byte(idText(out, ren)), nil
+		return []byte(rw.Secrets(idText(out, ren))), nil
 	}
-	return []byte(idText(rw.Text(s, maps), ren)), nil
+	return []byte(rw.Secrets(idText(rw.Text(s, maps), ren))), nil
+}
+
+// learnTrajectories records the new trajectory ids of a copy kept beside the original:
+// each a UUID made from the copy's id and the old one (derivedID), so a recovery makes
+// the same.
+func (m *Module) learnTrajectories(p agent.Placement, old []string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.trajectories == nil {
+		m.trajectories = map[agent.SessionID]map[string]string{}
+	}
+	t := m.trajectories[p.Key.Session]
+	if t == nil {
+		t = map[string]string{}
+		m.trajectories[p.Key.Session] = t
+	}
+	for _, o := range old {
+		if len(o) >= 8 && o != string(p.SourceID) {
+			t[o] = derivedID(string(p.Key.Session), o)
+		}
+	}
+}
+
+// addTrajectories adds to a copy's renames the trajectory ids its conversation files
+// gave (learnTrajectories). A copy's file rewritten before them fails: its trajectory
+// ids would be left.
+func (m *Module) addTrajectories(ren map[string]string, p agent.Placement) error {
+	if len(ren) == 0 {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t, ok := m.trajectories[p.Key.Session]
+	if !ok {
+		return fmt.Errorf("antigravity: the conversation file of %s is rewritten after its other files", p.Key.Session)
+	}
+	for o, n := range t {
+		if _, has := ren[o]; !has {
+			ren[o] = n
+		}
+	}
+	return nil
 }
 
 // isAnnotation reports whether a placed file is a store's annotation.
@@ -190,7 +248,9 @@ func rewriteConv(ctx context.Context, h agent.Host, in agent.Install, c *convFil
 		oldIDs, newIDs = append(oldIDs, o), append(newIDs, n)
 	}
 	ids := pb.Rewriter{Old: oldIDs, New: newIDs, Text: func(s string) string { return idText(s, ren) }}
-	// rewrite applies both to one message: name "" is one the schema does not know.
+	// rewrite applies both to one message (name "" is one the schema does not know), then
+	// hands the core every piece of text in it that holds a likely secret, to count it and
+	// redact it when the move does.
 	rewrite := func(b []byte, name, at string) ([]byte, error) {
 		var err error
 		for _, r := range []pb.Rewriter{paths, ids} {
@@ -206,7 +266,16 @@ func rewriteConv(ctx context.Context, h agent.Host, in agent.Install, c *convFil
 				return nil, err
 			}
 		}
-		return b, nil
+		return pb.Secrets(b, name, at, rw.HasSecrets, rw.Secrets)
+	}
+	for _, t := range convTables {
+		for _, r := range c.Rows[t.name] {
+			for i, v := range r {
+				if s, ok := v.(string); ok && rw.HasSecrets([]byte(s)) {
+					r[i] = rw.Secrets(s)
+				}
+			}
+		}
 	}
 	h2 := &c.Header
 	h2.ID, h2.Root, h2.Parent = renamed(h2.ID, ren), renamed(h2.Root, ren), renamed(h2.Parent, ren)
@@ -215,6 +284,9 @@ func rewriteConv(ctx context.Context, h agent.Host, in agent.Install, c *convFil
 	}
 	for i, x := range h2.Files {
 		h2.Files[i] = renameRel(x, ren)
+	}
+	for i, x := range h2.Trajectories {
+		h2.Trajectories[i] = renamed(x, ren)
 	}
 	for _, r := range c.Rows["trajectory_meta"] {
 		for _, i := range []int{col("trajectory_meta", "trajectory_id"), col("trajectory_meta", "cascade_id")} {

@@ -8,11 +8,13 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/roeehrl/hopsesh/agents/antigravity"
+	"github.com/roeehrl/hopsesh/agents/antigravity/pb"
 	"github.com/roeehrl/hopsesh/internal/core/host"
 	"github.com/roeehrl/hopsesh/internal/core/journal"
 	"github.com/roeehrl/hopsesh/internal/core/lineage"
@@ -364,6 +366,7 @@ func TestAntigravityKeepBothAndFork(t *testing.T) {
 		t.Fatalf("fork: %v %v", err, p.Blockers)
 	}
 	fork := string(p.Placement.Key.Session)
+	before, _ := filepath.Glob(filepath.Join(agyStore(box), "conversations", "*.db"))
 	if _, err := move.Apply(ctx, p, in, env); err != nil {
 		t.Fatal(err)
 	}
@@ -372,6 +375,25 @@ func TestAntigravityKeepBothAndFork(t *testing.T) {
 	}
 	if f := agySessions(t, box, m)[agent.SessionID(fork)]; f.CWD != other || f.Subagents != 1 {
 		t.Fatalf("the fork: %+v", f)
+	}
+	// The fork's databases have trajectory ids of their own: neither the original's ids
+	// nor its trajectory ids are in them.
+	made, _ := filepath.Glob(filepath.Join(agyStore(box), "conversations", "*.db"))
+	made = slices.DeleteFunc(made, func(p string) bool { return slices.Contains(before, p) })
+	if len(made) != 2 {
+		t.Fatalf("the fork made %v", made)
+	}
+	for _, db := range made {
+		b, err := os.ReadFile(db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sid := filepath.Base(db)
+		for _, old := range []string{agyConv, agyChild, fakeagy.TrajectoryID(agyConv), fakeagy.TrajectoryID(agyChild)} {
+			if bytes.Contains(b, []byte(old)) {
+				t.Errorf("the fork's %s still holds %s", sid, old)
+			}
+		}
 	}
 	if code, _ := agyResume(t, box, agyConv, nil); code != 0 {
 		t.Fatal("the original no longer opens")
@@ -426,5 +448,92 @@ func TestAntigravityPeerPackage(t *testing.T) {
 	}
 	if code, out := agyResume(t, here, agyConv, nil); code != 0 {
 		t.Fatalf("agy -r: %s", out)
+	}
+}
+
+// A likely secret in a conversation is found inside the steps (a prompt, a tool's output)
+// and in its brain files, and reported as for other agents; --redact masks it everywhere,
+// leaving steps agy reads, and without it only the paths change.
+func TestAntigravitySecrets(t *testing.T) {
+	key := "sk-ant-" + strings.Repeat("x", 30) // a made-up value in a key's format
+	const sid = "a0a0a0a0-0000-4000-8000-000000000003"
+	for _, redact := range []bool{false, true} {
+		t.Run(map[bool]string{false: "reported", true: "redacted"}[redact], func(t *testing.T) {
+			box, here := agyWorld(t)
+			if err := fakeagy.Write(agyInstall(box).Root("gemini"), fakeagy.Conversation{ID: sid, Dir: box.repo, Branch: "main", Turns: []fakeagy.Turn{
+				{Prompt: "Call the API with " + key, Reply: "Calling it.", Tools: []string{"run_command"}, Output: "ANTHROPIC_API_KEY=" + key + "\n200 OK"},
+			}}); err != nil {
+				t.Fatal(err)
+			}
+			out := filepath.Join(agyStore(box), "brain", sid, ".system_generated", "steps", "2")
+			if err := os.MkdirAll(out, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(out, "output.txt"), []byte("ANTHROPIC_API_KEY="+key+"\nin "+box.repo+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			m := antigravity.New()
+			ctx := context.Background()
+			in := agyInput(t, m, box, here, sid)
+			p, err := move.Build(ctx, in, move.Options{TargetDir: here.repo, Redact: redact})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(p.Blockers) > 0 {
+				t.Fatalf("blockers: %v", p.Blockers)
+			}
+			res, err := move.Apply(ctx, p, in, move.Env{StateDir: t.TempDir()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The prompt (agy keeps it twice), the tool's output and the full output in
+			// the brain folder.
+			if res.Secrets.Total < 4 || res.Secrets.ByRule["anthropic-api-key"] != res.Secrets.Total {
+				t.Errorf("secrets: %+v", res.Secrets)
+			}
+			db, err := sql.Open("sqlite", "file:"+agyDB(here, sid)+"?mode=ro")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			var all bytes.Buffer
+			for _, q := range []string{"SELECT step_payload FROM steps", "SELECT coalesce(metadata, x'') FROM steps", "SELECT data FROM trajectory_metadata_blob", "SELECT data FROM gen_metadata"} {
+				rows, err := db.Query(q)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for rows.Next() {
+					var b []byte
+					if err := rows.Scan(&b); err != nil {
+						t.Fatal(err)
+					}
+					if strings.HasPrefix(q, "SELECT step_payload") {
+						if err := pb.Check(b, pb.StepMessage); err != nil {
+							t.Errorf("pb.Check: %v", err)
+						}
+					}
+					all.Write(b)
+				}
+				rows.Close()
+			}
+			brain, _ := os.ReadFile(filepath.Join(agyStore(here), "brain", sid, ".system_generated", "steps", "2", "output.txt"))
+			all.Write(brain)
+			if bytes.Contains(all.Bytes(), []byte(box.repo)) {
+				t.Error("the source folder is left")
+			}
+			n := bytes.Count(all.Bytes(), []byte(key))
+			switch {
+			case redact && (n != 0 || bytes.Count(all.Bytes(), []byte("[REDACTED:anthropic-api-key]")) < 4):
+				t.Errorf("--redact left %d copies: %q", n, all.Bytes())
+			case !redact && n < 4:
+				t.Errorf("without --redact %d copies are kept", n)
+			}
+			if string(brain) != map[bool]string{false: "ANTHROPIC_API_KEY=" + key, true: "ANTHROPIC_API_KEY=[REDACTED:anthropic-api-key]"}[redact]+"\nin "+here.repo+"\n" {
+				t.Errorf("output.txt: %q", brain)
+			}
+			if code, out := agyResume(t, here, sid, nil); code != 0 {
+				t.Fatalf("agy -r: %d %s", code, out)
+			}
+		})
 	}
 }

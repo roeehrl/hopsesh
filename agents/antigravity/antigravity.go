@@ -20,12 +20,19 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/roeehrl/hopsesh/sdk/agent"
 )
 
 // Module is the Antigravity module.
-type Module struct{}
+type Module struct {
+	mu sync.Mutex
+	// trajectories are, for each copy kept beside the original being rewritten (by its
+	// new id), the old trajectory ids of its family and their new ones: learnt from the
+	// root's conversation file, which PlanMove places first, for the files after it.
+	trajectories map[agent.SessionID]map[string]string
+}
 
 // New returns the module.
 func New() *Module { return &Module{} }
