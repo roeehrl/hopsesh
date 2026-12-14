@@ -317,6 +317,29 @@ func TestList(t *testing.T) {
 	}
 }
 
+// agy 1.5.30 makes the summaries cache without conversation_parents, and adds it only some
+// starts later: such a cache is still read (titles, the subagent left out by its row).
+func TestListCacheWithoutParents(t *testing.T) {
+	fh, m, in := fixture(t)
+	if err := fh.ExecSQL(cliDir+"/conversation_summaries.db", `DROP TABLE conversation_parents`); err != nil {
+		t.Fatal(err)
+	}
+	l, err := m.List(context.Background(), confined(fh, m, in), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := byID(l)
+	if _, ok := got[convChild]; ok {
+		t.Fatal("a subagent's conversation was listed")
+	}
+	if s := got[convFuture]; s.Title != "Newer format" {
+		t.Fatalf("the cache was not read: %+v", s)
+	}
+	if s := got[convMain]; s.Subagents != 1 {
+		t.Fatalf("main: %+v", s)
+	}
+}
+
 // A listed conversation is read once while its files stay the same.
 func TestListCache(t *testing.T) {
 	fh, m, in := fixture(t)

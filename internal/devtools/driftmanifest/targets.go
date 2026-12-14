@@ -380,7 +380,7 @@ var apps = []target{
 		},
 	},
 	{
-		ID: "antigravity-app", Name: "Antigravity app", Kind: "app", Group: "local", Vendor: "Google",
+		ID: "antigravity-desktop", Name: "Antigravity desktop", Kind: "app", Group: "local", Vendor: "Google",
 		Surface: "the Antigravity desktop app (bundle com.google.antigravity, /Applications/Antigravity.app): its version (Info.plist), and its own store of conversations " +
 			"in ~/.gemini/antigravity, which hopsesh lists and previews; it does not open them in the app yet",
 		Priority: "high",
@@ -392,7 +392,7 @@ var apps = []target{
 			Docs: antigravityDocs("overview", "features", "changelog"),
 			Grep: `desktop|app|conversation|bundle|com\.google\.antigravity|antigravity://|deep.link|url scheme|\.gemini|store|deprecat|remov|rename|breaking`,
 			Formats: []format{
-				{ID: "antigravity-app-bundle", What: "the app bundle: its identifier and version", Fields: []string{"com.google.antigravity", "CFBundleShortVersionString"}, Readers: []string{"agents/antigravity/antigravity.go"}},
+				{ID: "antigravity-desktop-bundle", What: "the app bundle: its identifier and version", Fields: []string{"com.google.antigravity", "CFBundleShortVersionString"}, Readers: []string{"agents/antigravity/antigravity.go"}},
 			},
 		},
 	},

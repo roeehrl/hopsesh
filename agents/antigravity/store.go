@@ -243,9 +243,8 @@ func summaries(ctx context.Context, h agent.Host, s store) map[string]summaryRow
 		{Query: `SELECT user_version FROM pragma_user_version()`},
 		{Query: `SELECT conversation_id, title, preview, last_modified_time, workspace_uris, status,
 			parent_conversation_id, nesting_depth FROM conversation_summaries`},
-		{Query: `SELECT conversation_id, parent_id FROM conversation_parents`},
 	})
-	if err != nil || len(res) != 3 || first(res[0]).Int("user_version") != summariesUserVersion {
+	if err != nil || len(res) != 2 || first(res[0]).Int("user_version") != summariesUserVersion {
 		return nil
 	}
 	out := make(map[string]summaryRow, len(res[1].Rows))
@@ -262,10 +261,17 @@ func summaries(ctx context.Context, h agent.Host, s store) map[string]summaryRow
 		row.raw = strings.Join([]string{row.Title, row.Preview, r.String("last_modified_time"), r.String("workspace_uris"), row.Parent, fmt.Sprint(row.Nesting)}, "\x1f")
 		out[row.ID] = row
 	}
-	for _, r := range res[2].Rows {
-		if row, ok := out[r.String("conversation_id")]; ok && row.Parent == "" {
-			row.Parent = r.String("parent_id")
-			out[row.ID] = row
+	// agy 1.5.30 adds conversation_parents only some starts after it made the cache, so a
+	// cache without it is still read.
+	parents, err := sq.Batch(ctx, s.summariesDB(h), []agent.Statement{
+		{Query: `SELECT conversation_id, parent_id FROM conversation_parents`},
+	})
+	if err == nil && len(parents) == 1 {
+		for _, r := range parents[0].Rows {
+			if row, ok := out[r.String("conversation_id")]; ok && row.Parent == "" {
+				row.Parent = r.String("parent_id")
+				out[row.ID] = row
+			}
 		}
 	}
 	return out
