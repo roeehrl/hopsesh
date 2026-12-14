@@ -81,7 +81,7 @@ means it works with a stated loss. "N/P" means not possible; "✗" means intenti
 | Lineage / forks / undo | Full | **Full** | Lineage sidecar in hopsesh's state (as for OpenCode). Undo deletes the files hopsesh wrote, guarded by a stamp (as built: the steps' count, last `idx`, payload bytes and statuses), so work done since is never deleted, and it refuses while `agy` has the conversation open. |
 | Cloud hand-off from Antigravity | Full | **Full (to Claude / Codex clouds)** | Reader → IR → the existing cloud drivers. Built in PR 5 (tested to Claude Code cloud with the stand-ins). |
 | Antigravity's own cloud | — | **✗** | D11. |
-| Continue Claude/Codex/OpenCode → Antigravity | Full | **Partial** | D4: tool calls become text. Built in PR 5 (a new conversation, text only); V5's model turn on a real agy is still to run (§7.3). |
+| Continue Claude/Codex/OpenCode → Antigravity | Full | **Partial** | D4: tool calls become text. Built in PR 5 (a new conversation, text only); V5 passed on a real agy (§7.3). |
 | Continue Antigravity → Claude/Codex/OpenCode | — | **Full** | The reader lifts steps to IR (§4). Built in PR 5. |
 | Return into an existing Antigravity conversation | Full / Partial | **✗ in this round** | Appending steps to an existing conversation DB is the riskiest write. A return creates a new linked conversation, as OpenCode's does. |
 | Peer push | Full | **Full** | Bundle files are ordinary files once snapshotted (the conversation files hopsesh makes, its brain files and annotation). |
@@ -380,7 +380,7 @@ gates the PR named.
 | V2 | The USER_INPUT wrapper: how to recover the typed text. **Answered:** the typed text is in `user_response` and the items; the wrapper is only in the prompt sent to the model | PR 1 |
 | V3 | A title in `annotations/<id>.pbtxt` shows in `agy`, before and after its summaries rebuild. **Partial:** only when `agy` builds the row; an existing row's title wins (§2.3) | PR 1 (rename), PR 3 |
 | V4 | A rewritten conversation (paths moved to another folder) resumes, and the model sees the new folder. **Passed:** folder A appears in `step_payload`, `gen_metadata`, `executor_metadata` and `trajectory_metadata_blob`; rewritten, `agy` resumes in B and the model answers B. Not rewritten, it resumes but the model still answers A, so the rewrite is required. The DB also holds `file://` links into the source store's `brain/`, so the gemini dir is rewritten too. Of the copy columns only `steps.metadata` is set, byte-identical to Step field 5 | PR 3 |
-| V5 | A synthesized text-only conversation resumes and the model answers. **Not finished:** the writer's conversation (2 prompts, 2 replies, one tool call as text, the briefing) was written into a fresh `--gemini_dir`; agy 1.5.30 found it (`GetConversationDetail`), and its summaries rebuild took the title, preview, 6 steps and the last prompt's index from it. The model turn did not run: run with `HOME` in the scratchpad, agy's silent sign-in failed (`authentication failed or timed out`, twice; no model call). The earlier runs that signed in kept the real `HOME` | PR 5 |
+| V5 | A synthesized text-only conversation resumes and the model answers. **Passed** (agy 1.5.30, sandbox `--gemini_dir`): the writer's conversation (2 prompts, 2 replies, one tool call as text, the briefing) was found, its summaries row rebuilt from it (title, preview, 6 steps), and `agy -r <id> -p "What did I ask you first? Answer in five words."` resumed it and answered "List files in this folder.", the first request in the history. Sign-in needs the real `HOME` (the keychain); only the gemini dir is the sandbox's | PR 5 |
 | V6 | The hopsesh hook entry is called with the documented input; `deny` blocks; `allow` skips the prompt. **Passed** (1.5.30, 4 runs in `-p`): the input is as documented (plus `rootConversationId`, `lastUserInput`, `modelName`, `artifactDirectoryPath`; `invocationNum` is sent as 0); no output is accepted silently; `deny` refused a `run_command` and the model saw the reason; the notice from `PreInvocation` reached the model on a resumed conversation (`SessionStart` does not run on `agy -r`). `allow` ran the command with no prompt, but in `-p` an undecided command also runs, so the prompt it skips was not seen. `ask` let the command run (agy's review allowed it); `force_ask` refused it in `-p`, so ask rules answer `force_ask` | PR 4 |
 | V7 | A second `--gemini_dir` keeps its own sign-in | PR 9 (optional) |
 | V8 | `agy usage` prints no secrets. **Passed:** four tab-separated lines (model group, limit, percent left, reset time), no account details; it is a real start, though (§2.3) | PR 2 |
@@ -702,7 +702,7 @@ gates the PR named.
   stand-in `agy -r` on the result; undo, and undo after use; Codex and OpenCode → Antigravity;
   Antigravity → Claude Code, Codex and OpenCode; a hand-off of the demo conversation to Claude Code
   cloud).
-- **V5 is not finished** (§7.3): agy read the written conversation, but its model turn needs a
-  signed-in run. D4 ships the text-only writer only after V5 passes; if the model cannot answer
-  from such a history, the fallback (a new conversation seeded with the transfer document in its
-  `brain/` folder, resumed with `agy -i "<prompt>"`) is still to build.
+- **V5 passed** (§7.3) after this PR's builder handed it over: a signed-in run (real `HOME`,
+  sandbox `--gemini_dir`) resumed the written conversation and answered from its history. So the
+  text-only writer ships (D4), and the fallback (a seeded conversation started with `agy -i`) is
+  not needed.
