@@ -4,6 +4,7 @@ package all
 
 import (
 	"github.com/roeehrl/hopsesh/agents/amp"
+	"github.com/roeehrl/hopsesh/agents/antigravity"
 	"github.com/roeehrl/hopsesh/agents/claude"
 	"github.com/roeehrl/hopsesh/agents/codex"
 	"github.com/roeehrl/hopsesh/agents/copilot"
@@ -16,7 +17,7 @@ import (
 
 // Modules returns every compiled-in module, in display order.
 func Modules() []agent.Module {
-	return []agent.Module{claude.New(), codex.New(), opencode.New(), copilot.New(), jules.New(), devin.New(), amp.New()}
+	return []agent.Module{claude.New(), codex.New(), opencode.New(), antigravity.New(), copilot.New(), jules.New(), devin.New(), amp.New()}
 }
 
 // Registry checks and registers the modules. A module with an incomplete Spec is a

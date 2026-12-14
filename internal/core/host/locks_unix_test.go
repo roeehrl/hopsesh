@@ -5,6 +5,8 @@ package host
 import (
 	"bufio"
 	"context"
+	"errors"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -47,6 +49,40 @@ func TestLockHoldersAndNames(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	if h, _ := l.Holders(ctx, []string{p}); len(h[p]) != 0 {
 		t.Fatalf("a released lock has no holders: %v", h)
+	}
+}
+
+// Openers finds the process holding a flock without a probe of its own: a file nobody
+// has open, and a missing one, are left out.
+func TestLockOpeners(t *testing.T) {
+	dir := t.TempDir()
+	p, idle, missing := filepath.Join(dir, "held.lock"), filepath.Join(dir, "idle.lock"), filepath.Join(dir, "missing.lock")
+	if err := os.WriteFile(idle, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("perl", "-e", `use Fcntl qw(:flock); open(my $f, ">", $ARGV[0]) or die; flock($f, LOCK_EX) or die; print "locked\n"; $| = 1; sleep 30`, p)
+	out, _ := cmd.StdoutPipe()
+	if err := cmd.Start(); err != nil {
+		t.Skip("perl is not available")
+	}
+	defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }()
+	if line, _ := bufio.NewReader(out).ReadString('\n'); !strings.HasPrefix(line, "locked") {
+		t.Fatal("the lock was not taken")
+	}
+	var l agent.Locks = localLocks{}
+	o, ok := l.(agent.LockOpeners)
+	if !ok {
+		t.Fatal("this machine's locks name no openers")
+	}
+	got, err := o.Openers(context.Background(), []string{p, idle, missing})
+	if errors.Is(err, agent.ErrUnsupported) {
+		t.Skip(err)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || len(got[p]) != 1 || got[p][0] != cmd.Process.Pid {
+		t.Fatalf("openers %v, want %s held by %d", got, p, cmd.Process.Pid)
 	}
 }
 

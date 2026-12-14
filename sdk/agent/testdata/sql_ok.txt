@@ -21,3 +21,4 @@ SELECT id FROM session_v2 WHERE title IN ('(', ')', 'job') AND id NOT IN (SELECT
 SELECT id FROM session_v2 WHERE id IN project
 VALUES (1), (2)
 SELECT "title" FROM "session_v2" /* quoted */
+SELECT user_version FROM pragma_user_version()

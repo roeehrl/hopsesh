@@ -260,6 +260,38 @@ var agentWatch = map[agent.ID]target{
 			{Version: "2.2.7", Gates: "the protection plugin: a folder plugin through Plugin.define (tool, permission and session hooks, session events, instruction entries, plugin storage) and GET /api/plugin", Source: "agents/opencode/hooks.go", Relies: []string{"api"}},
 		},
 	},
+	// Read side only for now (docs/antigravity-design.md, PR 1); the full watch list, with
+	// help probes, the partial schema's descriptors and the latest-agy checks, is PR 7's.
+	"antigravity": {
+		Group: "local",
+		Surface: "Antigravity's stores in ~/.gemini (antigravity-cli for agy, antigravity for the desktop app, antigravity-ide), read without running agy: " +
+			"one SQLite database per conversation (conversations/<id>.db: trajectory_meta, steps with step_payload protobufs and step_format, gen_metadata, trajectory_metadata_blob; user_version 1), " +
+			"decoded with hopsesh's own partial schema of field numbers (agents/antigravity/pb), the summaries cache conversation_summaries.db (user_version 3; never its full-text index), " +
+			"annotations/<id>.pbtxt titles, presence/<id>.lock locks (never taken where the machine can name their openers), `agy -r <id>` and --gemini_dir, GEMINI.md and AGENTS.md",
+		Priority: "high",
+		Latest:   latest{From: "json", Ref: antigravityReleases, Field: ".latest.cli.version"},
+		Watch: watch{
+			Docs: antigravityDocs("cli/conversations", "cli/commands/resume", "cli/commands/title", "changelog", "customization-discovery", "fork"),
+			Grep: `conversation|conversations/|summar|annotation|pbtxt|presence|lock|step_format|trajectory|gemini_dir|\.gemini|antigravity-cli|resume|-r |title|subagent|fork|import|export|sqlite|database|deprecat|remov|rename|breaking`,
+			Formats: []format{
+				{ID: "antigravity-conversation", What: "a conversation's database: its tables, its format (user_version, step_format), the steps' payloads and metadata, the model calls and the conversation's metadata", Fields: []string{"trajectory_meta", "steps", "step_format", "step_payload", "metadata", "gen_metadata", "trajectory_metadata_blob", "user_version"}, Readers: []string{"agents/antigravity/store.go", "agents/antigravity/preview.go", "agents/antigravity/capacity.go"}},
+				{ID: "antigravity-steps", What: "the partial protobuf schema hopsesh keeps: the messages and field numbers it reads (prompts, replies, tool calls, usage, workspaces, context window)", Fields: []string{"gemini_coder.Step", "CortexStepUserInput", "CortexStepPlannerResponse", "ChatToolCall", "ModelUsageStats", "CortexTrajectoryMetadata", "CortexStepGeneratorMetadata", "ContextWindowMetadata"}, Readers: []string{"agents/antigravity/pb/schema.go"}},
+				{ID: "antigravity-summaries", What: "a store's summaries cache: titles, previews, folders, run status and subagents' parents", Fields: []string{"conversation_summaries", "conversation_parents", "parent_conversation_id", "nesting_depth", "workspace_uris", "last_modified_time", "CASCADE_RUN_STATUS_"}, Readers: []string{"agents/antigravity/store.go", "agents/antigravity/live.go"}},
+				{ID: "antigravity-annotation", What: "a conversation's annotation, whose top-level title field hopsesh reads and sets", Fields: []string{"annotations", ".pbtxt", "title"}, Readers: []string{"agents/antigravity/store.go", "agents/antigravity/titles.go"}},
+				{ID: "antigravity-presence", What: "the lock a program holds while it has a conversation open", Fields: []string{"presence", ".lock"}, Readers: []string{"agents/antigravity/store.go", "agents/antigravity/live.go"}},
+			},
+		},
+		Floors: []floor{
+			{Version: "1.5.0", Gates: "every conversation hopsesh reads from agy's stores (the conversation databases and the summaries cache)", Source: "agents/antigravity/antigravity.go"},
+		},
+	},
+}
+
+// antigravityReleases lists every Antigravity release, with the latest of each product.
+const antigravityReleases = "https://antigravity.google/api/releases.json"
+
+func antigravityDocs(pages ...string) []string {
+	return prefixed("https://antigravity.google/docs/", ".md", pages)
 }
 
 // review is how the drift check reviews a cloud a module declares (Spec.Clouds, which
@@ -344,6 +376,23 @@ var apps = []target{
 			Formats: []format{
 				{ID: "codex-app-bundle", What: "the app bundle and the Codex it bundles: its identifier, codex-package.json's version and entrypoint", Fields: []string{"com.openai.codex", "codex-cli", "codex-package.json", "version", "entrypoint"}, Readers: []string{"agents/codex/desktop.go"}},
 				{ID: "codex-app-link", What: "the URL that opens a thread in the app", Fields: []string{"codex://threads/"}, Readers: []string{"agents/codex/desktop.go"}},
+			},
+		},
+	},
+	{
+		ID: "antigravity-app", Name: "Antigravity app", Kind: "app", Group: "local", Vendor: "Google",
+		Surface: "the Antigravity desktop app (bundle com.google.antigravity, /Applications/Antigravity.app): its version (Info.plist), and its own store of conversations " +
+			"in ~/.gemini/antigravity, which hopsesh lists and previews; it does not open them in the app yet",
+		Priority: "high",
+		Latest:   latest{From: "json", Ref: antigravityReleases, Field: ".latest.hub.version"},
+		Floors: []floor{
+			{Version: "2.40.0", Gates: "reading the app's conversations when agy is older than 1.5 or missing", Source: "agents/antigravity/antigravity.go"},
+		},
+		Watch: watch{
+			Docs: antigravityDocs("overview", "features", "changelog"),
+			Grep: `desktop|app|conversation|bundle|com\.google\.antigravity|antigravity://|deep.link|url scheme|\.gemini|store|deprecat|remov|rename|breaking`,
+			Formats: []format{
+				{ID: "antigravity-app-bundle", What: "the app bundle: its identifier and version", Fields: []string{"com.google.antigravity", "CFBundleShortVersionString"}, Readers: []string{"agents/antigravity/antigravity.go"}},
 			},
 		},
 	},

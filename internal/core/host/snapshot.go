@@ -254,6 +254,10 @@ func (snapLocks) Holders(context.Context, []string) (map[string][]int, error) {
 	return map[string][]int{}, nil
 }
 
+func (snapLocks) Openers(context.Context, []string) (map[string][]int, error) {
+	return map[string][]int{}, nil
+}
+
 func (snapLocks) Probe(_ context.Context, paths []string) (map[string]agent.LockState, error) {
 	out := map[string]agent.LockState{}
 	for _, p := range paths {

@@ -81,6 +81,12 @@ func probeLock(p string) (state agent.LockState) {
 	return agent.LockFree
 }
 
+// lockOpeners is not available on Windows yet: an open handle there is found only by
+// opening the file without sharing, which is itself a moment's lock.
+func lockOpeners(context.Context, []string) (map[string][]int, error) {
+	return nil, fmt.Errorf("%w: finding which program has a lock file open on Windows", agent.ErrUnsupported)
+}
+
 // lockHolders is not available on Windows yet.
 func lockHolders(context.Context, string) ([]int, error) {
 	return nil, fmt.Errorf("%w: finding which program holds a lock on Windows", agent.ErrUnsupported)

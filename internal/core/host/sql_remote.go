@@ -600,7 +600,7 @@ func remoteSQLError(db, stderr string, code int) error {
 const pythonSQLScript = `import base64, json, sqlite3, sys
 req = json.load(sys.stdin)
 fold = lambda xs: set(x.lower() for x in xs)
-allow, deny, funcs = fold(req["allow"]), fold(req["deny"]), fold(req["funcs"])
+allow, deny, funcs, pragmas = fold(req["allow"]), fold(req["deny"]), fold(req["funcs"]), fold(req["pragmas"])
 limited = req["limited"]
 banned = {"load_extension", "readfile", "writefile", "edit", "fts3_tokenizer"}
 try:
@@ -615,7 +615,8 @@ def auth(action, a1, a2, db, src):
     if action == 31:
         return DENY if (a2 or "").lower() in banned else OK
     if action == 19:
-        return OK if (a1 or "").lower() == "table_info" else DENY
+        p = (a1 or "").lower()
+        return OK if p == "table_info" or p in pragmas and not a2 else DENY
     if action == 20:
         t = (a1 or "").lower()
         if t in deny:
@@ -653,7 +654,7 @@ func (s remoteSQL) python3(ctx context.Context, db, uri string, stmts []agent.St
 		deny = []string{}
 	}
 	req, err := json.Marshal(map[string]any{"uri": uri, "stmts": texts, "allow": allow, "deny": deny,
-		"funcs": agent.SQLTableFuncs(), "limited": s.limited, "maxlen": min(longestValue(stmts), 1<<30)})
+		"funcs": agent.SQLTableFuncs(), "pragmas": agent.SQLPragmas(), "limited": s.limited, "maxlen": min(longestValue(stmts), 1<<30)})
 	if err != nil {
 		return nil, err
 	}

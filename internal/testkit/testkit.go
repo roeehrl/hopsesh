@@ -29,8 +29,10 @@ func Env(h string) map[string]string {
 		// OpenCode's folders follow the XDG variables: never this machine's real ones.
 		"XDG_DATA_HOME": "", "XDG_CONFIG_HOME": "", "XDG_STATE_HOME": "", "XDG_CACHE_HOME": "",
 		"OPENCODE_CONFIG_DIR": "", "OPENCODE_DB": "",
-		"HOPSESH_TAILSCALE":    "off", // never show this machine's real tailnet
-		"HOPSESH_APP_RUNTIMES": "off", // never run an agent bundled in this machine's real desktop app
+		// Antigravity's gemini folder: never this machine's real one.
+		"HOPSESH_ANTIGRAVITY_GEMINI_DIR": "",
+		"HOPSESH_TAILSCALE":              "off", // never show this machine's real tailnet
+		"HOPSESH_APP_RUNTIMES":           "off", // never run an agent bundled in this machine's real desktop app
 	}
 	if runtime.GOOS != "windows" {
 		env["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin" // git and ssh, no agents

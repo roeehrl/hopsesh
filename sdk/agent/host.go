@@ -145,6 +145,15 @@ type Locks interface {
 	Holders(ctx context.Context, paths []string) (map[string][]int, error)
 }
 
+// LockOpeners is a Locks that can name the processes that hold a lock on each lock file,
+// or have it open, without taking any lock itself (/proc/locks, lsof). A probe that takes
+// the lock, even for a moment, can make an agent that is opening the file just then fail
+// (Antigravity's presence locks). Files nobody has open are left out. A machine that
+// cannot tell returns ErrUnsupported.
+type LockOpeners interface {
+	Openers(ctx context.Context, paths []string) (map[string][]int, error)
+}
+
 // Procs checks and stops processes on the machine.
 type Procs interface {
 	Alive(ctx context.Context, pids []int) (map[int]bool, error)

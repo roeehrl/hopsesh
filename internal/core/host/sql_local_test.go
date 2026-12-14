@@ -93,9 +93,15 @@ func TestLocalSQLAuthorizerRefusesDeniedTables(t *testing.T) {
 		"WITH last AS (SELECT max(seq) AS n FROM message) SELECT n FROM last",
 		"WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 3) SELECT count(*) AS n FROM c",
 		"SELECT value FROM json_each('[1,2]')",
+		"SELECT user_version FROM pragma_user_version()",
 	} {
 		if _, err := r.Query(ctx, db, q); err != nil {
 			t.Errorf("%s: %v", q, err)
+		}
+	}
+	for _, q := range []string{"SELECT * FROM pragma_journal_mode()", "PRAGMA user_version = 7"} {
+		if _, err := r.Query(ctx, db, q); err == nil {
+			t.Errorf("%s ran", q)
 		}
 	}
 	if _, err := r.Query(ctx, db, "SELECT readfile('/etc/passwd')"); err == nil {
@@ -317,7 +323,12 @@ func TestSQLAuthorized(t *testing.T) {
 		{sqlRead, "json_each", "value", true, true}, // a table function
 		{18, "session", "", false, false},           // SQLITE_INSERT
 		{19, "table_info", "", false, false},        // SQLITE_PRAGMA
-		{24, "", "", false, false},                  // SQLITE_ATTACH
+		{sqlPragma, "user_version", "", true, true}, // read through pragma_user_version()
+		{sqlPragma, "USER_VERSION", "", true, true},
+		{sqlPragma, "user_version", "2", true, false}, // set
+		{sqlPragma, "journal_mode", "", true, false},
+		{sqlRead, "pragma_user_version", "user_version", true, true},
+		{24, "", "", false, false}, // SQLITE_ATTACH
 	} {
 		deny := deny
 		if c.arg1 == "account" {

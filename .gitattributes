@@ -7,3 +7,7 @@ internal/ui/gui/assets/terminal/vendor/** -text
 agents/opencode/testdata/** -text
 testbundle/opencode/** -text
 internal/testkit/fakeopencode/*.sql -text
+
+# Antigravity's captured table definitions are kept as agy wrote them: never convert their
+# line endings.
+agents/antigravity/testdata/** -text
