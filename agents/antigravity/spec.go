@@ -86,7 +86,7 @@ func (*Module) Spec() agent.Spec {
 		SQLDenied:          sqlDenied,
 		Instructions:       []string{"GEMINI.md", "AGENTS.md"},
 		GlobalInstructions: []string{"{gemini}/GEMINI.md"},
-		Tools:              "read_file, write_to_file, edit_file, run_command, search_web, invoke_subagent, manage_task",
+		Tools:              "read_file, write_file, edit_file, run_command, search_web, invoke_subagent, manage_task",
 		Icon: agent.Icon{SVG: iconSVG, Apps: map[string][]string{
 			"darwin": desktopApps,
 		}},

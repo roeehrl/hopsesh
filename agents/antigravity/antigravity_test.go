@@ -82,7 +82,7 @@ func replyStep(text string, sec int64, tools ...string) step {
 
 func toolStep(sec int64) step {
 	m := meta(sec).Message(4, new(pb.Builder).String(1, "call_0").String(2, "read_file"))
-	return step{typ: pb.StepGeneric, meta: m.Encode(), payload: new(pb.Builder).Varint(1, pb.StepGeneric).Varint(4, 3).Message(5, m).Message(140, new(pb.Builder).String(1, "package main")).Encode()}
+	return step{typ: pb.StepGeneric, meta: m.Encode(), payload: new(pb.Builder).Varint(1, pb.StepGeneric).Varint(4, 3).Message(5, m).Message(140, new(pb.Builder).Message(2, new(pb.Builder).String(1, "package main"))).Encode()}
 }
 
 func trajectory(workspace, parent string, nesting int) []byte {

@@ -1,6 +1,7 @@
 package pb
 
 import (
+	"slices"
 	"strings"
 	"time"
 
@@ -22,6 +23,36 @@ type Step struct {
 	ToolCalls []ToolCall
 	// Usage is the model's tokens for the step (metadata.model_usage).
 	Usage Usage
+	// Call is the tool call a tool's step answers (metadata.tool_call; an MCP tool's own
+	// call when the metadata names none).
+	Call *ToolCall
+	// Result is what a tool's step returned: a GENERIC step's (every built-in tool of agy
+	// 1.5), or a RUN_COMMAND, VIEW_FILE, FILE_CHANGE, CODE_ACTION, write_to_file or
+	// MCP_TOOL step's. Nil for a step that holds none of those.
+	Result *Result
+	// Subagent is an INVOKE_SUBAGENT step's call.
+	Subagent *SubagentRun
+	// Error is the step's error (error: full_error, else short_error, else the message
+	// for the user).
+	Error string
+}
+
+// Result is what a tool's step holds of its result.
+type Result struct {
+	// Output is the tool's output as the step keeps it, which may be shortened:
+	// OutputURI (a GENERIC result's full_output_uri) then names agy's file with all of it.
+	Output, OutputURI string
+	// ExitCode is a command's exit code, when the step records one.
+	ExitCode *int
+	// Path is the file a file step read or changed, as agy records it (a file:// URI).
+	Path string
+}
+
+// SubagentRun is an INVOKE_SUBAGENT step: the subagent's name, the prompt it was given
+// and the conversations it ran in (the step's conversation_id, then its results').
+type SubagentRun struct {
+	Name, Prompt  string
+	Conversations []string
 }
 
 // ToolCall is a tool the model called.
@@ -65,6 +96,32 @@ func ReadStep(b []byte) (Step, error) {
 			s.UserText = stringOf(u, 1)
 		}
 	}
+	if c, ok := meta.Last(4); ok {
+		s.Call = toolCallOf(c)
+	}
+	if e := sub(m, 31); e != nil {
+		for _, num := range []protowire.Number{3, 2, 1} {
+			if s.Error = stringOf(e, num); s.Error != "" {
+				break
+			}
+		}
+	}
+	s.Result = resultOf(m, &s)
+	if _, ok := m.Last(143); ok {
+		inv := sub(m, 143)
+		run := &SubagentRun{Name: stringOf(inv, 1), Prompt: stringOf(inv, 2)}
+		add := func(cid string) {
+			if cid != "" && !slices.Contains(run.Conversations, cid) {
+				run.Conversations = append(run.Conversations, cid)
+			}
+		}
+		add(stringOf(inv, 5))
+		for _, r := range inv.All(10) {
+			res, _ := Decode(r.Bytes())
+			add(stringOf(res, 1))
+		}
+		s.Subagent = run
+	}
 	if pr, ok := m.Last(20); ok {
 		p, _ := Decode(pr.Bytes())
 		s.Response = stringOf(p, 8)
@@ -73,11 +130,63 @@ func ReadStep(b []byte) (Step, error) {
 		}
 		s.Thinking = stringOf(p, 3)
 		for _, tc := range p.All(7) {
-			c, _ := Decode(tc.Bytes())
-			s.ToolCalls = append(s.ToolCalls, ToolCall{ID: stringOf(c, 1), Name: stringOf(c, 2), Arguments: stringOf(c, 3)})
+			s.ToolCalls = append(s.ToolCalls, *toolCallOf(tc))
 		}
 	}
 	return s, nil
+}
+
+// toolCallOf reads a ChatToolCall field.
+func toolCallOf(f Field) *ToolCall {
+	c, _ := Decode(f.Bytes())
+	return &ToolCall{ID: stringOf(c, 1), Name: stringOf(c, 2), Arguments: stringOf(c, 3)}
+}
+
+// resultOf is a tool step's result, from whichever of the result fields it has.
+func resultOf(m Message, s *Step) *Result {
+	if _, ok := m.Last(140); ok { // generic: every built-in tool of agy 1.5
+		r := sub(sub(m, 140), 2)
+		return &Result{Output: stringOf(r, 1), OutputURI: stringOf(r, 7)}
+	}
+	if _, ok := m.Last(28); ok { // run_command
+		rc := sub(m, 28)
+		out := stringOf(sub(rc, 21), 1)
+		if out == "" {
+			out = stringOf(sub(rc, 21), 2)
+		}
+		if out == "" {
+			out = strings.TrimRight(strings.Join(slices.DeleteFunc([]string{stringOf(rc, 4), stringOf(rc, 5)}, func(x string) bool { return x == "" }), "\n"), "\n")
+		}
+		code := int(int32(uintOf(rc, 6))) // proto3: 0 is not written
+		return &Result{Output: out, ExitCode: &code}
+	}
+	if _, ok := m.Last(14); ok { // view_file
+		v := sub(m, 14)
+		return &Result{Output: stringOf(v, 4), Path: stringOf(v, 1)}
+	}
+	if _, ok := m.Last(47); ok { // mcp_tool
+		mt := sub(m, 47)
+		if f, ok := mt.Last(2); ok && s.Call == nil {
+			s.Call = toolCallOf(f)
+		}
+		return &Result{Output: stringOf(mt, 3)}
+	}
+	if _, ok := m.Last(98); ok { // file_change
+		fc := sub(m, 98)
+		return &Result{Output: stringOf(fc, 5), Path: stringOf(fc, 1)}
+	}
+	if _, ok := m.Last(10); ok { // code_action
+		ca := sub(m, 10)
+		out := stringOf(ca, 26)
+		if out == "" {
+			out = stringOf(ca, 8)
+		}
+		return &Result{Output: out}
+	}
+	if _, ok := m.Last(23); ok { // write_to_file
+		return &Result{Path: stringOf(sub(m, 23), 1)}
+	}
+	return nil
 }
 
 // Trajectory is what hopsesh reads of a conversation's metadata (CortexTrajectoryMetadata,
