@@ -79,10 +79,10 @@ means it works with a stated loss. "N/P" means not possible; "✗" means intenti
 | Capacity / usage | Full | **Full (context) / Partial (plan)** | Model from `gen_metadata.chat_model.response_model`. Window from a table of Gemini models in the module (refreshed by the drift check). Usage from `CortexStepMetadata.model_usage`. Plan from `agy usage` only if V8 passes. |
 | Desktop app awareness | Full / Partial | **Partial** | Detect `/Applications/Antigravity.app` (macOS) and its install folders on Windows and Linux; list its store (D1). |
 | Lineage / forks / undo | Full | **Full** | Lineage sidecar in hopsesh's state (as for OpenCode). Undo deletes the files hopsesh wrote, guarded by a stamp (as built: the steps' count, last `idx`, payload bytes and statuses), so work done since is never deleted, and it refuses while `agy` has the conversation open. |
-| Cloud hand-off from Antigravity | Full | **Full (to Claude / Codex clouds)** | Reader → IR → the existing cloud drivers. |
+| Cloud hand-off from Antigravity | Full | **Full (to Claude / Codex clouds)** | Reader → IR → the existing cloud drivers. Built in PR 5 (tested to Claude Code cloud with the stand-ins). |
 | Antigravity's own cloud | — | **✗** | D11. |
-| Continue Claude/Codex/OpenCode → Antigravity | Full | **Partial** | D4: tool calls become text. |
-| Continue Antigravity → Claude/Codex/OpenCode | — | **Full** | The reader lifts steps to IR (§4). |
+| Continue Claude/Codex/OpenCode → Antigravity | Full | **Partial** | D4: tool calls become text. Built in PR 5 (a new conversation, text only); V5 passed on a real agy (§7.3). |
+| Continue Antigravity → Claude/Codex/OpenCode | — | **Full** | The reader lifts steps to IR (§4). Built in PR 5. |
 | Return into an existing Antigravity conversation | Full / Partial | **✗ in this round** | Appending steps to an existing conversation DB is the riskiest write. A return creates a new linked conversation, as OpenCode's does. |
 | Peer push | Full | **Full** | Bundle files are ordinary files once snapshotted (the conversation files hopsesh makes, its brain files and annotation). |
 | GUI / TUI / CLI / client API | Full | **Full** | Agent `antigravity`, short name `agy` accepted in commands (`--in agy`). |
@@ -380,7 +380,7 @@ gates the PR named.
 | V2 | The USER_INPUT wrapper: how to recover the typed text. **Answered:** the typed text is in `user_response` and the items; the wrapper is only in the prompt sent to the model | PR 1 |
 | V3 | A title in `annotations/<id>.pbtxt` shows in `agy`, before and after its summaries rebuild. **Partial:** only when `agy` builds the row; an existing row's title wins (§2.3) | PR 1 (rename), PR 3 |
 | V4 | A rewritten conversation (paths moved to another folder) resumes, and the model sees the new folder. **Passed:** folder A appears in `step_payload`, `gen_metadata`, `executor_metadata` and `trajectory_metadata_blob`; rewritten, `agy` resumes in B and the model answers B. Not rewritten, it resumes but the model still answers A, so the rewrite is required. The DB also holds `file://` links into the source store's `brain/`, so the gemini dir is rewritten too. Of the copy columns only `steps.metadata` is set, byte-identical to Step field 5 | PR 3 |
-| V5 | A synthesized text-only conversation resumes and the model answers | PR 5 |
+| V5 | A synthesized text-only conversation resumes and the model answers. **Passed** (agy 1.5.30, sandbox `--gemini_dir`): the writer's conversation (2 prompts, 2 replies, one tool call as text, the briefing) was found, its summaries row rebuilt from it (title, preview, 6 steps), and `agy -r <id> -p "What did I ask you first? Answer in five words."` resumed it and answered "List files in this folder.", the first request in the history. Sign-in needs the real `HOME` (the keychain); only the gemini dir is the sandbox's | PR 5 |
 | V6 | The hopsesh hook entry is called with the documented input; `deny` blocks; `allow` skips the prompt. **Passed** (1.5.30, 4 runs in `-p`): the input is as documented (plus `rootConversationId`, `lastUserInput`, `modelName`, `artifactDirectoryPath`; `invocationNum` is sent as 0); no output is accepted silently; `deny` refused a `run_command` and the model saw the reason; the notice from `PreInvocation` reached the model on a resumed conversation (`SessionStart` does not run on `agy -r`). `allow` ran the command with no prompt, but in `-p` an undecided command also runs, so the prompt it skips was not seen. `ask` let the command run (agy's review allowed it); `force_ask` refused it in `-p`, so ask rules answer `force_ask` | PR 4 |
 | V7 | A second `--gemini_dir` keeps its own sign-in | PR 9 (optional) |
 | V8 | `agy usage` prints no secrets. **Passed:** four tab-separated lines (model group, limit, percent left, reset time), no account details; it is a real start, though (§2.3) | PR 2 |
@@ -653,3 +653,56 @@ gates the PR named.
 - **Drift:** the `antigravity` target declares the 1.5.27 floor (`agents/antigravity/hooks.go`).
 - **Not done:** the interactive prompt `force_ask` shows was not seen (the sandbox runs are `-p`); the app was not
   checked to read the same `hooks.json`.
+
+**Left by PR 5** (Reader → IR, Writer, continue both ways, hand-off through IR):
+- **Reader.** `projection.go` lifts every step (§4): a prompt (the typed text), a reply's
+  `thinking` (reasoning), its text and each tool call; each tool step's result (`GENERIC` from
+  `CortexStepGeneric.result.result`, `RUN_COMMAND` from `combined_output`, else stdout and
+  stderr, with its exit code, `VIEW_FILE`, `FILE_CHANGE`, `CODE_ACTION`, `write_to_file` by its
+  field, `MCP_TOOL` with its own call); `INVOKE_SUBAGENT` as the call and, as its result, the last
+  reply of each subagent's conversation (read like the parent: the `.db`, else the conversation
+  file beside the root's), or a note that it could not be read. A result's call is the one in its
+  step's metadata; a step whose call no reply carried gets a call node of its own first. A step
+  with `status` ERROR, or a command's non-zero exit (from its exit code, else agy's "Command exited
+  with code N." text), is a failed result; an error step's `CortexErrorDetails` is put before its
+  output. The whole output is read from `brain/<id>/.system_generated/steps/<n>/output.txt` (its
+  `full_output_uri`, only inside the conversation's own `brain/` folder, up to 1 MiB, UTF-8) when
+  longer than the database's. Tools are understood by agy's names (`toolKind`) and arguments
+  (`CommandLine`, `Path`, `Content`, `Target`/`Replacement`, `Query`, `Url`, `Prompt`; other
+  spellings too). Every node is anchored to its step (`step:<idx>`, with `/thinking`,
+  `/call/<n>`, `/call`), and the cursor still counts steps. The model comes from the newest
+  `gen_metadata`. The schema (`pb/schema.go`) gained the tool steps' messages (field numbers by
+  hand, from the descriptor), so `pb.Check` and the rewrite know them.
+- **Skipped steps are counted, not reported.** `CHECKPOINT` (its session summary too),
+  `CONVERSATION_HISTORY`, `SYSTEM_MESSAGE`, `CONFIG`, `DIRECTORY_RULES`, `BRAIN_UPDATE` and any
+  other type (`ERROR_MESSAGE` and `FINISH` among them) are counted by kind in the projection; the
+  IR has no field for the counts, so they do not reach a preview yet.
+- **Writer.** A new conversation only (`WriteNew`; an append is `ErrUnsupported`, so a return to a
+  conversation continued here before starts a new one), under the core's id when it is a UUID,
+  else one derived from the operation's, so `RecoverWrite` finds it. The module writes its own
+  conversation file and annotation (the title), then makes the database with `AfterInstall`
+  (refused where agy has the id open or a database exists). Rows: `trajectory_meta` (a
+  trajectory id derived from the conversation's, type 4, source 17), the trajectory (the folder's
+  `file://` URI and branch, the created time, `root_conversation_id`, `default-cli-project`), and
+  one done step (format 0) per prompt (`user_response` and one item) or reply (`response` and
+  `modified_response`), its time and source in its metadata, which is copied to the `metadata`
+  column. No `gen_metadata`, `executor_metadata` or thought signature. The core renders tool calls
+  and results as text (`Profile.NativeReplay` false), adds the briefing and the import notice, and
+  redacts under `--redact`. Items with no time take the one before, so steps never go back in
+  time. The result's projection maps each step to its item, so hopsesh's notices do not come back
+  on a return. Undo deletes the conversation at the stamp the write left (refused after use).
+- **Hand-off** needed nothing new: the Reader makes Antigravity a source for the cloud drivers.
+- **Fixtures** put a `GENERIC` step's output where 1.5.30 does (field 140.2.1) and give tool calls
+  ids unique in the conversation; `pb_test`'s unknown-field case moved to a field the schema does
+  not declare. The Spec's tool list names `write_file` (V10).
+- **Tests:** the reader over every step kind (`convert_test.go`: results, the whole output from
+  `brain/`, failures, an MCP tool, a subagent's answer and a missing subagent, skipped counts,
+  reading on from a cursor), the writer (rows, read back, recovery, refusals) and the shared suite;
+  `internal/e2e/agycontinue_test.go` (Claude Code → Antigravity and back with a redacted key, the
+  stand-in `agy -r` on the result; undo, and undo after use; Codex and OpenCode → Antigravity;
+  Antigravity → Claude Code, Codex and OpenCode; a hand-off of the demo conversation to Claude Code
+  cloud).
+- **V5 passed** (§7.3) after this PR's builder handed it over: a signed-in run (real `HOME`,
+  sandbox `--gemini_dir`) resumed the written conversation and answered from its history. So the
+  text-only writer ships (D4), and the fallback (a seeded conversation started with `agy -i`) is
+  not needed.

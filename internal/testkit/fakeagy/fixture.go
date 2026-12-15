@@ -121,24 +121,29 @@ func userStep(text string, t time.Time) step {
 		payload: new(pb.Builder).Varint(1, pb.StepUserInput).Varint(4, 3).Message(5, m).Message(19, in).Encode()}
 }
 
-func replyStep(text, dir string, t time.Time, tools []string) step {
+func replyStep(text, dir string, t time.Time, turn int, tools []string) step {
 	pr := new(pb.Builder).String(1, text).String(3, "Thinking it over.")
 	for i, name := range tools {
 		args, _ := json.Marshal(map[string]string{"path": filepath.ToSlash(filepath.Join(dir, "main.go"))})
-		pr.Message(7, new(pb.Builder).String(1, fmt.Sprintf("call_%d", i)).String(2, name).String(3, string(args)))
+		pr.Message(7, new(pb.Builder).String(1, callID(turn, i)).String(2, name).String(3, string(args)))
 	}
 	m := stepMeta(t, 2).Message(9, new(pb.Builder).Varint(1, 532).Varint(2, 900).Varint(3, 40))
 	return step{typ: pb.StepPlannerResponse, meta: m.Encode(),
 		payload: new(pb.Builder).Varint(1, pb.StepPlannerResponse).Varint(4, 3).Message(5, m).Message(20, pr).Encode()}
 }
 
+// callID is a tool call's id: agy's are unique in a conversation.
+func callID(turn, i int) string { return fmt.Sprintf("call_%d_%d", turn, i) }
+
+// toolStep is a built-in tool's result step (GENERIC), as agy 1.5.30 records one: the
+// call in the step's metadata, the output in CortexStepGeneric.result.result.
 func toolStep(id, name, output string, t time.Time) step {
 	if output == "" {
 		output = "(made-up output)"
 	}
 	m := stepMeta(t, 2).Message(4, new(pb.Builder).String(1, id).String(2, name))
 	return step{typ: pb.StepGeneric, meta: m.Encode(),
-		payload: new(pb.Builder).Varint(1, pb.StepGeneric).Varint(4, 3).Message(5, m).Message(140, new(pb.Builder).String(1, output)).Encode()}
+		payload: new(pb.Builder).Varint(1, pb.StepGeneric).Varint(4, 3).Message(5, m).Message(140, new(pb.Builder).Message(2, new(pb.Builder).String(1, output))).Encode()}
 }
 
 func trajectory(c Conversation, start time.Time) []byte {
@@ -206,12 +211,12 @@ func write(gemini string, c Conversation) error {
 	next := func() time.Time { t := at; at = at.Add(5 * time.Second); return t }
 	var steps []step
 	var gens [][]byte
-	for _, t := range c.Turns {
+	for ti, t := range c.Turns {
 		steps = append(steps, userStep(t.Prompt, next()))
-		steps = append(steps, replyStep(t.Reply, c.Dir, next(), t.Tools))
+		steps = append(steps, replyStep(t.Reply, c.Dir, next(), ti, t.Tools))
 		gens = append(gens, generation(model))
 		for i, name := range t.Tools {
-			steps = append(steps, toolStep(fmt.Sprintf("call_%d", i), name, t.Output, next()))
+			steps = append(steps, toolStep(callID(ti, i), name, t.Output, next()))
 		}
 	}
 	last := at.Add(-5 * time.Second)

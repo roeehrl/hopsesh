@@ -169,8 +169,8 @@ func TestRewriteMapsKnownAndUnknownFields(t *testing.T) {
 		oldDir = "/Users/alice/src/demo"
 		newDir = "/home/alice/projects/demo-moved"
 	)
-	// A run_command step (its fields unknown to the schema): its command line as text, a
-	// nested message with a file:// URI, numbers and a binary field with no path.
+	// A step field the schema does not declare (13, grep_search's): its text, a nested
+	// message with a file:// URI, numbers and a binary field with no path.
 	run := new(Builder).String(1, "cd "+oldDir+" && make").
 		Message(2, new(Builder).String(1, "file://"+oldDir+"/out.txt").Varint(2, 9)).
 		Raw(3, []byte{0xff, 0xfe, 0x00}).Varint(4, 1)
@@ -178,7 +178,7 @@ func TestRewriteMapsKnownAndUnknownFields(t *testing.T) {
 		Message(5, new(Builder).Message(1, ts(1797000000)).
 			Message(4, new(Builder).String(1, "call_9").String(2, "run_command").String(3, `{"cwd":"`+oldDir+`","cmd":"ls"}`).
 				Raw(7, []byte("sig"+oldDir)))).
-		Message(28, run).
+		Message(13, run).
 		String(300, "a field from a newer Antigravity naming "+oldDir).
 		Raw(301, []byte{0x01, 0x02})
 	b := step.Encode()
