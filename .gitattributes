@@ -11,4 +11,5 @@ internal/testkit/fakeopencode/*.sql -text
 # Antigravity's captured table definitions (and the stand-in's copies) are kept as agy wrote
 # them: never convert their line endings.
 agents/antigravity/testdata/** -text
+agents/antigravity/*.sql -text
 internal/testkit/fakeagy/*.sql -text

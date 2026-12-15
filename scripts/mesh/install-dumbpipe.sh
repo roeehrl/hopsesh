@@ -19,7 +19,16 @@ curl -fsSL --retry 3 -o "$F" "https://github.com/n0-computer/dumbpipe/releases/d
 # From stdin: Git Bash's sha256sum escapes a path with backslashes (and the hash with it).
 if command -v sha256sum >/dev/null; then got=$(sha256sum < "$F" | cut -d' ' -f1); else got=$(shasum -a 256 < "$F" | cut -d' ' -f1); fi
 [ "$got" = "$S" ] || { echo "dumbpipe checksum mismatch: $got" >&2; exit 1; }
-if [ "$E" = zip ]; then unzip -q -o "$F" -d "$DEST"; else tar -xzf "$F" -C "$DEST"; fi
+# Windows runner images no longer ship unzip in Git Bash; PowerShell can always extract.
+if [ "$E" = zip ]; then
+  if command -v unzip >/dev/null; then
+    unzip -q -o "$F" -d "$DEST"
+  else
+    powershell -NoProfile -Command "Expand-Archive -Force -LiteralPath '$(cygpath -w "$F")' -DestinationPath '$(cygpath -w "$DEST")'"
+  fi
+else
+  tar -xzf "$F" -C "$DEST"
+fi
 BIN=$(find "$DEST" -type f \( -name dumbpipe -o -name dumbpipe.exe \) | head -n 1)
 [ -n "$BIN" ] || { echo "no dumbpipe binary in the archive" >&2; exit 1; }
 chmod +x "$BIN"
