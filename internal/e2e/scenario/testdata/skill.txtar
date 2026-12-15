@@ -1,9 +1,9 @@
-# The skill goes into every agent (Claude Code's folder and the shared ~/.agents for Codex
-# and OpenCode), is reported current, notices an edit and keeps it until --force, adds
-# approval rules on request (OpenCode's in a file its hopsesh plugin reads), and comes out
-# again.
+# The skill goes into every agent (Claude Code's folder and the shared ~/.agents for Codex,
+# OpenCode and Antigravity), is reported current, notices an edit and keeps it until
+# --force, adds approval rules on request (OpenCode's in a file its hopsesh plugin reads,
+# Antigravity's in one its hopsesh hook reads), and comes out again.
 exec hopsesh skill install
-stdout 'current .*\.agents.skills.hopsesh \(Codex, OpenCode\)'
+stdout 'current .*\.agents.skills.hopsesh \(Codex, OpenCode, Antigravity\)'
 stdout 'current .*\.claude.skills.hopsesh \(Claude Code\)'
 exists $HOME/.claude/skills/hopsesh/SKILL.md
 exists $HOME/.agents/skills/hopsesh/SKILL.md
@@ -27,6 +27,8 @@ stdout '"present": true'
 # The bin is plain hopsesh where the login shell finds it, else its full path (Windows).
 grep '"bin": "[^"]*hopsesh' $HOME/.config/opencode/.hopsesh/rules.json
 grep '"pull"' $HOME/.config/opencode/.hopsesh/rules.json
+grep '"bin": "[^"]*hopsesh' $HOME/.gemini/hopsesh/antigravity/rules.json
+grep '"pull"' $HOME/.gemini/hopsesh/antigravity/rules.json
 
 exec hopsesh skill remove
 exec hopsesh skill --json
@@ -34,6 +36,7 @@ stdout '"state": "absent"'
 ! exists $HOME/.claude/skills/hopsesh/SKILL.md
 ! exists $HOME/.agents/skills/hopsesh/SKILL.md
 ! exists $HOME/.config/opencode/.hopsesh/rules.json
+! exists $HOME/.gemini/hopsesh/antigravity/rules.json
 
 -- edited.md --
 ---

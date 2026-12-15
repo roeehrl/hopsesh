@@ -248,7 +248,16 @@ func movementHookFile(ctx context.Context, action string, st *MovementHookStatus
 	}
 	edit := f.Merge
 	if action == "remove" {
+		if old == nil && f.Dir != "" {
+			return nil // no file, maybe no folder: nothing to remove
+		}
 		edit = f.Remove
+	} else if f.Dir != "" {
+		// A file in a folder of the root (Antigravity's {gemini}/config), which the agent
+		// makes on its first start: made here for an install before that.
+		if err := os.MkdirAll(filepath.Dir(st.Path), 0o700); err != nil {
+			return err
+		}
 	}
 	if err = editMovementHookFile(ctx, st.Path, edit); err != nil {
 		return err
@@ -728,7 +737,7 @@ func migratingMovementHookFile(current *agent.HookFile, legacy []*agent.HookFile
 		}
 		return current.Remove(b)
 	}
-	return &agent.HookFile{Path: current.Path, Merge: merge, Remove: remove, Has: func(b []byte) bool {
+	return &agent.HookFile{Root: current.Root, Dir: current.Dir, Path: current.Path, Runs: current.Runs, Merge: merge, Remove: remove, Has: func(b []byte) bool {
 		cleaned, err := clean(b)
 		return err == nil && bytes.Equal(b, cleaned) && current.Has(b)
 	}}

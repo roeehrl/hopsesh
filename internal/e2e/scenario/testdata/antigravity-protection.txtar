@@ -1,0 +1,128 @@
+# hopsesh protects Antigravity conversations with one set, "hopsesh", in the hooks.json
+# that agy and the desktop app share ({gemini}/config/hooks.json); every other set stays as
+# it is. agy runs the set's command (hopsesh's notice hook) at a new conversation's start,
+# before each model call and before each tool call; it speaks Antigravity's JSON. A
+# conversation hopsesh continued elsewhere gets a system message saying so, and every tool
+# call of it is denied with hopsesh's reason. Otherwise the hook applies hopsesh's approval
+# rules to run_command calls (allow, or force_ask for the commands that always ask), and
+# says nothing about anything else: no output, as agy reads an empty answer as "allow".
+# The calls below are the JSON agy 1.5.30 sends (seen in the sandbox, V6); nothing runs a
+# model, and hopsesh never runs agy to answer.
+[windows] skip 'hopsesh does not install its Antigravity hooks on Windows yet'
+git-repo proj https://github.com/example/proj.git
+agy-conv -title 'Fix the parser' 11111111-1111-4111-8111-111111111111 proj 'Fix the parser in main.go.' 'The parser is fixed.'
+mkdir $HOME/.gemini/config
+cp lint-hooks.json $HOME/.gemini/config/hooks.json
+
+exec hopsesh notices install --agent antigravity
+stdout 'antigravity profile="": installed; trusted by the agent'
+stdout 'config.hooks\.json'
+grep '"lint": \{' $HOME/.gemini/config/hooks.json
+grep '"command": "./lint.sh"' $HOME/.gemini/config/hooks.json
+grep '"hopsesh": \{' $HOME/.gemini/config/hooks.json
+grep '"matcher": "\*"' $HOME/.gemini/config/hooks.json
+grep 'notice-hook --agent ''antigravity'' --profile ''''.*''--rules'' ''[^'']*rules\.json''' $HOME/.gemini/config/hooks.json
+exec hopsesh notices status --agent antigravity --json
+stdout '"installed": true'
+stdout '"state": "trusted"'
+# A second install changes nothing.
+exec hopsesh notices install --agent antigravity
+stdout 'installed; trusted by the agent'
+
+# No rules file yet, and no block: nothing to say.
+stdin tool-ls.json
+exec hopsesh notice-hook --agent antigravity --profile '' --rules $WORK/rules.json
+! stdout .
+! stderr .
+stdin start.json
+exec hopsesh notice-hook --agent antigravity --profile ''
+! stdout .
+
+# hopsesh's approval rules: its read-only commands run without asking, moves always ask,
+# and other commands are left to agy.
+cp hopsesh-rules.json $WORK/rules.json
+stdin tool-ls.json
+exec hopsesh notice-hook --agent antigravity --profile '' --rules $WORK/rules.json
+stdout '^\{"decision":"allow","reason":"hopsesh''s approval rules let this hopsesh command run without asking\."\}$'
+stdin tool-pull.json
+exec hopsesh notice-hook --agent antigravity --profile '' --rules $WORK/rules.json
+stdout '^\{"decision":"force_ask","reason":'
+stdin tool-redirect.json
+exec hopsesh notice-hook --agent antigravity --profile '' --rules $WORK/rules.json
+! stdout .
+stdin tool-view.json
+exec hopsesh notice-hook --agent antigravity --profile '' --rules $WORK/rules.json
+! stdout .
+
+# Continued in Claude Code, the conversation is the stale original: its start and its turns
+# get hopsesh's reason as a system message, and every tool call is denied with it (a
+# subagent's too), whatever the rules say. Only a turn's first model call is answered.
+exec hopsesh pull antigravity/11111111-1111-4111-8111-111111111111 --in claude --yes --json
+! stdout '"unprotected": true'
+stdin tool-ls.json
+exec hopsesh notice-hook --agent antigravity --profile '' --rules $WORK/rules.json
+stdout '^\{"decision":"deny","reason":"Blocked by hopsesh\. .*Claude Code.*hopsesh unblock 11111111-1111-4111-8111-111111111111'
+stdin tool-sub.json
+exec hopsesh notice-hook --agent antigravity --profile '' --rules $WORK/rules.json
+stdout '^\{"decision":"deny","reason":"Blocked by hopsesh\. '
+stdin start.json
+exec hopsesh notice-hook --agent antigravity --profile ''
+stdout '^\{"injectSteps":\[\{"systemMessage":\{"systemMessage":"hopsesh: Blocked by hopsesh\. .*Every tool call in this conversation is refused until then\.'
+stdin turn.json
+exec hopsesh notice-hook --agent antigravity --profile ''
+stdout '^\{"injectSteps":\[\{"systemMessage":\{"systemMessage":"hopsesh: Blocked by hopsesh\. '
+stdin turn-later.json
+exec hopsesh notice-hook --agent antigravity --profile ''
+! stdout .
+
+# The user continues the original anyway: its tools run again under the rules.
+exec hopsesh unblock antigravity/11111111-1111-4111-8111-111111111111 --yes
+stdin tool-ls.json
+exec hopsesh notice-hook --agent antigravity --profile '' --rules $WORK/rules.json
+stdout '^\{"decision":"allow"'
+stdin turn.json
+exec hopsesh notice-hook --agent antigravity --profile ''
+! stdout 'Blocked'
+
+# Removed, only hopsesh's set goes.
+exec hopsesh notices remove --agent antigravity
+stdout 'antigravity profile="": absent'
+! grep 'hopsesh' $HOME/.gemini/config/hooks.json
+grep '"command": "./lint.sh"' $HOME/.gemini/config/hooks.json
+
+! grep '^agy -r' $WORK/agents.log
+
+-- lint-hooks.json --
+{
+  "lint": {
+    "PostToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [{"command": "./lint.sh", "timeout": 10}]
+      }
+    ]
+  }
+}
+-- hopsesh-rules.json --
+{
+  "format": 1,
+  "bin": "hopsesh",
+  "allow": [["ls"], ["show"]],
+  "ask": [["pull"], ["undo"]]
+}
+-- start.json --
+{"artifactDirectoryPath":"/home/u/.gemini/antigravity-cli/brain/11111111-1111-4111-8111-111111111111","conversationId":"11111111-1111-4111-8111-111111111111","cwd":"/home/u/proj","hookEventName":"SessionStart","lastUserInput":"Fix the parser in main.go.","modelName":"gemini-4-neon-high","rootConversationId":"11111111-1111-4111-8111-111111111111","transcriptPath":"/home/u/.gemini/antigravity-cli/brain/11111111-1111-4111-8111-111111111111/.system_generated/logs/transcript_full.jsonl","workspacePaths":["/home/u/proj"]}
+-- turn.json --
+{"conversationId":"11111111-1111-4111-8111-111111111111","cwd":"/home/u/proj","hookEventName":"PreInvocation","initialNumSteps":5,"invocationNum":0,"rootConversationId":"11111111-1111-4111-8111-111111111111","workspacePaths":["/home/u/proj"]}
+-- turn-later.json --
+{"conversationId":"11111111-1111-4111-8111-111111111111","cwd":"/home/u/proj","hookEventName":"PreInvocation","initialNumSteps":7,"invocationNum":1,"rootConversationId":"11111111-1111-4111-8111-111111111111","workspacePaths":["/home/u/proj"]}
+-- tool-ls.json --
+{"conversationId":"11111111-1111-4111-8111-111111111111","cwd":"/home/u/proj","hookEventName":"PreToolUse","rootConversationId":"11111111-1111-4111-8111-111111111111","stepIdx":2,"toolCall":{"args":{"CommandLine":"hopsesh ls --json","WaitMsBeforeAsync":5000,"toolSummary":"List sessions"},"id":"call_1","name":"run_command"}}
+-- tool-pull.json --
+{"conversationId":"11111111-1111-4111-8111-111111111111","hookEventName":"PreToolUse","rootConversationId":"11111111-1111-4111-8111-111111111111","toolCall":{"args":{"CommandLine":"hopsesh pull studio:abc --json --yes"},"id":"call_2","name":"run_command"}}
+-- tool-redirect.json --
+{"conversationId":"11111111-1111-4111-8111-111111111111","hookEventName":"PreToolUse","rootConversationId":"11111111-1111-4111-8111-111111111111","toolCall":{"args":{"CommandLine":"hopsesh ls --json > out.json"},"id":"call_3","name":"run_command"}}
+-- tool-view.json --
+{"conversationId":"11111111-1111-4111-8111-111111111111","hookEventName":"PreToolUse","rootConversationId":"11111111-1111-4111-8111-111111111111","toolCall":{"args":{"AbsolutePath":"/home/u/proj/main.go"},"id":"call_4","name":"view_file"}}
+-- tool-sub.json --
+{"conversationId":"99999999-9999-4999-8999-999999999999","hookEventName":"PreToolUse","rootConversationId":"11111111-1111-4111-8111-111111111111","toolCall":{"args":{"CommandLine":"go test ./..."},"id":"call_5","name":"run_command"}}

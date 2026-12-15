@@ -283,6 +283,7 @@ var agentWatch = map[agent.ID]target{
 		},
 		Floors: []floor{
 			{Version: "1.5.0", Gates: "every conversation hopsesh reads from agy's stores (the conversation databases and the summaries cache)", Source: "agents/antigravity/antigravity.go"},
+			{Version: "1.5.27", Gates: "hopsesh's hook set in hooks.json (protection and approval rules: deny and ask apply to every tool from 1.5.27)", Source: "agents/antigravity/hooks.go"},
 		},
 	},
 }

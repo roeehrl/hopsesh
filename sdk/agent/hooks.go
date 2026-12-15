@@ -37,7 +37,11 @@ type HookIntegration struct {
 type HookFile struct {
 	// Root names the Spec root the file sits directly in ("" for the main root): the only
 	// place the app edits it.
-	Root   string
+	Root string
+	// Dir is the folder inside that root's folder the file sits directly in,
+	// slash-separated ("" for the root's folder itself: Antigravity's hooks.json is in
+	// {gemini}/config, Dir "config").
+	Dir    string
 	Path   string
 	Merge  func([]byte) ([]byte, error)
 	Remove func([]byte) ([]byte, error)
@@ -48,9 +52,23 @@ type HookFile struct {
 	Runs func([]byte) (program string, ok bool)
 }
 
-// In reports whether the file sits directly in its root's folder of in.
+// In reports whether the file sits directly in its folder (Dir) of its root's folder of in.
 func (f *HookFile) In(in Install, pa Path) bool {
-	return DirectlyIn(in, f.Root, f.Path, pa)
+	if f.Dir == "" {
+		return DirectlyIn(in, f.Root, f.Path, pa)
+	}
+	if path.IsAbs(f.Dir) || path.Clean(f.Dir) != f.Dir || f.Dir == "." || f.Dir == ".." || strings.HasPrefix(f.Dir, "../") || strings.Contains(f.Dir, `\`) {
+		return false
+	}
+	dir := in.Main()
+	if f.Root != "" {
+		dir = in.Root(f.Root)
+	}
+	if dir == "" || f.Path == "" {
+		return false
+	}
+	rel, ok := pa.Rel(pa.Join(append([]string{dir}, strings.Split(f.Dir, "/")...)...), f.Path)
+	return ok && rel != "." && !strings.ContainsAny(rel, `/\`)
 }
 
 // DirectlyIn reports whether p is a file directly in the folder of in's root ("" for the
@@ -100,8 +118,15 @@ func NoticeHookCommand(bin string, id ID, profile string, args ...string) (strin
 type NoticeHookCall struct {
 	Session string // the session's id
 	Path    string // its transcript file, when the agent names one ("" for a database)
-	Event   string // "SessionStart" or "UserPromptSubmit"
-	Source  string // SessionStart: startup, resume, clear or compact, when the agent says
+	// Event is "SessionStart", "UserPromptSubmit" or, for an agent whose hook also runs
+	// before each tool call (Antigravity's PreToolUse), "PreToolUse".
+	Event  string
+	Source string // SessionStart: startup, resume, clear or compact, when the agent says
+	// Tool is a PreToolUse call's tool, as the agent names it; Command is the command line
+	// a shell tool runs ("" for other tools), which hopsesh's approval rules are checked
+	// against.
+	Tool    string
+	Command string
 }
 
 // NoticeHookAnswer is hopsesh's answer to a call: a notice for the session, or with Block
@@ -109,6 +134,9 @@ type NoticeHookCall struct {
 type NoticeHookAnswer struct {
 	Text  string
 	Block bool
+	// Decision is what hopsesh's approval rules say about a PreToolUse call's command when
+	// it is not blocked: RuleAllow, RuleAsk, or "" for nothing (the agent's own rules).
+	Decision string
 }
 
 // NoticeHookProtocol is for agents whose notice hook speaks other JSON than the command
