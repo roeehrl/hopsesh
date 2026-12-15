@@ -83,6 +83,10 @@ type block struct {
 // to the start) into IR. From a cursor it returns only the nodes after cursor.Head, which
 // must still be on the branch (ErrDiverged otherwise).
 func (m *Module) Read(ctx context.Context, h agent.Host, in agent.Install, s agent.Summary, from ir.Cursor) (ir.Segment, error) {
+	return readSegment(ctx, h, in, s, from, false)
+}
+
+func readSegment(ctx context.Context, h agent.Host, _ agent.Install, s agent.Summary, from ir.Cursor, allowSidechain bool) (ir.Segment, error) {
 	f, err := h.FS().Open(s.Path)
 	if err != nil {
 		return ir.Segment{}, err
@@ -92,7 +96,7 @@ func (m *Module) Read(ctx context.Context, h agent.Host, in agent.Install, s age
 	if err != nil {
 		return ir.Segment{}, &agent.FormatError{Path: s.Path, Err: err}
 	}
-	branch, err := activeBranch(recs)
+	branch, err := activeBranchMode(recs, allowSidechain)
 	if err != nil {
 		return ir.Segment{}, err
 	}
@@ -108,7 +112,7 @@ func (m *Module) Read(ctx context.Context, h agent.Host, in agent.Install, s age
 		if r.Message != nil && r.Message.Model != "" && r.Message.Model != "<synthetic>" {
 			seg.Header.Model = r.Message.Model
 		}
-		lifted := nodes(r)
+		lifted := nodesMode(r, allowSidechain)
 		for j := range lifted {
 			if lifted[j].Native == nil {
 				lifted[j].Native = &ir.Native{Format: nativeFormat}
@@ -178,9 +182,13 @@ func (r chained) parentUUID() string {
 // and a record whose parent was never written continues from the record before it. The
 // indexes returned are positions in file.
 func activeBranch(file []chained) ([]int, error) {
+	return activeBranchMode(file, false)
+}
+
+func activeBranchMode(file []chained, allowSidechain bool) ([]int, error) {
 	links := make([]link, len(file))
 	for i, r := range file {
-		links[i] = chainLink(r.Type, r.UUID, r.ParentUUID, r.LogicalParentUUID, r.IsSidechain)
+		links[i] = chainLink(r.Type, r.UUID, r.ParentUUID, r.LogicalParentUUID, r.IsSidechain && !allowSidechain)
 	}
 	order := writeOrder(links)
 	recs := make([]chained, len(order))
@@ -189,22 +197,23 @@ func activeBranch(file []chained) ([]int, error) {
 		recs[k], ordered[k] = file[i], links[i]
 	}
 	gap := gaps(ordered)
-	branch, err := walkBranch(recs, gap)
+	branch, err := walkBranch(recs, gap, allowSidechain)
 	for k := range branch {
 		branch[k] = order[branch[k]]
 	}
 	return branch, err
 }
 
-func walkBranch(recs []chained, gap map[int]int) ([]int, error) {
+func walkBranch(recs []chained, gap map[int]int, allowSidechain bool) ([]int, error) {
 	byUUID := map[string]int{}
 	occurrences := map[string][]int{}
 	leaf := -1
 	for i, r := range recs {
+		side := r.IsSidechain && !allowSidechain
 		if isChain(r.Type) && r.UUID != "" {
 			byUUID[r.UUID] = i
 			occurrences[r.UUID] = append(occurrences[r.UUID], i)
-			if !r.IsSidechain && (r.Type == "user" || r.Type == "assistant") {
+			if !side && (r.Type == "user" || r.Type == "assistant") {
 				leaf = i
 			}
 		}
@@ -220,7 +229,7 @@ func walkBranch(recs []chained, gap map[int]int) ([]int, error) {
 	for i := len(recs) - 1; i >= 0; i-- {
 		if recs[i].Type == "last-prompt" && recs[i].LeafUUID != "" {
 			j, ok := before(recs[i].LeafUUID, i)
-			if !ok || j >= i || recs[j].IsSidechain {
+			if !ok || j >= i || (recs[j].IsSidechain && !allowSidechain) {
 				return nil, fmt.Errorf("%w: Claude checkpoint has no preceding main-branch leaf", agent.ErrDiverged)
 			}
 			leaf = j
@@ -228,7 +237,7 @@ func walkBranch(recs []chained, gap map[int]int) ([]int, error) {
 			children := map[int]int{}
 			for k := i + 1; k < len(recs); k++ {
 				r := recs[k]
-				if !isChain(r.Type) || r.UUID == "" || r.IsSidechain {
+				if !isChain(r.Type) || r.UUID == "" || (r.IsSidechain && !allowSidechain) {
 					continue
 				}
 				parent, extends := reachable[r.parentUUID()]
@@ -254,7 +263,7 @@ func walkBranch(recs []chained, gap map[int]int) ([]int, error) {
 	var out []int
 	seen := map[string]int{}
 	for i := leaf; i >= 0; {
-		if recs[i].IsSidechain {
+		if recs[i].IsSidechain && !allowSidechain {
 			return nil, fmt.Errorf("%w: Claude branch has cyclic or sidechain ancestry", agent.ErrDiverged)
 		}
 		r := recs[i]
@@ -309,7 +318,11 @@ func sameAuthoredRecord(a, b chained) bool {
 
 // nodes turns one chained record into IR nodes.
 func nodes(r chained) []ir.Node {
-	if r.Message == nil || r.IsMeta || r.IsSidechain {
+	return nodesMode(r, false)
+}
+
+func nodesMode(r chained, allowSidechain bool) []ir.Node {
+	if r.Message == nil || r.IsMeta || (r.IsSidechain && !allowSidechain) {
 		return nil
 	}
 	ts := parseTime(r.Timestamp)

@@ -40,6 +40,10 @@ var (
 	_ agent.Integrator       = (*Module)(nil)
 	_ agent.AppChecker       = (*Module)(nil)
 	_ agent.AppFocusVerifier = (*Module)(nil)
+	_ agent.NativeForkVerifier = (*Module)(nil)
+	_ agent.NativeForkOrphans  = (*Module)(nil)
+	_ agent.GraphDiscoverer    = (*Module)(nil)
+	_ agent.GraphReader        = (*Module)(nil)
 )
 
 // iconSVG is the module's own mark for the window (drawn for hopsesh, not the vendor's
@@ -229,6 +233,7 @@ func (s *info) summary() agent.Summary {
 		AgentVersion: s.Version,
 		WorktreeRoot: s.WorktreeRoot,
 		Subagents:    s.Subagents,
+		NativeParent: s.NativeParent,
 		LegacyLabel:  s.LegacyLabel,
 		Path:         s.File,
 		Mirror:       s.Mirror,

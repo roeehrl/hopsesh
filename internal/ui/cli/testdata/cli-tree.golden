@@ -119,6 +119,8 @@ hopsesh ls
   --no-git
   --no-local
   --repo string
+  --tree
+  --with-forks
 hopsesh notices
 hopsesh notices install
   --agent string
