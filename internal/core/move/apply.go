@@ -452,14 +452,21 @@ func install(ctx context.Context, p *Plan, in Input, env Env, j *journal.Journal
 		in := filepath.Join(raw, f.From.Root, filepath.FromSlash(f.From.Rel))
 		dst := filepath.Join(out, f.ToRoot, filepath.FromSlash(f.ToRel))
 		staged[agent.StagedKey(f)] = dst
-		if f.From.Rewrite != agent.RewriteNone {
+		// A module that rewrites its own files reports the secrets in them (the text it
+		// decodes), through the textRewriter.
+		if f.From.Rewrite != agent.RewriteNone && f.From.Rewrite != agent.RewriteModule {
 			if fh, err := os.Open(in); err == nil {
 				s, _ := scan.Reader(fh)
 				fh.Close()
 				res.Secrets.Merge(s)
 			}
 		}
-		st, err := rewriteFile(in, dst, f, p.Placement.Mappings, pol, redact)
+		var st rewrite.Stats
+		if f.From.Rewrite == agent.RewriteModule {
+			err = rewriteByModule(ctx, tgt, f, in, dst, p.Placement, &textRewriter{secrets: &res.Secrets, redact: p.Options.Redact})
+		} else {
+			st, err = rewriteFile(in, dst, f, p.Placement.Mappings, pol, redact)
+		}
 		if err != nil {
 			return "", none, none, fmt.Errorf("rewrite %s: %w", f.From.Rel, err)
 		}
@@ -650,6 +657,73 @@ func rewriteFile(in, out string, f agent.PlacedFile, maps []agent.Mapping, pol a
 		err = cerr
 	}
 	return st, err
+}
+
+// rewriteByModule writes a staged RewriteModule file's rewritten form: the module rewrites
+// it (agent.FileRewriter), with the core's text and JSON rewriters, on the target.
+func rewriteByModule(ctx context.Context, tgt Side, f agent.PlacedFile, in, out string, pl agent.Placement, rw *textRewriter) error {
+	fr, ok := tgt.Module.(agent.FileRewriter)
+	if !ok {
+		return fmt.Errorf("%w: %s cannot rewrite its own files", agent.ErrUnsupported, tgt.Module.Spec().Name)
+	}
+	data, err := os.ReadFile(in)
+	if err != nil {
+		return err
+	}
+	h, err := tgt.Machine.For(ctx, tgt.Module.Spec(), tgt.Install, nil)
+	if err != nil {
+		return err
+	}
+	b, err := fr.RewriteFile(ctx, h, tgt.Install, f, data, pl, rw)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(out), 0o700); err != nil {
+		return err
+	}
+	for _, rec := range f.Append {
+		b = append(append(b, rec...), '\n')
+	}
+	return os.WriteFile(out, b, 0o600)
+}
+
+// textRewriter is the core's rewriting of paths in text and in JSON, and its secret scan
+// and redaction, for modules (agent.TextRewriter). secrets is the move's result's count.
+type textRewriter struct {
+	secrets *scan.Summary
+	redact  bool
+}
+
+func (r *textRewriter) Secrets(s string) string {
+	if f, err := scan.Reader(strings.NewReader(s)); err == nil && f.Total > 0 {
+		r.secrets.Merge(f)
+	}
+	if !r.redact {
+		return s
+	}
+	b, n := scan.Redact([]byte(s))
+	if n == 0 {
+		return s
+	}
+	return string(b)
+}
+
+func (*textRewriter) HasSecrets(b []byte) bool { return scan.Has(b) }
+
+func (*textRewriter) Text(s string, maps []agent.Mapping) string {
+	var b strings.Builder
+	if _, err := rewrite.Text(strings.NewReader(s), &b, maps); err != nil {
+		return s
+	}
+	return b.String()
+}
+
+func (*textRewriter) JSON(s string, maps []agent.Mapping) (string, error) {
+	var b strings.Builder
+	if _, err := rewrite.JSONL(strings.NewReader(s), &b, rewrite.Options{Mappings: maps}); err != nil {
+		return "", err
+	}
+	return b.String(), nil
 }
 
 // materialize stages a virtual file: the session as its module makes it from where the

@@ -440,6 +440,10 @@ func Build(ctx context.Context, in Input, opt Options) (*Plan, error) {
 		}
 	}
 	p.Resume = tgt.Module.Resume(tgt.Install, p.Placement.Key, p.Placement, p.resumeOpts)
+	if argv := p.Resume.Argv; p.StartPrompt != "" && (len(argv) == 0 || argv[len(argv)-1] != p.StartPrompt) {
+		// The agent's resume takes no first message (agy -r): none is saved or passed.
+		p.resumeOpts.Prompt, p.StartPrompt = "", ""
+	}
 	return p, nil
 }
 

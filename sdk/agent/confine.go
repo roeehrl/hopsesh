@@ -239,6 +239,30 @@ func (s confinedSQL) Columns(ctx context.Context, db, table string) ([]string, e
 	return s.inner.Columns(ctx, db, table)
 }
 
+// MakeDB makes one of the module's databases, where the Host's reader can (SQLMaker).
+func (s confinedSQL) MakeDB(ctx context.Context, db, schema string, tables []SQLTable, perm fs.FileMode) error {
+	if err := s.database(db); err != nil {
+		return err
+	}
+	mk, ok := s.inner.(SQLMaker)
+	if !ok {
+		return fmt.Errorf("%w: hopsesh makes %s's databases only on this machine", ErrUnsupported, s.c.spec.Name)
+	}
+	return mk.MakeDB(ctx, db, schema, tables, perm)
+}
+
+// RemoveDB removes one of the module's databases, where the Host's reader can (SQLMaker).
+func (s confinedSQL) RemoveDB(ctx context.Context, db string) error {
+	if err := s.database(db); err != nil {
+		return err
+	}
+	mk, ok := s.inner.(SQLMaker)
+	if !ok {
+		return fmt.Errorf("%w: hopsesh removes %s's databases only on this machine", ErrUnsupported, s.c.spec.Name)
+	}
+	return mk.RemoveDB(ctx, db)
+}
+
 type confinedExec struct{ c *confined }
 
 func (e confinedExec) Run(ctx context.Context, argv []string, o RunOptions) (Result, error) {

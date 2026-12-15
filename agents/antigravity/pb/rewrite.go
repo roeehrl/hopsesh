@@ -230,3 +230,31 @@ func (rw Rewriter) holds(s string) bool {
 func segmentByte(c byte) bool {
 	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '_' || c == '-' || c >= 0x80
 }
+
+// RewriteUnknown is Rewrite for a message the schema does not know (a conversation's
+// executor_metadata, parent_references and battle_mode_infos rows, a step's render_info):
+// every field is unknown, read as a message when it parses as one and as text otherwise.
+// at names the message in errors.
+func RewriteUnknown(b []byte, at string, rw Rewriter) ([]byte, error) {
+	if rw.Text == nil {
+		return nil, errors.New("pb: a rewrite needs a text rewriter")
+	}
+	if !rw.mentions(b) {
+		return b, nil
+	}
+	if _, err := Decode(b); err != nil {
+		return nil, fmt.Errorf("%s: %w", at, err)
+	}
+	out, err := rw.message(b, nil, at)
+	if err != nil {
+		return nil, err
+	}
+	left, err := rw.left(out, nil, at)
+	if err != nil {
+		return nil, err
+	}
+	if left != "" {
+		return nil, fmt.Errorf("pb: %s still holds an old path after the rewrite", left)
+	}
+	return out, nil
+}

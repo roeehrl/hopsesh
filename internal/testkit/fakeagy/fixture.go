@@ -1,6 +1,7 @@
 package fakeagy
 
 import (
+	"crypto/sha256"
 	"database/sql"
 	_ "embed"
 	"encoding/json"
@@ -45,6 +46,8 @@ const subagentSource = 16
 type Turn struct {
 	Prompt, Reply string
 	Tools         []string
+	// Output is what each tool printed; "" is a made-up line.
+	Output string
 }
 
 // Conversation is a made-up conversation, written the way agy 1.5.30 keeps one: its
@@ -129,10 +132,13 @@ func replyStep(text, dir string, t time.Time, tools []string) step {
 		payload: new(pb.Builder).Varint(1, pb.StepPlannerResponse).Varint(4, 3).Message(5, m).Message(20, pr).Encode()}
 }
 
-func toolStep(id, name string, t time.Time) step {
+func toolStep(id, name, output string, t time.Time) step {
+	if output == "" {
+		output = "(made-up output)"
+	}
 	m := stepMeta(t, 2).Message(4, new(pb.Builder).String(1, id).String(2, name))
 	return step{typ: pb.StepGeneric, meta: m.Encode(),
-		payload: new(pb.Builder).Varint(1, pb.StepGeneric).Varint(4, 3).Message(5, m).Message(140, new(pb.Builder).String(1, "(made-up output)")).Encode()}
+		payload: new(pb.Builder).Varint(1, pb.StepGeneric).Varint(4, 3).Message(5, m).Message(140, new(pb.Builder).String(1, output)).Encode()}
 }
 
 func trajectory(c Conversation, start time.Time) []byte {
@@ -150,6 +156,15 @@ func generation(model string) []byte {
 		String(19, model).String(21, "Gemini Test").
 		Message(9, new(pb.Builder).Varint(1, 0).Message(10, new(pb.Builder).Varint(1, 28000).Varint(4, 1048576)))
 	return new(pb.Builder).Message(1, cm).Varint(2, 1).Encode()
+}
+
+// TrajectoryID is the trajectory id the stand-in gives a conversation: a UUID of its own,
+// as agy's are, not made from the conversation id in any way a reader of it could see.
+func TrajectoryID(conv string) string {
+	b := sha256.Sum256([]byte("fakeagy trajectory\x00" + conv))
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }
 
 // Write writes conversations into the gemini folder (~/.gemini, or what agy's --gemini_dir
@@ -196,7 +211,7 @@ func write(gemini string, c Conversation) error {
 		steps = append(steps, replyStep(t.Reply, c.Dir, next(), t.Tools))
 		gens = append(gens, generation(model))
 		for i, name := range t.Tools {
-			steps = append(steps, toolStep(fmt.Sprintf("call_%d", i), name, next()))
+			steps = append(steps, toolStep(fmt.Sprintf("call_%d", i), name, t.Output, next()))
 		}
 	}
 	last := at.Add(-5 * time.Second)
@@ -209,7 +224,7 @@ func write(gemini string, c Conversation) error {
 		if _, err := db.Exec(conversationSQL); err != nil {
 			return err
 		}
-		if _, err := db.Exec(`INSERT INTO trajectory_meta VALUES (?, ?, 4, ?)`, "traj-"+c.ID, c.ID, source); err != nil {
+		if _, err := db.Exec(`INSERT INTO trajectory_meta VALUES (?, ?, 4, ?)`, TrajectoryID(c.ID), c.ID, source); err != nil {
 			return err
 		}
 		if _, err := db.Exec(`INSERT INTO trajectory_metadata_blob (id, data) VALUES ('main', ?)`, trajectory(c, start)); err != nil {

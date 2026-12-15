@@ -103,6 +103,16 @@ func (s Summary) RuleIDs() []string {
 	return ids
 }
 
+// Has reports whether b holds a likely secret.
+func Has(b []byte) bool {
+	for _, r := range Rules {
+		if r.re.Match(b) {
+			return true
+		}
+	}
+	return false
+}
+
 func scanBytes(b []byte, line int) []Finding {
 	var out []Finding
 	for _, r := range Rules {

@@ -300,3 +300,46 @@ func TestSchemaIsWhole(t *testing.T) {
 		}
 	}
 }
+
+func TestRewriteUnknown(t *testing.T) {
+	rw := Rewriter{Old: []string{"/a/demo"}, New: []string{"/b/work"}, Text: func(s string) string { return strings.ReplaceAll(s, "/a/demo", "/b/work") }}
+	b := new(Builder).Varint(1, 7).Message(2, new(Builder).String(1, "file:///a/demo/x.go")).String(3, "in /a/demo").Encode()
+	out, err := RewriteUnknown(b, "executor_metadata", rw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := new(Builder).Varint(1, 7).Message(2, new(Builder).String(1, "file:///b/work/x.go")).String(3, "in /b/work").Encode()
+	if !bytes.Equal(out, want) {
+		t.Fatalf("%x", out)
+	}
+	none := new(Builder).String(1, "nothing here").Encode()
+	if out, err := RewriteUnknown(none, "x", rw); err != nil || !bytes.Equal(out, none) {
+		t.Fatalf("untouched: %v", err)
+	}
+	if _, err := RewriteUnknown([]byte("\xff\xff/a/demo"), "x", rw); err == nil {
+		t.Fatal("rewrote bytes that are no message")
+	}
+}
+
+func TestFieldBytesAndSetBytes(t *testing.T) {
+	b := new(Builder).Varint(1, 2).String(18, "proj-1").String(7, "x").Encode()
+	if v, ok := FieldBytes(b, 18); !ok || string(v) != "proj-1" {
+		t.Fatalf("%q %v", v, ok)
+	}
+	if _, ok := FieldBytes(b, 1); ok {
+		t.Fatal("a varint read as bytes")
+	}
+	out, err := SetBytes(b, 18, []byte("default-cli-project"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := new(Builder).Varint(1, 2).String(18, "default-cli-project").String(7, "x").Encode(); !bytes.Equal(out, want) {
+		t.Fatalf("%x", out)
+	}
+	if out, _ := SetBytes(new(Builder).Varint(1, 2).Encode(), 18, []byte("p")); !bytes.Equal(out, new(Builder).Varint(1, 2).String(18, "p").Encode()) {
+		t.Fatalf("added: %x", out)
+	}
+	if _, err := SetBytes(b, 1, []byte("p")); err == nil {
+		t.Fatal("set bytes on a varint")
+	}
+}

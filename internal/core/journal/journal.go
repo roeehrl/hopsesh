@@ -508,6 +508,11 @@ func vendorChanged(ctx context.Context, r Reach, e Entry, all []Entry) error {
 		}
 		return fmt.Errorf("%w: the %s session %s, which this set aside, holds other work now; undo with force to leave it as it is", ErrChanged, e.Key.Agent, e.Key.Session)
 	}
+	if os, ok := r.Sessions.(OpenSessions); ok {
+		if open, err := os.Open(ctx, e.Machine, *e.Key); err == nil && open {
+			return fmt.Errorf("%w: the %s session %s is open; close it first, or undo with force to delete it anyway", ErrChanged, e.Key.Agent, e.Key.Session)
+		}
+	}
 	if e.Stamp == "" {
 		_, err := r.Sessions.Stamp(ctx, e.Machine, *e.Key)
 		if errors.Is(err, agent.ErrNotFound) || errors.Is(err, ErrOutOfReach) {
@@ -655,6 +660,13 @@ type Sessions interface {
 	Delete(ctx context.Context, machine string, key agent.SessionKey, expect agent.SessionStamp) error
 	// Restore imports a backup of the session again.
 	Restore(ctx context.Context, machine string, key agent.SessionKey, backup string) (agent.SessionStamp, error)
+}
+
+// OpenSessions is Sessions that can also tell whether the agent has a session open now:
+// undo then leaves a session the operation made, and the files placed with it, while it
+// is open (deleting it under the agent would lose what the agent writes next).
+type OpenSessions interface {
+	Open(ctx context.Context, machine string, key agent.SessionKey) (bool, error)
 }
 
 // Dirs has an agent change a session's folder, for undo.
