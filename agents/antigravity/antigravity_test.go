@@ -500,6 +500,10 @@ func TestAnnotationTitle(t *testing.T) {
 		`title: "caf\303\251 é"`:                        "café é",
 		"title: \"one\"\ntitle: \"two\"\n":              "two",
 		`pinned: true archived: false tags: ["a", "b"]`: "",
+		`title: 'say \"hi\" and "bye"'`:                 `say "hi" and "bye"`,
+		`title: "it\'s 'here'"`:                         "it's 'here'",
+		`title: '\\'`:                                   `\`,
+		`title: "\x41\101\u00e9"`:                       "AAé",
 	} {
 		got, _, _, err := annotationTitle([]byte(in))
 		if err != nil || got != want {
