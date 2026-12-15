@@ -3,8 +3,11 @@ package cli
 import (
 	"fmt"
 	"io"
+	"math"
+	"strconv"
 	"strings"
 	"text/tabwriter"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -50,6 +53,15 @@ revision and state, which can run to megabytes for a long session.`,
 			if groupBy != "repository" && groupBy != "family" && groupBy != "account" {
 				return fmt.Errorf("group-by must be repository, family or account")
 			}
+			sinceArg, _ := cmd.Flags().GetString("since")
+			var since time.Time
+			if sinceArg != "" {
+				window, err := parseSince(sinceArg)
+				if err != nil {
+					return err
+				}
+				since = time.Now().Add(-window)
+			}
 			if len(args) == 1 {
 				name := strings.TrimSuffix(args[0], ":")
 				if !r.app.IsCloud(name) {
@@ -78,6 +90,7 @@ revision and state, which can run to megabytes for a long session.`,
 				case liveOnly && e.Live.State != agent.Live:
 				case !treeView && repo != "" && !strings.Contains(strings.ToLower(identity(e)+" "+e.Session.CWD), strings.ToLower(repo)):
 				case env != "" && (e.Cloud == nil || e.Cloud.Env != env && !strings.EqualFold(e.Cloud.EnvLabel, env)):
+				case !sinceKeeps(e.Session.LastActivity, since):
 				default:
 					kept = append(kept, e)
 				}
@@ -282,6 +295,7 @@ revision and state, which can run to megabytes for a long session.`,
 	cmd.Flags().Int("limit", 8, "sessions shown per group (0 = all)")
 	cmd.Flags().Bool("tree", false, "show child sub-sessions, subagents, and forks beneath each session")
 	cmd.Flags().Bool("with-forks", false, "include native and desktop user forks in --tree output")
+	cmd.Flags().String("since", "", "only sessions active within this window: a Go duration (48h) or whole days (7d)")
 	cmd.Flags().Bool("json", false, "output JSON")
 	cmd.Flags().Bool("lineage", false, lineageFlagUsage)
 	return cmd
@@ -369,6 +383,34 @@ func renderTreeRows(tw io.Writer, tr agent.GraphSummary) {
 	if hasNotes {
 		fmt.Fprintf(tw, "  \t\t  └─ [notes] %d shared note(s)\t\t\t\t\t\n", len(tr.NotePaths))
 	}
+}
+
+// sinceKeeps reports whether a session last active at last passes --since.
+// A zero since means no window; a zero last (no known activity) never passes a window.
+func sinceKeeps(last, since time.Time) bool {
+	return since.IsZero() || !last.Before(since)
+}
+
+// maxSinceDays is the most whole days that still fit in a time.Duration.
+const maxSinceDays = int(math.MaxInt64 / int64(24*time.Hour))
+
+// parseSince reads --since: a Go duration (48h, 90m) or a whole number of days (7d).
+func parseSince(s string) (time.Duration, error) {
+	var window time.Duration
+	if days, ok := strings.CutSuffix(s, "d"); ok {
+		n, err := strconv.Atoi(days)
+		if err != nil || n <= 0 || n > maxSinceDays {
+			return 0, fmt.Errorf("--since %q: days must be a positive whole number, such as 7d", s)
+		}
+		window = time.Duration(n) * 24 * time.Hour
+	} else {
+		d, err := time.ParseDuration(s)
+		if err != nil || d <= 0 {
+			return 0, fmt.Errorf("--since %q: use a positive Go duration such as 48h, or whole days such as 7d", s)
+		}
+		window = d
+	}
+	return window, nil
 }
 
 func agentIDs() []string {

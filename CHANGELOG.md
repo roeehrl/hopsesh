@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **`hopsesh ls --since` shows only recently active sessions.** `--since 48h` or `--since 7d` keeps sessions whose last activity falls inside the window; a session with no known activity is left out.
 - **The skill teaches cleanup.** The hopsesh skill's main page now has a "Clean up old
   copies" section, covering the plan, the archive and its undo, and what is skipped, and its
   description names that use, so an agent asked to clean up old copies picks it up. Before,

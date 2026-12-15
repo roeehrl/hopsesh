@@ -145,7 +145,7 @@ Optional interfaces add capabilities, computed from what a module implements (`a
 
 ```
 hopsesh                                        # interactive TUI
-hopsesh ls [<cloud>:] [--host H] [--agent A] [--repo R] [--live] [--no-git] [--cloud] [--env E] [--limit N] [--json]
+hopsesh ls [<cloud>:] [--host H] [--agent A] [--repo R] [--live] [--no-git] [--cloud] [--env E] [--since W] [--limit N] [--json]
 hopsesh show [<machine>:][<agent>/]<id|title>
 hopsesh agents [--json]                        # modules, capabilities, what is installed here (--json: each spec)
 hopsesh plan [<machine>:][<agent>/]<id|title> [flags]     # never writes
