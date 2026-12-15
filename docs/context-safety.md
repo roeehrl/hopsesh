@@ -97,7 +97,11 @@ the models.dev catalog OpenCode caches in its database, else the fallback (a cus
 model the catalog does not list gets the fallback). Its active context is the last reply's
 token counts plus the messages after it, or, after a newer compaction, the compaction and
 what follows. Nothing comes from a configuration file: OpenCode's `opencode.json` may hold
-provider keys and is never read. No adapter equates archive file size with active context.
+provider keys and is never read. Antigravity's window and active context come from the
+conversation's newest model call, as Antigravity recorded it (its own estimate of the tokens
+the conversation held, plus that call's reply), else that call's token counts and a small
+table of model windows, else the fallback. No adapter equates archive file size with active
+context.
 
 Planning counts the final text after path mapping, redaction, notes and framing. Application
 rechecks the source revision, destination cursor and capacity. The native writer checks

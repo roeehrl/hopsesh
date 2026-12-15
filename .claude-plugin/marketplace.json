@@ -1,12 +1,12 @@
 {
   "name": "hopsesh",
-  "description": "hopsesh: move coding-agent sessions between your machines and agents. Unofficial; not affiliated with Anthropic, OpenAI or Anomaly.",
+  "description": "hopsesh: move coding-agent sessions between your machines and agents. Unofficial; not affiliated with Anthropic, OpenAI, Anomaly or Google.",
   "owner": { "name": "roeehrl", "url": "https://github.com/roeehrl" },
   "plugins": [
     {
       "name": "hopsesh",
       "source": "./plugin",
-      "description": "Move Claude Code, Codex and OpenCode sessions to another computer, continue one in another agent and back, or hand it to the cloud. The hopsesh skill lets your agent do it for you. Needs the hopsesh CLI."
+      "description": "Move Claude Code, Codex, OpenCode and Antigravity sessions to another computer, continue one in another agent and back, or hand it to the cloud. The hopsesh skill lets your agent do it for you. Needs the hopsesh CLI."
     }
   ]
 }

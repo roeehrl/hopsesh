@@ -42,6 +42,16 @@ file (every change lands there) and hopsesh's own folder for OpenCode
 (`<data>/hopsesh/opencode`). On another machine without `sqlite3` or `python3`, sessions are
 listed through OpenCode's own API, without counts, so nothing is cached for them.
 
+Antigravity keeps one database per conversation, beside a summaries cache of its own. A
+conversation's summary is keyed by the sizes and times of its database and `-wal` file (from
+the folder listing), its annotation and its row in Antigravity's summaries cache, so a
+database is read again only when one of them changed; one missing from that cache, or in a
+format hopsesh only reads, is read at every listing. The watcher covers each store's
+`conversations`, `annotations` and `presence` folders, its summaries cache and its `-wal`
+file, and hopsesh's own folder for Antigravity (`~/.gemini/hopsesh/antigravity`); never
+Antigravity's logs or other caches. On another machine the databases are read with `sqlite3`
+or `python3`; without either, Antigravity's conversations there are not listed.
+
 The catalog stores summaries, public account labels and repository/lineage metadata,
 including bounded prompt excerpts, never credential files or complete transcripts.
 It is isolated by enabled sources, root overrides and account registration bindings.

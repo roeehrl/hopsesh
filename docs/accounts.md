@@ -1,6 +1,8 @@
 # Accounts and desktop opening
 
-Accounts are named **runtime profiles** for Claude Code, Codex and OpenCode. Each pins an independent
+Accounts are named **runtime profiles** for Claude Code, Codex and OpenCode. (Antigravity, which
+hopsesh supports experimentally, has none yet: it signs in per user, and hopsesh does not show
+who; see [Antigravity](antigravity.md#limits).) Each pins an independent
 vendor state directory to a persistent machine identity. Names and tags are labels: several
 profiles can share the Personal tag, have different emails, or have identical display names.
 Selection uses the profile ID, never an email or label.

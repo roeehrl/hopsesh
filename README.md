@@ -4,7 +4,7 @@
 
 # hopsesh
 
-**Move a Claude Code, Codex or OpenCode session to another computer, continue it in another agent, or hand it to the cloud, and bring it back.**
+**Move a Claude Code, Codex, OpenCode or Antigravity session to another computer, continue it in another agent, or hand it to the cloud, and bring it back.**
 
 <p><a href="README.md">English</a> | <a href="README.zh-CN.md">简体中文</a> | <a href="README.ja.md">日本語</a></p>
 
@@ -15,7 +15,7 @@
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 ![macOS · Linux · Windows](https://img.shields.io/badge/platforms-macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-0b6b62)
 
-[Install](#install) · [Quick start](#quick-start) · [Another agent](#continue-in-another-agent) · [OpenCode](#opencode-experimental) · [Round trips](#round-trips) · [Push](#send-a-session-to-another-machine) · [Cloud sessions](#cloud-sessions) · [Ask your agent](#use-it-from-your-agent) · [On your phone](#on-your-phone) · [Why not…?](#why-not) · [FAQ](#faq)
+[Install](#install) · [Quick start](#quick-start) · [Another agent](#continue-in-another-agent) · [OpenCode](#opencode-experimental) · [Antigravity](#antigravity-experimental) · [Round trips](#round-trips) · [Push](#send-a-session-to-another-machine) · [Cloud sessions](#cloud-sessions) · [Ask your agent](#use-it-from-your-agent) · [On your phone](#on-your-phone) · [Why not…?](#why-not) · [FAQ](#faq)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-dark.gif">
@@ -29,9 +29,10 @@ Guides: [move a Claude Code session to another computer](https://codonic.dev/gui
 </div>
 
 You started something in Claude Code on your desktop, and now you're on your laptop, or you
-want Codex or OpenCode to take over. hopsesh shows every session of every agent on all your
-machines and brings the one you pick here: in the same agent, or continued in another one,
-with the repository, worktree and paths fixed up. Then it gives you the command to continue.
+want Codex, OpenCode or Antigravity to take over. hopsesh shows every session of every agent
+on all your machines and brings the one you pick here: in the same agent, or continued in
+another one, with the repository, worktree and paths fixed up. Then it gives you the command
+to continue.
 
 - **Finds your machines** from Tailscale and `~/.ssh/config`, and connects only to the ones you
   allow, with your own `ssh`, keys and agent. Reading needs nothing installed there; machines
@@ -42,15 +43,15 @@ with the repository, worktree and paths fixed up. Then it gives you the command 
   originals left there, and runs sessions there that you work in here. See
   [Machines](docs/machines.md).
 - **Lists every session of every agent** (Claude Code, Codex and, experimentally,
-  [OpenCode](docs/opencode.md)) by repository: machine, agent,
-  path, branch, worktree, last prompt, last activity, whether it's running, and where else
-  it has been.
+  [OpenCode](docs/opencode.md) and [Antigravity](docs/antigravity.md)) by repository:
+  machine, agent, path, branch, worktree, last prompt, last activity, whether it's running,
+  and where else it has been.
 - **Moves a session safely**: finds the repo here or clones it, recreates the worktree, brings
   the code to the session's commit, rewrites paths, and shows a plan first. `hopsesh undo`
   reverses it.
-- **Continues it in another agent**: `--in codex`, `--in claude` or `--in opencode`, on another
-  machine or this one. The plan shows exactly what carries over and what doesn't, plus the
-  briefing the other agent gets.
+- **Continues it in another agent**: `--in codex`, `--in claude`, `--in opencode` or `--in agy`,
+  on another machine or this one. The plan shows exactly what carries over and what doesn't,
+  plus the briefing the other agent gets.
 - **Tracks round trips and forks**: verified compatible returns can add only new work.
   Across account profiles, hopsesh creates a portable conversation and preserves the original
   protected state. If both copies changed, it offers a separate branch; it never silently merges.
@@ -58,13 +59,13 @@ with the repository, worktree and paths fixed up. Then it gives you the command 
   cloud (and, experimentally, Copilot, Jules, Devin or Amp), brings their sessions home, and
   hands one cloud's session on to another, all through the vendors' own commands, signed in
   as you.
-- **Works from inside your agent**: ask Claude Code, Codex or OpenCode "bring my laptop session
-  here" and it plans with hopsesh, then moves only after you say yes.
+- **Works from inside your agent**: ask Claude Code, Codex, OpenCode or Antigravity "bring my
+  laptop session here" and it plans with hopsesh, then moves only after you say yes.
 - **Multiple accounts**: see who each tool (Claude Code, Claude desktop, Codex, the Codex app,
   OpenCode, OpenCode desktop) is signed in as on every machine, add account folders on any
   machine with hopsesh, start a session as one, and continue any session as another. Claude
-  Code and Codex sessions show the account that ran them (OpenCode records none). See
-  [Accounts](docs/accounts.md).
+  Code and Codex sessions show the account that ran them (OpenCode records none; Antigravity
+  has no account folders yet). See [Accounts](docs/accounts.md).
 - **Open a Codex conversation in its desktop app** from the Resume menu, with the exact
   thread selected. Custom account roots use a terminal because desktop links cannot select them.
 - **CLI, TUI and a desktop app for macOS and Windows** on one engine, with `--json` output
@@ -72,9 +73,10 @@ with the repository, worktree and paths fixed up. Then it gives you the command 
   Terminal or Windows Terminal. The apps update themselves.
 
 > Status: alpha. It works end to end on macOS and Linux, and the Windows app and installer are
-> tested in CI on Windows Server 2025, including the real window. OpenCode support is
-> experimental ([what that means](docs/opencode.md)). hopsesh is an independent project, not
-> affiliated with Anthropic, OpenAI or Anomaly (OpenCode).
+> tested in CI on Windows Server 2025, including the real window. OpenCode and Antigravity
+> support are experimental (what that means: [OpenCode](docs/opencode.md),
+> [Antigravity](docs/antigravity.md)). hopsesh is an independent project, not affiliated with
+> Anthropic, OpenAI, Anomaly (OpenCode) or Google (Antigravity).
 
 ## Install
 
@@ -150,6 +152,7 @@ hopsesh plan studio:"fix flaky tests"          # read-only preview of a move
 hopsesh pull studio:"fix flaky tests"          # plan, confirm, move, print the command
 hopsesh pull studio:claude/7f3c2a1e --in codex # continue a Claude Code session in Codex
 hopsesh pull opencode/ses_3f1a2b --in claude   # continue an OpenCode session in Claude Code
+hopsesh pull studio:claude/7f3c2a1e --in agy   # continue a Claude Code session in Antigravity
 hopsesh pull 7f3c2a1e                          # no machine name: bring back the newest copy
 hopsesh push 7f3c2a1e laptop                   # send it to a machine that runs hopsesh
 hopsesh cd 7f3c2a1e ~/git/app-2                # same session, another checkout here
@@ -306,6 +309,33 @@ against stand-ins of OpenCode and, every night, against a real OpenCode without 
 becomes stable after two green weeks of those runs and a manual check on real machines.
 Setup, accounts, the plugin and every limit: [docs/opencode.md](docs/opencode.md).
 
+## Antigravity (experimental)
+
+hopsesh lists, moves and continues [Google Antigravity](https://antigravity.google)
+conversations too: those of `agy`, its command line (1.5 or newer), and, once you show them,
+those of its desktop app (2.40 or newer). They go between your machines, into Claude Code,
+Codex or OpenCode and back, and to Claude Code's or Codex's cloud; `agy` works as the agent's
+name (`--in agy`). Antigravity keeps each conversation in a SQLite database of its own in
+`~/.gemini`, so:
+
+- **hopsesh never writes a conversation database Antigravity has.** It reads them read only;
+  a move or a continuation makes a new database here, only for a conversation that isn't here
+  and that no program has open. It never writes Antigravity's list cache and never touches
+  its sign-in.
+- **The copy left behind is protected by a hook** (`hopsesh notices install`, a `hopsesh` set
+  in `~/.gemini/config/hooks.json`): prompts there go through, but every tool call is denied
+  with hopsesh's reason.
+- **Into Antigravity, tool calls arrive as text**, because Gemini models need a signature on
+  each tool call that hopsesh can't make, and a return makes a new conversation.
+- **The desktop app's conversations open only in the app**, which has no link that opens one.
+  `hopsesh cd` is refused: resume with `agy -r <id> --add-dir <dir>` instead.
+
+Experimental means it is tested against a stand-in `agy` in every pull request and, every
+night, against the latest `agy` from Google; it becomes stable after two green weeks of those
+runs and a manual check on real machines. Antigravity has no account folders yet, and its own
+cloud isn't supported. Setup, protection and every limit:
+[docs/antigravity.md](docs/antigravity.md).
+
 
 ## Round trips
 
@@ -319,14 +349,15 @@ Move a session to your laptop, or into Codex, work on it, and bring it back late
   you move the session back, so the two never drift apart and moving back is a clean
   return. Choose "Shows a warning" or "Is left alone" in Settings, or remove the block from
   one original with a warning (`hopsesh unblock`). Codex asks you to approve hopsesh's hook
-  once (`/hooks`); hopsesh tells you when it is waiting. In OpenCode a plugin does it:
-  prompts go through, and every tool call fails until you move the session back.
+  once (`/hooks`); hopsesh tells you when it is waiting. In OpenCode a plugin does it, and in
+  Antigravity a hook: prompts go through, and every tool call fails until you move the session
+  back.
 - **One row per session.** Listings combine the copies of a session across machines and
   agents. `hopsesh pull <id-or-title>` without a machine name brings back the newest one,
   into the folder it came from.
 - **Coming back to the original agent adds only the new work.** The original session's own
-  turns, including Claude Code's signed reasoning, stay byte for byte. Into OpenCode, which
-  can't add to a session it has, a return makes a new session instead.
+  turns, including Claude Code's signed reasoning, stay byte for byte. Into OpenCode and
+  Antigravity, where hopsesh can't add to a session, a return makes a new session instead.
 - **It never merges.** If both copies changed, the move stops until you choose `--keep-both`
   (a separate session) or `--replace` (the copy here is set aside; `hopsesh undo` brings it
   back).
@@ -334,8 +365,8 @@ Move a session to your laptop, or into Codex, work on it, and bring it back late
   if it was never pushed, and fast-forwards a clean checkout. It never merges, rebases or
   stashes; otherwise it says exactly what's missing.
 - **The history travels with the session.** A small `<session>.hopsesh.json` beside it (for
-  OpenCode, which keeps sessions in a database, in hopsesh's own folder) records its copies
-  and hops, so the next move works from any machine.
+  OpenCode and Antigravity, which keep sessions in databases, in hopsesh's own folder) records
+  its copies and hops, so the next move works from any machine.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/round-trip-dark.png">
@@ -412,6 +443,8 @@ session's ⋯ menu. Each agent does it its own way:
 - **OpenCode:** OpenCode moves the session itself, at the end of a step, which needs its
   background service running; hopsesh waits until it has. With the service stopped, hopsesh
   tells you to type `/cd <dir>` in the session.
+- **Antigravity:** not done. hopsesh tells you to resume the conversation with
+  `agy -r <id> --add-dir <dir>` instead.
 
 A folder outside the session's repository needs `--other-repo`. `hopsesh undo` reverses it.
 
@@ -427,8 +460,9 @@ experimentally, the GitHub Copilot cloud agent, Jules, Devin and Amp. It hands a
 this machine (or on another of yours) to a cloud, brings a cloud session home into Claude
 Code or Codex, and hands one cloud's session on to another vendor's cloud through this
 machine. An OpenCode session can be handed off too (OpenCode has no cloud of its own), and
-the cloud's work comes back into OpenCode as a new session. It doesn't replace the vendors'
-own commands; it runs them (`claude --cloud`, `claude --teleport`, `codex cloud`, `gh agent-task`, `jules remote`, `devin`, `amp`), here,
+the cloud's work comes back into OpenCode as a new session. An Antigravity conversation can
+be handed off the same way; Antigravity's own cloud isn't supported. It doesn't replace the
+vendors' own commands; it runs them (`claude --cloud`, `claude --teleport`, `codex cloud`, `gh agent-task`, `jules remote`, `devin`, `amp`), here,
 signed in as you, and adds what they don't do: a session from another of your machines or
 the other vendor's agent, a briefing and a loss report, the branches, lineage and undo. The
 cloud sessions it starts are yours, on your plan, and hopsesh never reads a login or calls a
@@ -566,11 +600,11 @@ npx skills add roeehrl/hopsesh               # any agent that reads Agent Skills
 ```
 
 The skill goes into every installed agent as identical files (Claude Code and Codex; OpenCode
-reads the copy in `~/.agents/skills`, which it shares with Codex). Then ask things like
-"bring my laptop session here", "continue this in OpenCode" or "which sessions are running on
-the studio?". The agent plans first and **moves only after you say yes**.
-`--add-rules` (in OpenCode, through hopsesh's plugin) lets the read-only commands (`ls`,
-`show`, `plan`, `agents`, `clouds`, `doctor`, …)
+and Antigravity read the copy in `~/.agents/skills`, which they share with Codex). Then ask
+things like "bring my laptop session here", "continue this in OpenCode" or "which sessions
+are running on the studio?". The agent plans first and **moves only after you say yes**.
+`--add-rules` (in OpenCode, through hopsesh's plugin; in Antigravity, through hopsesh's hook)
+lets the read-only commands (`ls`, `show`, `plan`, `agents`, `clouds`, `doctor`, …)
 run without asking, while `pull`, `push`, `handoff`, `followup` and `undo` **always ask**, even
 in auto mode. "Hand this off to Claude Code cloud" (or to Codex cloud, Copilot, Jules, Devin
 or Amp) works the same way: the agent shows the plan and what stays behind, asks you for the
@@ -607,9 +641,10 @@ app.
    `hopsesh ls --cached` reads saved results without SSH or agent commands. See
    [session discovery](docs/session-discovery.md) for refresh and cache behavior.
 3. **Moving** builds a plan, then copies the session's files into a staging folder (for
-   OpenCode, OpenCode's own export of it). It rewrites paths in one pass, so ids, signatures
-   and encrypted content are never touched. It checks the result, installs it where the agent
-   looks for it (OpenCode imports it), and keeps an undo journal.
+   OpenCode, OpenCode's own export of it; for Antigravity, the conversation's rows, read in one
+   transaction). It rewrites paths in one pass, so ids, signatures and encrypted content are
+   never touched. It checks the result, installs it where the agent looks for it (OpenCode
+   imports it; for Antigravity, hopsesh makes a new database), and keeps an undo journal.
 4. **Continuing in another agent** reads the session into a neutral form (a chain of
    content-hashed steps), then writes it in the other agent's format with the loss report
    and briefing.
@@ -647,8 +682,9 @@ including the file-format traps hopsesh handles, are in [docs/design.md](docs/de
   still runs on the machine it started on, with that machine's files. hopsesh moves it: it
   continues where you are, in your copy of the repository, and can come back.
 - **The Codex app's hand-off to an SSH host?** It moves a Codex chat and its Git state to a
-  connected host with a saved project. hopsesh does that for Claude Code, Codex and OpenCode
-  alike, between any of your machines, into another agent, and to and from the clouds.
+  connected host with a saved project. hopsesh does that for Claude Code, Codex, OpenCode and
+  Antigravity alike, between any of your machines, into another agent, and to and from the
+  clouds.
 - **Remote Control?** Remote Control lets you drive a session that keeps running where it
   is. hopsesh moves the session, so it continues on the machine you're at, with that
   machine's files and tools. It can turn Remote Control on for the moved session.
@@ -725,8 +761,9 @@ No. `pull` only needs an SSH server there. hopsesh on the other machine is neede
 The plan tells you before anything is written. Usually the conversation arrives as text, tool
 calls appear as the previous agent's activity, long outputs are shortened, and reasoning
 from the other vendor is left out. When you bring the session back, only the new work is
-added to the original, so nothing in the original is lost. Into OpenCode, which can't add to
-a session it has, the return is a new session, and the original stays as it was.
+added to the original, so nothing in the original is lost. Into OpenCode and Antigravity,
+where hopsesh can't add to a session, the return is a new session, and the original stays as
+it was. Into Antigravity, tool calls always arrive as text.
 </details>
 
 <details>
@@ -738,8 +775,9 @@ replace a session that's open on this machine, unless `--stop-local` quits it fi
 Codex that works only between turns, because Codex has no graceful way to stop mid-turn: if
 it's working, hopsesh asks you to let it finish. An OpenCode session is not moved while a
 turn runs (`--stop-local` interrupts it through OpenCode), nor while a turn cut off when
-OpenCode's background service stopped waits to resume. Listings show running sessions as "live
-working" or "live idle".
+OpenCode's background service stopped waits to resume. hopsesh can't stop `agy`, so an
+Antigravity conversation open here is not replaced until you quit it (or close the app).
+Listings show running sessions as "live working" or "live idle".
 </details>
 
 <details>
@@ -769,7 +807,8 @@ conversation itself stays.
 
 OpenCode signs in per provider, not per person: hopsesh shows which providers each OpenCode
 folder is signed in to (`opencode auth list`, never a key), and a session taken into another
-OpenCode folder continues there as a new session.
+OpenCode folder continues there as a new session. Antigravity has no account folders yet,
+and hopsesh doesn't show who is signed in to it.
 </details>
 
 <details>
@@ -831,12 +870,13 @@ Report security issues privately as described in [SECURITY.md](SECURITY.md).
 
 Every agent is a module behind a small SDK (`sdk/agent`): implement listing, bundling,
 planning and resuming, add the capabilities your agent supports, and run the conformance
-kit. Claude Code and Codex keep sessions in files, OpenCode in a database it owns: the three
-are the templates. See [Add an agent module](CONTRIBUTING.md#add-an-agent-module).
+kit. Claude Code and Codex keep sessions in files, OpenCode in a database it owns, and
+Antigravity in one database per conversation: the four are the templates. See
+[Add an agent module](CONTRIBUTING.md#add-an-agent-module).
 
 ## License
 
 [Apache License 2.0](LICENSE). "Claude" and "Claude Code" are trademarks of Anthropic, PBC;
 "Codex" and "OpenAI" are trademarks of OpenAI; "OpenCode" names Anomaly's open-source coding
-agent. hopsesh is not affiliated with, endorsed by or sponsored by Anthropic, OpenAI or
-Anomaly.
+agent; "Google", "Antigravity" and "Gemini" are trademarks of Google LLC. hopsesh is not
+affiliated with, endorsed by or sponsored by Anthropic, OpenAI, Anomaly or Google.

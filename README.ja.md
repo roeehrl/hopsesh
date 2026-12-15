@@ -4,7 +4,7 @@
 
 # hopsesh
 
-**Claude Code、Codex、OpenCode のセッションを別のコンピューターに移す、別のエージェントで続ける、クラウドに引き渡す。そして、また手元に戻す。**
+**Claude Code、Codex、OpenCode、Antigravity のセッションを別のコンピューターに移す、別のエージェントで続ける、クラウドに引き渡す。そして、また手元に戻す。**
 
 <p><a href="README.md">English</a> | <a href="README.zh-CN.md">简体中文</a> | <a href="README.ja.md">日本語</a></p>
 
@@ -15,7 +15,7 @@
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 ![macOS · Linux · Windows](https://img.shields.io/badge/platforms-macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-0b6b62)
 
-[インストール](#install) · [クイックスタート](#quick-start) · [別のエージェントへ](#continue-in-another-agent) · [OpenCode](#opencode-experimental) · [往復](#round-trips) · [プッシュ](#send-a-session-to-another-machine) · [クラウドセッション](#cloud-sessions) · [エージェントから使う](#use-it-from-your-agent) · [なぜ…ではないのか](#why-not) · [FAQ](#faq)
+[インストール](#install) · [クイックスタート](#quick-start) · [別のエージェントへ](#continue-in-another-agent) · [OpenCode](#opencode-experimental) · [Antigravity](#antigravity-experimental) · [往復](#round-trips) · [プッシュ](#send-a-session-to-another-machine) · [クラウドセッション](#cloud-sessions) · [エージェントから使う](#use-it-from-your-agent) · [なぜ…ではないのか](#why-not) · [FAQ](#faq)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-dark.gif">
@@ -30,7 +30,7 @@
 
 > この文書は英語版 README の翻訳です。**[英語版 README](README.md) が正式かつ最新の版**であり、内容に違いがある場合は英語版が優先されます。長いリファレンス的な節は要約のみとし、英語版の該当箇所へのリンクを付けています。
 
-デスクトップの Claude Code で始めた作業を、いまはノートパソコンで続けたい。あるいは Codex や OpenCode に引き継ぎたい。
+デスクトップの Claude Code で始めた作業を、いまはノートパソコンで続けたい。あるいは Codex、OpenCode、Antigravity に引き継ぎたい。
 hopsesh は、すべてのマシン上にあるすべてのエージェントのセッションを一覧表示し、選んだものをこのマシンに持ってきます。
 同じエージェントのままでも、別のエージェントに切り替えても構いません。リポジトリ、ワークツリー、パスはきちんと
 整えられ、最後に作業を再開するためのコマンドが表示されます。
@@ -43,11 +43,11 @@ hopsesh は、すべてのマシン上にあるすべてのエージェントの
   アカウントがサインインしているか（Mac のキーチェーンを含む）を把握し、そこに残したオリジナルを保護し、手元で操作する
   セッションをそこで実行できます。詳しくは [Machines](docs/machines.md) を参照してください。
 - **すべてのエージェントのすべてのセッションを一覧表示**（Claude Code、Codex、そして実験的に
-  [OpenCode](docs/opencode.md)）。リポジトリ別に、マシン、エージェント、
+  [OpenCode](docs/opencode.md) と [Antigravity](docs/antigravity.md)）。リポジトリ別に、マシン、エージェント、
   パス、ブランチ、ワークツリー、最後のプロンプト、最終アクティビティ、実行中かどうか、これまでにどこにあったかを表示します。
 - **セッションを安全に移動**：このマシンでリポジトリを見つけるか clone し、ワークツリーを作り直し、コードをセッションの
   コミットに合わせ、パスを書き換えます。実行前には必ずプランを表示します。`hopsesh undo` で元に戻せます。
-- **別のエージェントで続ける**：`--in codex`、`--in claude`、`--in opencode`。別のマシンでもこのマシンでも可能です。プランには、
+- **別のエージェントで続ける**：`--in codex`、`--in claude`、`--in opencode`、`--in agy`。別のマシンでもこのマシンでも可能です。プランには、
   何が引き継がれ何が引き継がれないか、そして相手のエージェントが受け取るブリーフィングが正確に表示されます。
 - **往復とフォークを追跡**：互換性が確認された戻りでは、新しい作業だけが追加されます。アカウントプロファイルをまたぐ場合は
   ポータブルな会話を作り、元の保護された状態を保持します。両方のコピーが変更されていれば別ブランチを提案し、黙って
@@ -55,12 +55,12 @@ hopsesh は、すべてのマシン上にあるすべてのエージェントの
 - **各エージェントのクラウドと連携**：セッションを Claude Code on the web や Codex cloud（実験的に Copilot、Jules、Devin、
   Amp も）に引き渡し、クラウドのセッションを手元に持ち帰り、あるクラウドのセッションを別のクラウドに渡すこともできます。
   すべてベンダー自身のコマンドを使い、あなたとしてサインインした状態で行います。
-- **エージェントの中から使える**：Claude Code、Codex、OpenCode に「ノートパソコンのセッションをここに持ってきて」と頼めば、
+- **エージェントの中から使える**：Claude Code、Codex、OpenCode、Antigravity に「ノートパソコンのセッションをここに持ってきて」と頼めば、
   hopsesh でプランを立て、あなたが承認してから移動します。
 - **複数アカウント**：各マシンで各ツール（Claude Code、Claude デスクトップ、Codex、Codex アプリ、OpenCode、
   OpenCode デスクトップ）がどのアカウントで
   サインインしているかを確認し、hopsesh のある任意のマシンにアカウントフォルダーを追加し、あるアカウントでセッションを
-  始め、別のアカウントで続けられます。Claude Code と Codex のセッションには、それを実行したアカウントが表示されます（OpenCode は記録しません）。詳しくは
+  始め、別のアカウントで続けられます。Claude Code と Codex のセッションには、それを実行したアカウントが表示されます（OpenCode は記録しません。Antigravity のアカウントフォルダーにはまだ対応していません）。詳しくは
   [Accounts](docs/accounts.md) を参照してください。
 - **Codex の会話をデスクトップアプリで開く**：Resume メニューから、該当スレッドを選択した状態で開きます。カスタムの
   アカウントルートはデスクトップのリンクで選択できないため、ターミナルを使います。
@@ -69,9 +69,9 @@ hopsesh は、すべてのマシン上にあるすべてのエージェントの
   アップデートされます。
 
 > ステータス：アルファ版。macOS と Linux ではエンドツーエンドで動作し、Windows アプリとインストーラーは CI 上の
-> Windows Server 2025 で実際のウィンドウも含めてテストされています。OpenCode への対応は実験的です
-> （[その意味](docs/opencode.md)）。hopsesh は独立した非公式プロジェクトであり、Anthropic、OpenAI、Anomaly（OpenCode）
-> とは一切関係ありません。
+> Windows Server 2025 で実際のウィンドウも含めてテストされています。OpenCode と Antigravity への対応は実験的です
+> （その意味：[OpenCode](docs/opencode.md)、[Antigravity](docs/antigravity.md)）。hopsesh は独立した非公式プロジェクトであり、
+> Anthropic、OpenAI、Anomaly（OpenCode）、Google（Antigravity）とは一切関係ありません。
 
 <a id="install"></a>
 
@@ -149,6 +149,7 @@ hopsesh plan studio:"fix flaky tests"          # read-only preview of a move
 hopsesh pull studio:"fix flaky tests"          # plan, confirm, move, print the command
 hopsesh pull studio:claude/7f3c2a1e --in codex # continue a Claude Code session in Codex
 hopsesh pull opencode/ses_3f1a2b --in claude   # continue an OpenCode session in Claude Code
+hopsesh pull studio:claude/7f3c2a1e --in agy   # continue a Claude Code session in Antigravity
 hopsesh pull 7f3c2a1e                          # no machine name: bring back the newest copy
 hopsesh push 7f3c2a1e laptop                   # send it to a machine that runs hopsesh
 hopsesh cd 7f3c2a1e ~/git/app-2                # same session, another checkout here
@@ -261,6 +262,30 @@ OpenCode 2.1.0 以降が必要です（プラグインは 2.2.7 以降）。実�
 モデルを使わずに実際の OpenCode に対してテストしているという意味で、その実行が 2 週間続けて成功し、実機での手動確認を終えると安定版になります。
 セットアップ、アカウント、プラグイン、すべての制限は [docs/opencode.md](docs/opencode.md)（英語）を参照してください。
 
+<a id="antigravity-experimental"></a>
+
+## Antigravity（実験的）
+
+hopsesh は [Google Antigravity](https://antigravity.google) の会話も一覧表示し、移動し、続けられます：コマンドラインの
+`agy`（1.5 以降）の会話と、表示を有効にすればデスクトップアプリ（2.40 以降）の会話です。マシン間で、Claude Code、Codex、
+OpenCode との間で行き来し、Claude Code や Codex のクラウドにも引き渡せます。エージェント名には `agy` も使えます（`--in agy`）。
+Antigravity は会話ごとに 1 つの SQLite データベースを `~/.gemini` に保存しているため、次のように動作します。
+
+- **Antigravity が持っている会話のデータベースに hopsesh が書き込むことはありません。** 読み取り専用で読み、移動や継続では
+  このマシンに新しいデータベースを作ります。それも、まだここになく、どのプログラムも開いていない会話に限ります。
+  Antigravity の一覧キャッシュに書き込むことも、サインイン情報に触れることもありません。
+- **残されたコピーはフックで保護されます**（`hopsesh notices install`。`~/.gemini/config/hooks.json` の `hopsesh` セット）：
+  そこでのプロンプトは通りますが、ツール呼び出しはすべて hopsesh の理由で拒否されます。
+- **Antigravity へは、ツール呼び出しはテキストとして届きます。** Gemini のモデルは履歴内のツール呼び出しごとに署名を必要とし、
+  hopsesh はそれを作れないためです。戻りは新しい会話になります。
+- **デスクトップアプリの会話はアプリでしか開けません。** 特定の会話を開くリンクがアプリにないためです。`hopsesh cd` は
+  拒否されます：代わりに `agy -r <id> --add-dir <dir>` で再開してください。
+
+実験的とは、プルリクエストごとに `agy` のスタンドインに対して、そして毎晩 Google の最新の `agy` に対してテストしている
+という意味で、その実行が 2 週間続けて成功し、実機での手動確認を終えると安定版になります。Antigravity のアカウントフォルダーには
+まだ対応しておらず、Antigravity 自身のクラウドにも対応していません。セットアップ、保護、すべての制限は
+[docs/antigravity.md](docs/antigravity.md)（英語）を参照してください。
+
 <a id="round-trips"></a>
 
 ## 往復
@@ -273,18 +298,18 @@ OpenCode 2.1.0 以降が必要です（プラグインは 2.2.7 以降）。実�
 - **オリジナルはあなたの帰りを待つ。** デフォルトでは、残されたコピーはセッションを戻すまで新しいプロンプトを受け付けません。
   そのため 2 つのコピーが食い違うことはなく、戻すときもきれいに戻せます。設定で「Shows a warning」や「Is left alone」を
   選ぶことも、警告の上で特定のオリジナルのブロックを外すこと（`hopsesh unblock`）もできます。Codex では hopsesh の
-  フックを一度承認する必要があります（`/hooks`）。待機中のときは hopsesh が知らせます。OpenCode ではプラグインが
-  その役目を担います：プロンプトは通りますが、セッションを戻すまでツール呼び出しはすべて失敗します。
+  フックを一度承認する必要があります（`/hooks`）。待機中のときは hopsesh が知らせます。OpenCode ではプラグインが、
+  Antigravity ではフックがその役目を担います：プロンプトは通りますが、セッションを戻すまでツール呼び出しはすべて失敗します。
 - **1 セッション 1 行。** 一覧では、マシンやエージェントをまたいだ同じセッションのコピーが 1 行にまとめられます。
   マシン名なしの `hopsesh pull <id-or-title>` は、最新のコピーを元のフォルダーに持ち帰ります。
 - **元のエージェントに戻るときは新しい作業だけを追加。** 元のセッション自身のターンは、Claude Code の署名付き推理も含め、
-  1 バイトも変わりません。OpenCode は既存のセッションに追加できないため、OpenCode への戻りは新しいセッションになります。
+  1 バイトも変わりません。OpenCode と Antigravity では hopsesh が既存のセッションに追加できないため、戻りは新しいセッションになります。
 - **マージは決してしない。** 両方のコピーが変更されていれば、`--keep-both`（別セッションとして）か `--replace`
   （このマシンのコピーを脇に置く。`hopsesh undo` で戻せる）を選ぶまで移動は止まります。
 - **コードもついてくる。** hopsesh はセッションのコミットを fetch し（push されていなければ相手のマシンから直接）、
   クリーンなチェックアウトを fast-forward します。merge、rebase、stash は一切しません。それができない場合は、何が足りないかを
   正確に伝えます。
-- **履歴はセッションと一緒に移動する。** セッションの隣にある小さな `<session>.hopsesh.json`（セッションをデータベースに保存する OpenCode では hopsesh 自身のフォルダー）がコピーと移動の経路を
+- **履歴はセッションと一緒に移動する。** セッションの隣にある小さな `<session>.hopsesh.json`（セッションをデータベースに保存する OpenCode と Antigravity では hopsesh 自身のフォルダー）がコピーと移動の経路を
   記録するので、次の移動はどのマシンからでも行えます。
 
 <picture>
@@ -345,7 +370,7 @@ hopsesh doctor --all-machines                     # hopsesh, hooks and skill on 
 続け、しかも同じセッションのまま保ちます：同じ id、すべてのメッセージ、ツール呼び出し、推理ブロックがエージェントの書いた
 とおりに残ります。アプリではセッションの ⋯ メニューにある **Change folder…** です。`hopsesh undo` で元に戻せます。
 Claude Code、Codex、OpenCode ではそれぞれ処理が異なります（OpenCode ではバックグラウンドサービスが動いている必要が
-あります）。詳細は[英語版](README.md#another-folder-same-session)を参照してください。
+あります）。Antigravity では行わず、代わりに `agy -r <id> --add-dir <dir>` で再開するよう案内します。詳細は[英語版](README.md#another-folder-same-session)を参照してください。
 
 <a id="cloud-sessions"></a>
 
@@ -354,7 +379,7 @@ Claude Code、Codex、OpenCode ではそれぞれ処理が異なります（Open
 hopsesh は各エージェント自身のクラウドと連携します：Claude Code on the web と Codex cloud、そして実験的に GitHub Copilot
 cloud agent、Jules、Devin、Amp。このマシン（または手持ちの別のマシン）のセッションをクラウドに引き渡し、クラウドの
 セッションを手元の Claude Code や Codex に持ち帰り、このマシンを経由してあるクラウドのセッションを別ベンダーのクラウドに
-渡すことができます。OpenCode のセッションも引き渡せます（OpenCode 自身のクラウドはありません）。クラウドでの作業は、新しいセッションとして OpenCode に戻ります。
+渡すことができます。OpenCode のセッションも引き渡せます（OpenCode 自身のクラウドはありません）。クラウドでの作業は、新しいセッションとして OpenCode に戻ります。Antigravity の会話も同じように引き渡せます（Antigravity 自身のクラウドには対応していません）。
 ベンダー自身のコマンドを置き換えるのではなく、それらを（`claude --cloud`、`claude --teleport`、
 `codex cloud`、`gh agent-task`、`jules remote`、`devin`、`amp`）このマシン上で、あなたとしてサインインした状態で実行し、
 それらにできないことを補います：別のマシンや他ベンダーのエージェントのセッション、ブリーフィングと損失レポート、ブランチ、
@@ -479,10 +504,10 @@ codex plugin marketplace add roeehrl/hopsesh # Codex
 npx skills add roeehrl/hopsesh               # any agent that reads Agent Skills
 ```
 
-スキルは、インストールされているすべてのエージェントに同一のファイルとして入ります（Claude Code と Codex。OpenCode は
+スキルは、インストールされているすべてのエージェントに同一のファイルとして入ります（Claude Code と Codex。OpenCode と Antigravity は
 `~/.agents/skills` にある、Codex と共有のコピーを読みます）。あとは
 「ノートパソコンのセッションをここに持ってきて」「これを OpenCode で続けて」「studio で動いているセッションは？」のように
-頼むだけです。エージェントはまずプランを立て、**あなたが承認してから移動します**。`--add-rules` を使うと（OpenCode では hopsesh のプラグインを通じて）読み取り専用の
+頼むだけです。エージェントはまずプランを立て、**あなたが承認してから移動します**。`--add-rules` を使うと（OpenCode では hopsesh のプラグイン、Antigravity では hopsesh のフックを通じて）読み取り専用の
 コマンド（`ls`、`show`、`plan`、`agents`、`clouds`、`doctor` など）は確認なしで実行されますが、`pull`、`push`、`handoff`、
 `followup`、`undo` は auto モードでも**必ず確認します**。「これを Claude Code cloud に引き渡して」（Codex cloud、Copilot、
 Jules、Devin、Amp も同様）も同じ流れです：エージェントはプランと残るものを示し、Codex cloud に必要な環境を尋ね、承認後に
@@ -496,7 +521,7 @@ Jules、Devin、Amp も同様）も同じ流れです：エージェントはプ
 
 hopsesh は `tailscale status --json` と `~/.ssh/config` からマシンを見つけ、システムの `ssh` で接続してセッションを
 一覧表示します。移動時にはまずプランを作り、セッションのファイルをステージング用フォルダーにコピーし、パスを一度に書き換え
-（id、署名、暗号化された内容には触れません）、検証してからエージェントが探す場所に配置し、undo 用のジャーナルを残します（OpenCode のセッションは OpenCode 自身のエクスポートとインポートで移動します）。
+（id、署名、暗号化された内容には触れません）、検証してからエージェントが探す場所に配置し、undo 用のジャーナルを残します（OpenCode のセッションは OpenCode 自身のエクスポートとインポートで移動し、Antigravity の会話は 1 回の読み取りトランザクションで読んだ行から新しいデータベースを作ります）。
 別のエージェントで続けるときは、セッションを中立的な形式に読み込んでから相手のエージェントの形式で書き出します。詳しくは
 英語版の [How it works](README.md#how-it-works) と [docs/design.md](docs/design.md) を参照してください。
 
@@ -528,7 +553,7 @@ hopsesh は `tailscale status --json` と `~/.ssh/config` からマシンを見�
   そのマシンのファイルを使って動いています。hopsesh はセッションそのものを移すので、あなたがいる場所で、手元のリポジトリの
   コピーを使って続けられ、また戻すこともできます。
 - **Codex アプリの SSH ホストへの引き渡しは？** これは Codex のチャットとその Git の状態を、プロジェクトが保存された接続済み
-  ホストへ移すものです。hopsesh は Claude Code、Codex、OpenCode のどれについても、手持ちのどのマシン間でも、別のエージェントへも、
+  ホストへ移すものです。hopsesh は Claude Code、Codex、OpenCode、Antigravity のどれについても、手持ちのどのマシン間でも、別のエージェントへも、
   クラウドとの間でも、同じことができます。
 - **Remote Control は？** Remote Control は、元の場所で動き続けるセッションを操作するためのものです。hopsesh はセッション
   自体を移すので、あなたがいるマシンで、そのマシンのファイルとツールを使って続けられます。移動したセッションで Remote Control
@@ -599,8 +624,8 @@ macOS と Linux のマシンで使えます。`hopsesh hosts` で各マシンの
 
 何かを書き込む前に、プランが教えてくれます。通常、会話はテキストとして届き、ツール呼び出しは前のエージェントのアクティビティ
 として表示され、長い出力は短縮され、他ベンダーの推理は除外されます。セッションを戻すときは新しい作業だけがオリジナルに
-追加されるので、オリジナルの内容は何も失われません。OpenCode は既存のセッションに追加できないため、OpenCode への戻りは
-新しいセッションになり、オリジナルはそのまま残ります。
+追加されるので、オリジナルの内容は何も失われません。OpenCode と Antigravity では hopsesh が既存のセッションに追加できないため、
+戻りは新しいセッションになり、オリジナルはそのまま残ります。Antigravity へは、ツール呼び出しは常にテキストとして届きます。
 </details>
 
 <details>
@@ -611,7 +636,8 @@ hopsesh はそのままの状態でコピーして引き継ぎます。その後
 先に終了させる場合を除く）。Codex ではこれはターンとターンの間でのみ可能です。Codex にはターンの途中で穏やかに止める方法が
 ないため、作業中であれば hopsesh は終わるまで待つよう求めます。OpenCode の
 セッションは、ターンの実行中（`--stop-local` で OpenCode を通して中断できます）や、OpenCode のバックグラウンドサービスの
-停止で中断されたターンが再開を待っている間は移動しません。一覧では、実行中のセッションは「live working」または
+停止で中断されたターンが再開を待っている間は移動しません。hopsesh は `agy` を停止できないため、
+このマシンで開いている Antigravity の会話は、`agy` を終了する（またはアプリを閉じる）まで置き換えられません。一覧では、実行中のセッションは「live working」または
 「live idle」と表示されます。
 </details>
 
@@ -639,7 +665,8 @@ Claude Code の署名付き thinking ブロック、Codex の暗号化された�
 
 OpenCode は人ではなくプロバイダーごとにサインインします：hopsesh は各 OpenCode フォルダーがどのプロバイダーにサインイン
 しているかを表示し（`opencode auth list`。鍵は読みません）、別の OpenCode フォルダーに移したセッションはそこで新しい
-セッションとして続きます。
+セッションとして続きます。Antigravity のアカウントフォルダーにはまだ対応しておらず、hopsesh は Antigravity に誰がサインイン
+しているかを表示しません。
 </details>
 
 <details>
@@ -690,5 +717,5 @@ hopsesh はこれを、自身の起動コマンドを実行するタブを開く
 ## ライセンス
 
 [Apache License 2.0](LICENSE)。「Claude」および「Claude Code」は Anthropic, PBC の商標です。「Codex」および「OpenAI」は
-OpenAI の商標です。「OpenCode」は Anomaly のオープンソースのコーディングエージェントの名称です。hopsesh は Anthropic、
-OpenAI、Anomaly とは提携関係になく、承認や後援も受けていません。
+OpenAI の商標です。「OpenCode」は Anomaly のオープンソースのコーディングエージェントの名称です。「Google」「Antigravity」「Gemini」は
+Google LLC の商標です。hopsesh は Anthropic、OpenAI、Anomaly、Google とは提携関係になく、承認や後援も受けていません。

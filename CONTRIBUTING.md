@@ -44,14 +44,15 @@ make app      # macOS only: builds dist/macos/hopsesh.app (unsigned unless SIGN_
   [path to hopsesh 0.4.5 for linux/<docker arch>]`. `go test ./...` skips them
   (`HOPSESH_REMOTE_SCENARIOS=1` runs them).
 - The scenario matrix (`internal/devtools/hsmatrix`) runs every operation between two
-  machines with stand-in agents (`internal/devtools/fakeagent`, built as `claude`, `codex` and
-  `opencode`). `scripts/matrix-local.sh` runs it on this machine alone, with a stand-in ssh and
+  machines with stand-in agents (`internal/devtools/fakeagent`, built as `claude`, `codex`,
+  `opencode` and `agy`). `scripts/matrix-local.sh` runs it on this machine alone, with a stand-in ssh and
   both homes in a scratch folder; CI runs it over real SSH (`matrix-loopback.sh`, Lima, WSL,
-  the mesh). The agents are Claude Code, Codex and OpenCode as source and target;
+  the mesh). The agents are Claude Code, Codex, OpenCode and Antigravity as source and target
+  (Antigravity to and from itself, Claude Code and Codex);
   `-agents claude,codex` (or `HSMATRIX_AGENTS=claude,codex`) limits a run to the rows of
-  those agents. The matrix touches OpenCode only through the stand-in: it reads the
-  `opencode` on PATH's Go build info (without running it) and refuses one not built from
-  `internal/devtools/fakeagent`.
+  those agents. The matrix touches OpenCode and Antigravity only through the stand-ins: it
+  reads the `opencode` or `agy` on PATH's Go build info (without running it) and refuses one
+  not built from `internal/devtools/fakeagent`.
 - Every test binary marks itself a test machine (`HOPSESH_APP_RUNTIMES=off`), so tests never
   find or run the agents installed on your machine: hopsesh then looks for agent programs
   only on PATH and under the test's own home, and never inside desktop apps.
@@ -61,7 +62,12 @@ make app      # macOS only: builds dist/macos/hopsesh.app (unsigned unless SIGN_
   uses is the test's own, and `opencode` runs behind a guard that refuses any command
   without `--standalone` (but `--version`, `service status` and `debug paths`), so no
   background service starts; the test fails if one was registered. The nightly job pins
-  the OpenCode it installs (`OPENCODE_VERSION`).
+  the OpenCode it installs (`OPENCODE_VERSION`). Antigravity's run in a home and a gemini
+  folder of the test's own: `TestRealAgyMatchesStandIn` runs only `agy --version` and
+  `agy conversations list`, and the model-turn tests (`TestRealAgyResumes…`, one short
+  `agy -r … -p` turn each) also need a Gemini API key in `GEMINI_API_KEY` and skip without
+  it. The nightly job installs the latest `agy` with `scripts/install-agy.sh`, which never
+  signs in.
 - OpenCode's protection plugin (`agents/opencode/plugin`, plain JavaScript) has its own tests,
   `agents/opencode/plugin/hopsesh.test.js`, which `go test ./agents/opencode` runs with [Bun](https://bun.sh)
   when it is installed (CI's Linux and macOS jobs) and skips otherwise.
@@ -116,7 +122,7 @@ make app      # macOS only: builds dist/macos/hopsesh.app (unsigned unless SIGN_
 ## Add an agent module
 
 Each coding agent hopsesh supports is a module: a Go package under `agents/<id>/` behind a
-small SDK. Claude Code, Codex and OpenCode keep sessions on machines; the GitHub Copilot cloud
+small SDK. Claude Code, Codex, OpenCode and Antigravity keep sessions on machines; the GitHub Copilot cloud
 agent, Jules, Devin and Amp are cloud-only modules that reach their vendors' clouds. Adding
 one doesn't touch the core. Please open an issue or discussion first so we can agree on the
 approach.
@@ -131,6 +137,12 @@ approach.
   agent's own program (`SessionStore`, `VendorInstaller`). Its sessions are virtual
   (`VirtualSessions`, `Materializer`, `SessionStamper`, `SessionIDMinter`), and it protects a
   moved session's original with a plugin folder (`HookDir`) instead of a hook file.
+- `agents/antigravity`: experimental; for an agent that keeps one database per session in a
+  binary format and has no import command. It decodes protobuf steps with a partial schema of
+  its own that keeps unknown fields byte for byte (`agents/antigravity/pb`), carries a
+  session's rows in a file of its own that it rewrites itself (`RewriteModule`), makes the
+  target's database from it (`SQLMaker`), finds open sessions by their lock's holders
+  (`LockOpeners`), and protects an original with a set in a shared hooks file.
 
 **The rules:**
 - A module imports only `sdk/agent` (and `sdk/ir` if it converts conversations).
@@ -220,7 +232,7 @@ chips, the palette and Settings → Agents. The app picks the first of these tha
 
 **Then document it:** add the agent to the README (in all three languages), add an entry to
 `CHANGELOG.md`, and a line to `docs/design.md`; an agent with limits of its own gets a page
-under `docs/`, as [OpenCode](docs/opencode.md) has.
+under `docs/`, as [OpenCode](docs/opencode.md) and [Antigravity](docs/antigravity.md) have.
 
 ## Contribute to the test bundle
 
