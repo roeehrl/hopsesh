@@ -59,7 +59,7 @@ func TestDemoHomeOpenCode(t *testing.T) {
 }
 
 // The demo home's Antigravity conversations are agy's to open, from the gemini folder in
-// it; the browser specs' world has none.
+// it.
 func TestDemoHomeAntigravity(t *testing.T) {
 	h := t.TempDir()
 	if err := DemoHome(h); err != nil {
@@ -73,13 +73,6 @@ func TestDemoHomeAntigravity(t *testing.T) {
 		if code != 0 {
 			t.Errorf("agy -r %s: %d %s", sid, code, errOut.String())
 		}
-	}
-	w := t.TempDir()
-	if err := DemoHomeWithoutAntigravity(w); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(filepath.Join(w, ".gemini")); err == nil {
-		t.Error("DemoHomeWithoutAntigravity made a gemini folder")
 	}
 }
 

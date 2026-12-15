@@ -276,11 +276,11 @@ func noticesCmd() *cobra.Command {
 				var statuses []app.MovementHookStatus
 				switch action {
 				case "install":
-					statuses, err = r.app.InstallNoticeHooks(cmd.Context(), agent.ID(id), profile)
+					statuses, err = r.app.InstallNoticeHooks(cmd.Context(), agent.ID(agentArg(id)), profile)
 				case "remove":
-					statuses, err = r.app.RemoveNoticeHooks(cmd.Context(), agent.ID(id), profile)
+					statuses, err = r.app.RemoveNoticeHooks(cmd.Context(), agent.ID(agentArg(id)), profile)
 				default:
-					statuses, err = r.app.NoticeHooksFor(cmd.Context(), agent.ID(id), profile)
+					statuses, err = r.app.NoticeHooksFor(cmd.Context(), agent.ID(agentArg(id)), profile)
 				}
 				if err == nil {
 					err = app.MovementHookErrors(action, statuses)

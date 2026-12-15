@@ -104,6 +104,8 @@ function header(e, viewJourney) {
     if (e.cloud.pr) facts.push(h("span", {}, "PR " + e.cloud.pr));
   } else {
     facts.push(h("span", {}, g.noRepo ? "Outside a git checkout" : g.name.replace(/ \(no remote\)$/, "")));
+    // A kind its agent hides by default (an Antigravity app conversation), once shown.
+    for (const k of e.kinds || []) facts.push(h("span", { class: "kind-fact" }, k.name.replace(/s$/, "")));
     if (e.branch) facts.push(h("span", { class: "mono" }, e.branch));
     if (e.unpushed) facts.push(h("span", { class: "warn" }, `+${e.unpushed} unpushed`));
     if (e.dirty) facts.push(h("span", { class: "warn" }, count(e.dirty, "uncommitted file")));

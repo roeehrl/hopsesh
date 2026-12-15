@@ -394,6 +394,7 @@ var apps = []target{
 			Grep: `desktop|app|conversation|bundle|com\.google\.antigravity|antigravity://|deep.link|url scheme|\.gemini|store|deprecat|remov|rename|breaking`,
 			Formats: []format{
 				{ID: "antigravity-desktop-bundle", What: "the app bundle: its identifier and version", Fields: []string{"com.google.antigravity", "CFBundleShortVersionString"}, Readers: []string{"agents/antigravity/antigravity.go"}},
+				{ID: "antigravity-desktop-process", What: "the app's processes, which presence counts as the Antigravity app, and its language server, which holds the app's conversations open (language_server --subclient_type hub --app_data_dir antigravity, in the bundle's Resources/bin)", Fields: []string{"Antigravity", "Antigravity Helper", "language_server", "--subclient_type", "--app_data_dir"}, Readers: []string{"internal/core/presence/presence.go", "agents/antigravity/live.go"}},
 			},
 		},
 	},

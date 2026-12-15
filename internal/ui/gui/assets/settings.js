@@ -111,6 +111,9 @@ function general() {
 
 const experimental = (name) => `hopsesh's ${name} support is new: some of what it does is checked only against the versions it was tested with`;
 
+// kindWords is a kind's name within a sentence: lower case ("voice conversations"), but
+// a name that starts with its agent's keeps it ("Antigravity app conversations").
+const kindWords = (a, k) => k.name.startsWith(a.name) ? k.name : k.name.charAt(0).toLowerCase() + k.name.slice(1);
 function agents() {
   return s.agents.map((a) => {
     const caps = a.capabilities || [];
@@ -127,12 +130,13 @@ function agents() {
       // The chip's meaning as text too: a tooltip reaches neither the keyboard nor touch.
       a.stability === "experimental" ? h("span", { class: "muted", style: "font-size:12px" }, "Experimental: " + experimental(a.name) + ".") : null,
       a.tested?.length ? h("span", { class: "muted", style: "font-size:12px" }, "Tested with " + a.tested.join(", ")) : null,
+      a.app ? h("span", { class: "muted", style: "font-size:12px" }, `Desktop app installed on ${sys.here}: ${a.app}`) : null,
       a.enabled && caps.includes("remote-control") ? h("label", { class: "opt" }, h("input", { type: "checkbox", checked: a.remoteControl, onchange: (e) => set(true, e.target.checked, a.import, "Saved") }),
         h("span", {}, h("b", {}, `Turn on Remote Control for sessions hopped into ${a.name}`), h("span", { class: "muted" }, "Reach them from your phone or other machines. Needs the agent's own subscription login."))) : null,
       a.enabled && caps.includes("import") ? h("label", { class: "opt" }, h("input", { type: "checkbox", checked: a.import, onchange: (e) => set(true, a.remoteControl, e.target.checked, "Saved") }),
         h("span", {}, h("b", {}, `Continue in ${a.name} with its own importer`), h("span", { class: "muted" }, "Instead of hopsesh's conversion, when it can read the other agent; hopsesh still adds its briefing. The plan can change it each time."))) : null,
       a.enabled ? (a.kinds || []).map((k) => h("label", { class: "opt" }, h("input", { type: "checkbox", checked: k.shown, onchange: (e) => run(() => api("SetAgentKind", a.id, k.id, e.target.checked), "Saved · applies at the next scan") }),
-        h("span", {}, h("b", {}, `Show ${k.name.toLowerCase()}`), h("span", { class: "muted" }, k.note + " Hidden by default.")))) : null);
+        h("span", {}, h("b", {}, `Show ${kindWords(a, k)}`), h("span", { class: "muted" }, k.note + " Hidden by default.")))) : null);
   });
 }
 
@@ -474,6 +478,9 @@ function noticeSetup() {
     if (!t) return "";
     const failed = t.failures ? ` · ${t.failures} failed check${t.failures === 1 ? "" : "s"}` : "";
     if (hook.plugin) return (t.state === "trusted" ? " · loaded by " + app : t.state === "missing" ? " · not loaded by " + app : " · not confirmed loaded yet") + failed;
+    // An agent with no approval step for hooks (Antigravity) runs one as soon as it is
+    // there: nothing was approved, so it does not read "trusted".
+    if (t.state === "trusted" && !agentInfo(hook.agent)?.hookReview) return ` · ${app} runs it without asking` + failed;
     return (t.state === "trusted" ? " · trusted by the agent" : t.state === "needs-review" ? " · waiting for your approval in the agent" : t.state === "disabled" ? " · turned off in the agent" : t.state === "missing" ? " · not seen by the agent" : " · trust not verified") + failed;
   };
   const noun = (hook) => hook.plugin ? "plugin" : "hook";

@@ -37,6 +37,15 @@ type run struct {
 // modules is the registry the program was built with (set by NewRoot).
 var modules *registry.Registry
 
+// agentArg is the agent id a command's agent name means: an id, or a module's alias
+// ("agy" for antigravity). Anything else is passed on as it is, to be refused as unknown.
+func agentArg(name string) string {
+	if modules == nil {
+		return name
+	}
+	return string(modules.Resolve(name))
+}
+
 func newRun(cmd *cobra.Command) (*run, error) {
 	cfg, err := config.Load()
 	if err != nil {

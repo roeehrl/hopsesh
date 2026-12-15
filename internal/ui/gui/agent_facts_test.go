@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/roeehrl/hopsesh/internal/agents/all"
+	"github.com/roeehrl/hopsesh/internal/app"
+	"github.com/roeehrl/hopsesh/internal/config"
 	"github.com/roeehrl/hopsesh/internal/testkit/thirdagent"
 	"github.com/roeehrl/hopsesh/sdk/agent"
 )
@@ -97,5 +99,65 @@ func TestAgentFactsOpenCode(t *testing.T) {
 	}
 	if f.Desktop == nil || !f.Desktop.Shared || f.Desktop.OwnSignIn {
 		t.Fatalf("opencode desktop %+v", f.Desktop)
+	}
+}
+
+// Antigravity has no account folders (one sign-in, decision D6), keeps its conversations
+// in databases, and runs its hooks without an approval step; the window names its desktop
+// app from the bundle.
+func TestAgentFactsAntigravity(t *testing.T) {
+	m, ok := all.Registry().Get("antigravity")
+	if !ok {
+		t.Fatal("no Antigravity module")
+	}
+	f := agentFacts(m, "darwin")
+	if f.Short != "Antigravity" || !f.Local || f.Accounts || f.HookReview || !f.Virtual || f.ServiceTurns || len(f.Tools) != 0 {
+		t.Fatalf("antigravity %+v", f)
+	}
+	if f.DefaultRoot != "~/.gemini" || f.AppName != "Antigravity" {
+		t.Fatalf("folder %q app %q", f.DefaultRoot, f.AppName)
+	}
+}
+
+// The desktop app line names the app found here with its version: the product's name, else
+// the bundle's; nothing when no app was found.
+func TestDesktopLine(t *testing.T) {
+	ag, _ := all.Registry().Get("antigravity")
+	cx, _ := all.Registry().Get("codex")
+	for _, c := range []struct {
+		spec agent.Spec
+		in   agent.Install
+		want string
+	}{
+		{ag.Spec(), agent.Install{Desktop: "/Applications/Antigravity.app", DesktopVersion: "2.40.0"}, "Antigravity 2.40.0"},
+		{ag.Spec(), agent.Install{Desktop: "/Users/u/Applications/Antigravity.app/"}, "Antigravity"},
+		{ag.Spec(), agent.Install{}, ""},
+		{ag.Spec(), agent.Install{Desktop: "/usr/bin/agy"}, ""},
+		{cx.Spec(), agent.Install{Desktop: "/Applications/ChatGPT.app", DesktopVersion: "26.1209.41427"}, cx.Spec().Desktop.Product + " 26.1209.41427"},
+	} {
+		if got := desktopLine(c.spec, c.in); got != c.want {
+			t.Errorf("%s %+v: %q, want %q", c.spec.ID, c.in, got, c.want)
+		}
+	}
+}
+
+// A session's kinds reach the window with their names, in the agent's order; a kind the
+// module does not declare, or a session of an agent hopsesh doesn't have, has none.
+func TestKindsOf(t *testing.T) {
+	core := app.New(config.Defaults(), all.Registry(), t.TempDir(), nil)
+	defer core.Catalog.Close()
+	entry := func(id agent.ID, kinds ...string) app.Entry {
+		return app.Entry{Agent: id, Session: agent.Summary{Key: agent.SessionKey{Agent: id, Session: "s"}, Kinds: kinds}}
+	}
+	if got := kindsOf(core, entry("antigravity", "app")); !reflect.DeepEqual(got, []EntryKindDTO{{ID: "app", Name: "Antigravity app conversations"}}) {
+		t.Errorf("app conversation: %+v", got)
+	}
+	if got := kindsOf(core, entry("codex", "work", "voice")); len(got) != 2 || got[0].ID != "voice" || got[1].ID != "work" {
+		t.Errorf("codex: %+v", got)
+	}
+	for _, e := range []app.Entry{entry("antigravity"), entry("antigravity", "nope"), entry("nobody", "app")} {
+		if got := kindsOf(core, e); got != nil {
+			t.Errorf("%+v: %+v", e, got)
+		}
 	}
 }

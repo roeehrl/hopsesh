@@ -93,9 +93,9 @@ func accountsCmd() *cobra.Command {
 		command, _ := cmd.Flags().GetBool("command")
 		var p agent.RuntimeProfile
 		if root == "" {
-			p, err = r.app.AddAccount(cmd.Context(), machine, agent.ID(args[0]), args[1], tags, app.AddAccountOptions{Command: command})
+			p, err = r.app.AddAccount(cmd.Context(), machine, agent.ID(agentArg(args[0])), args[1], tags, app.AddAccountOptions{Command: command})
 		} else {
-			p, err = r.app.RegisterAccount(cmd.Context(), machine, agent.ID(args[0]), args[1], root, tags)
+			p, err = r.app.RegisterAccount(cmd.Context(), machine, agent.ID(agentArg(args[0])), args[1], root, tags)
 			if err == nil && command {
 				p, err = r.app.SetAccountCommand(cmd.Context(), p.ID, p.Generation, false)
 			}

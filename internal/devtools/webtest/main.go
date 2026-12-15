@@ -2,8 +2,10 @@
 // the real assets and the real service (internal/ui/gui) on a demo home made from the
 // agents' test fixtures, with a stand-in for the Wails runtime. It is not shipped.
 //
-// The demo home has Claude Code, Codex and OpenCode sessions; this program, run as
-// opencode, is the stand-in OpenCode (internal/testkit/fakeopencode), whose background
+// The demo home has Claude Code, Codex, OpenCode and Antigravity sessions; this program, run
+// as agy, is the stand-in agy (internal/testkit/fakeagy), and POST /reset?antigravity=app
+// puts an Antigravity desktop app (its Info.plist alone, 2.40.0) in the demo home's
+// ~/Applications. Run as opencode, it is the stand-in OpenCode (internal/testkit/fakeopencode), whose background
 // service is stopped unless POST /reset?opencode=running starts it (opencode=restart: of
 // another version than the program, so opening a session would restart it; opencode=
 // outdated: every protection hook installed, hopsesh's plugin with one of its files an
@@ -135,6 +137,8 @@ func main() {
 		os.Exit(fakeagent.Codex())
 	case "opencode":
 		os.Exit(fakeagent.OpenCode())
+	case "agy":
+		os.Exit(fakeagent.Agy())
 	case "termfake":
 		os.Exit(termfake.Main())
 	}
@@ -173,7 +177,7 @@ func main() {
 		if *world == "empty" {
 			err = os.MkdirAll(h, 0o700)
 		} else {
-			err = testkit.DemoHomeWithoutAntigravity(h)
+			err = testkit.DemoHome(h)
 		}
 		if err != nil {
 			log.Fatal(err)
@@ -201,14 +205,14 @@ func main() {
 		_ = os.Unsetenv("FAKE_CODEX_EMAIL")
 		_ = os.Unsetenv("FAKE_CODEX_VERSION")
 		_ = os.Unsetenv("FAKE_CODEX_HOOKS")
-		for _, k := range []string{"FAKE_OPENCODE_SERVICE", "FAKE_OPENCODE_SERVICE_VERSION", "FAKE_OPENCODE_VERSION", "FAKE_OPENCODE_AUTH", "FAKE_OPENCODE_ACTIVE"} {
+		for _, k := range []string{"FAKE_OPENCODE_SERVICE", "FAKE_OPENCODE_SERVICE_VERSION", "FAKE_OPENCODE_VERSION", "FAKE_OPENCODE_AUTH", "FAKE_OPENCODE_ACTIVE", "FAKE_AGY_VERSION", "FAKE_AGY_HOLD"} {
 			_ = os.Unsetenv(k)
 		}
 		if err := os.RemoveAll(h); err != nil {
 			return err
 		}
 		testkit.Apply(testkit.Env(h))
-		if err := testkit.DemoHomeWithoutAntigravity(h); err != nil {
+		if err := testkit.DemoHome(h); err != nil {
 			return err
 		}
 		if err := cloudWorld(h); err != nil {
@@ -409,6 +413,14 @@ func main() {
 				return
 			}
 		}
+		if r.URL.Query().Get("antigravity") == "app" {
+			// The Antigravity desktop app, as its bundle's Info.plist says (the module reads
+			// only ~/Applications in a test, never this machine's /Applications).
+			if err := antigravityApp(h); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+		}
 		if r.URL.Query().Get("owners") == "1" {
 			// Claude Code is signed in to alice@example.com (org-fixture) now; one demo
 			// session records that it ran under another account, one under alice's.
@@ -574,10 +586,26 @@ func call(w http.ResponseWriter, r *http.Request, svc *gui.App) {
 	_ = json.NewEncoder(w).Encode(out)
 }
 
+// antigravityApp puts the Antigravity desktop app's Info.plist (com.google.antigravity
+// 2.40.0) in h's ~/Applications: the module finds the app by it, and nothing runs.
+func antigravityApp(h string) error {
+	dir := filepath.Join(h, "Applications", "Antigravity.app", "Contents")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	plist := `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>com.google.antigravity</string>
+<key>CFBundleShortVersionString</key><string>2.40.0</string>
+</dict></plist>
+`
+	return os.WriteFile(filepath.Join(dir, "Info.plist"), []byte(plist), 0o600)
+}
+
 // origin is the demo repository's stand-in GitHub remote.
 var origin fakecloud.Origin
 
-// cloudWorld puts the stand-in claude, codex, opencode, gh and jules first on PATH (the account has the Codex
+// cloudWorld puts the stand-in claude, codex, opencode, agy, gh and jules first on PATH (the account has the Codex
 // cloud environments env_api, "acme-api", and env_web, "acme-web") and points the demo
 // repository's GitHub remote at a local bare repository, with main pushed there.
 func cloudWorld(h string) error {
@@ -589,7 +617,7 @@ func cloudWorld(h string) error {
 	if err != nil {
 		return err
 	}
-	for _, name := range []string{"claude", "codex", "opencode", "gh", "jules"} {
+	for _, name := range []string{"claude", "codex", "opencode", "agy", "gh", "jules"} {
 		if runtime.GOOS == "windows" {
 			b, err := os.ReadFile(self)
 			if err == nil {

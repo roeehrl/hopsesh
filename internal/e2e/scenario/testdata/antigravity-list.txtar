@@ -30,6 +30,11 @@ stdout '2 messages'
 ! stdout 'Time the search handler'
 ! stdout 'Release plan'
 
+# agy, the command's name, is accepted for the agent.
+exec hopsesh ls --host local --agent agy
+stdout 'Speed up the search index'
+stdout 'From a newer agy'
+
 # The subagent is counted, the titles are Antigravity's or the first prompt's, and the
 # conversation in a newer format is listed from the summaries cache with a note.
 exec hopsesh ls --host local --agent antigravity --json

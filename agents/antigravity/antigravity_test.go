@@ -558,6 +558,53 @@ func TestLive(t *testing.T) {
 	}
 }
 
+// A CLI conversation held open by the app's language server (or the app) is the app's:
+// it is known by its name or its arguments. agy, and a language server agy's store is
+// opened by, are not.
+func TestLiveAppProcesses(t *testing.T) {
+	fh, m, in := fixture(t)
+	h := confined(fh, m, in)
+	held := cliDir + "/presence/" + convMain + ".lock"
+	fh.Put(held, nil, time.Now())
+	fh.LocksHeld[held] = true
+	fh.LockHolders[held] = []int{4242, 4343}
+	fh.PIDs[4242], fh.PIDs[4343] = true, true
+	fh.PIDNames[4242], fh.PIDNames[4343] = "agy", "language_server"
+	fh.PIDCommands = map[int]string{4242: "/Users/u/.local/bin/agy -r " + convMain,
+		4343: "/Applications/Antigravity.app/Contents/Resources/bin/language_server --standalone --subclient_type hub --app_data_dir antigravity"}
+	got, err := m.Live(context.Background(), h, in, []agent.SessionID{convMain})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := got[convMain]
+	if g.State != agent.Live || !g.App || len(g.Procs) != 2 || g.Procs[0].App || !g.Procs[1].App {
+		t.Fatalf("%+v", g)
+	}
+}
+
+func TestAppProcess(t *testing.T) {
+	for _, c := range []struct {
+		name, command string
+		want          bool
+	}{
+		{"Antigravity", "/Applications/Antigravity.app/Contents/MacOS/Antigravity", true},
+		{"Antigravity Help", "", true}, // "Antigravity Helper (Renderer)", cut by macOS
+		{"language_server", "/opt/x/language_server --standalone --subclient_type hub", true},
+		{"language_server", "/opt/x/language_server --app_data_dir=antigravity", true},
+		{"", "/opt/x/language_server --app_data_dir antigravity --http_server_port 0", true},
+		{"language_server", "/x/Antigravity.app/Contents/Resources/bin/language_server", true},
+		{"language_server", "/opt/x/language_server --app_data_dir antigravity-cli", false},
+		{"language_server", "", false},
+		{"agy", "/Users/u/.local/bin/agy -r 1", false},
+		{"agy", "", false},
+		{"zsh", "zsh --app_data_dir antigravity", false},
+	} {
+		if got := appProcess(c.name, c.command); got != c.want {
+			t.Errorf("appProcess(%q, %q) = %v, want %v", c.name, c.command, got, c.want)
+		}
+	}
+}
+
 func TestContextCapacity(t *testing.T) {
 	fh, m, in := fixture(t)
 	h := confined(fh, m, in)

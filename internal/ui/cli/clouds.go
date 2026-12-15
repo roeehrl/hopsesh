@@ -449,6 +449,7 @@ func (r *run) cloudRef(arg string) (cloud string, id agent.SessionID, ok bool) {
 // for the user's terminal (run here with --run, then adopted and checked).
 func (r *run) pullCloud(cmd *cobra.Command, cloud string, id agent.SessionID, opt move.Options) error {
 	in, _ := cmd.Flags().GetString("in")
+	in = agentArg(in)
 	opt.CodeOnly, _ = cmd.Flags().GetBool("code-only")
 	opt.AppendOriginal, _ = cmd.Flags().GetBool("append")
 	if opt.TargetDir == "" {

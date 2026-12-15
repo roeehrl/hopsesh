@@ -11,25 +11,27 @@ type SpecData struct {
 	Accounts      *agent.ProfileSpec `json:"accounts,omitempty"`
 	DesktopScheme string             `json:"desktopScheme,omitempty"`
 	// ResumeAcrossAccounts: sessions resume under another account (see agent.Spec).
-	ResumeAcrossAccounts bool                `json:"resumeAcrossAccounts,omitempty"`
-	ID                   agent.ID            `json:"id"`
-	Name                 string              `json:"name"`
-	Vendor               string              `json:"vendor"`
-	Stability            agent.Stability     `json:"stability"`
-	Tested               []string            `json:"tested"`
-	Binaries             []BinaryData        `json:"binaries"`
-	Roots                []RootData          `json:"roots"`
-	LoginEnv             []string            `json:"loginEnv"`
-	Secrets              []string            `json:"secrets"`
-	Worktrees            []string            `json:"worktrees"`
-	Instructions         []string            `json:"instructions"`
-	GlobalInstructions   []string            `json:"globalInstructions"`
-	Tools                string              `json:"tools,omitempty"`
-	Features             []agent.Capability  `json:"features"`
-	Experimental         []agent.Capability  `json:"experimental"`
-	DesktopApps          map[string][]string `json:"desktopApps"`
-	Clouds               []CloudData         `json:"clouds"`
-	TerminalEnv          []string            `json:"terminalEnv"`
+	ResumeAcrossAccounts bool     `json:"resumeAcrossAccounts,omitempty"`
+	ID                   agent.ID `json:"id"`
+	// Aliases are the short names commands accept besides the id ("agy").
+	Aliases            []string            `json:"aliases"`
+	Name               string              `json:"name"`
+	Vendor             string              `json:"vendor"`
+	Stability          agent.Stability     `json:"stability"`
+	Tested             []string            `json:"tested"`
+	Binaries           []BinaryData        `json:"binaries"`
+	Roots              []RootData          `json:"roots"`
+	LoginEnv           []string            `json:"loginEnv"`
+	Secrets            []string            `json:"secrets"`
+	Worktrees          []string            `json:"worktrees"`
+	Instructions       []string            `json:"instructions"`
+	GlobalInstructions []string            `json:"globalInstructions"`
+	Tools              string              `json:"tools,omitempty"`
+	Features           []agent.Capability  `json:"features"`
+	Experimental       []agent.Capability  `json:"experimental"`
+	DesktopApps        map[string][]string `json:"desktopApps"`
+	Clouds             []CloudData         `json:"clouds"`
+	TerminalEnv        []string            `json:"terminalEnv"`
 	// ServiceTurns: the agent's turns run in its background service (agent.Spec).
 	ServiceTurns bool       `json:"serviceTurns,omitempty"`
 	Kinds        []KindData `json:"kinds"`
@@ -132,7 +134,7 @@ type KindData struct {
 // Data returns s as data. Lists and maps are never null, so a reader can iterate them.
 func Data(s agent.Spec) SpecData {
 	d := SpecData{Accounts: s.Accounts, DesktopScheme: s.DesktopScheme, ResumeAcrossAccounts: s.ResumeAcrossAccounts, ServiceTurns: s.ServiceTurns,
-		ID: s.ID, Name: s.Name, Vendor: s.Vendor, Stability: s.Stability, Tested: list(s.Tested),
+		ID: s.ID, Aliases: list(s.Aliases), Name: s.Name, Vendor: s.Vendor, Stability: s.Stability, Tested: list(s.Tested),
 		LoginEnv: list(s.LoginEnv), Secrets: list(s.Secrets), Worktrees: list(s.Worktrees),
 		Instructions: list(s.Instructions), GlobalInstructions: list(s.GlobalInstructions), Tools: s.Tools,
 		Features: list(s.Features), Experimental: list(s.Experimental), DesktopApps: lists(s.Icon.Apps),

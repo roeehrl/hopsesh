@@ -70,9 +70,13 @@ type Spec struct {
 	// DesktopScheme is the registered URL protocol a desktop resume uses.
 	DesktopScheme string
 	ID            ID
-	Name          string // "Claude Code"
-	Vendor        string // "Anthropic"
-	Stability     Stability
+	// Aliases are short names commands accept for the agent besides its id ("agy" for
+	// antigravity, after its command). Each is unique across modules and is never another
+	// module's id.
+	Aliases   []string
+	Name      string // "Claude Code"
+	Vendor    string // "Anthropic"
+	Stability Stability
 	// Tested lists the agent versions this module was verified against, oldest first,
 	// as version prefixes ("2.1"). Other versions work but are reported as untested.
 	Tested []string
