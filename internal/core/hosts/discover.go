@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -80,6 +81,28 @@ func Tailscale(ctx context.Context) ([]Candidate, error) {
 		return nil, fmt.Errorf("Tailscale discovery failed: %w", err)
 	}
 	return parseTailscale(out)
+}
+
+// TailscaleVersion reports whether the Tailscale CLI is installed, and its version (empty
+// when the CLI does not say or `tailscale version` fails). It never fails: a CLI that
+// cannot be started at all is just "not found".
+func TailscaleVersion(ctx context.Context) (string, bool) {
+	bin := tailscaleBinary()
+	if bin == "" {
+		return "", false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	out, err := proc.CommandContext(ctx, bin, "version").Output()
+	var notStarted *exec.Error
+	if errors.As(err, &notStarted) {
+		return "", false
+	}
+	if err != nil {
+		return "", true // installed, but `tailscale version` failed
+	}
+	first, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
+	return strings.TrimSpace(first), true
 }
 
 func parseTailscale(out []byte) ([]Candidate, error) {
