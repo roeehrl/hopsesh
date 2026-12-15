@@ -419,8 +419,8 @@ func projectSetUp(h agent.Host, in agent.Install, project string) (bool, error) 
 	return err == nil, err
 }
 
-// InstallsViaVendor: the placed files are the conversation's files and hopsesh's copy of
-// its rows, from which AfterInstall makes the databases.
+// InstallsViaVendor reports true: the placed files are the conversation's files and
+// hopsesh's copy of its rows, from which AfterInstall makes the databases.
 func (*Module) InstallsViaVendor() bool { return true }
 
 // placedFamily is the conversation files placed for a conversation: its own and its
@@ -725,7 +725,7 @@ func (m *Module) Restore(ctx context.Context, h agent.Host, in agent.Install, si
 	return fam[len(fam)-1].stamp(), nil
 }
 
-// PlanChangeDir: hopsesh does not change an Antigravity conversation's folder in place.
+// PlanChangeDir refuses: hopsesh does not change an Antigravity conversation's folder in place.
 // The folder is in many of its rows (every tool call's paths, the workspace links), which
 // agy also keeps in its list cache; rewriting them under agy is not something hopsesh
 // does without having seen agy take it. agy can open the conversation with another
@@ -744,5 +744,5 @@ func (m *Module) ChangeDir(_ context.Context, _ agent.Host, _ agent.Install, s a
 	return fmt.Errorf("%w: hopsesh does not change an Antigravity conversation's folder; resume with --add-dir: agy -r %s --add-dir %s", agent.ErrUnsupported, s.Key.Session, p.To)
 }
 
-// InSession: agy has no command that changes an open conversation's folder.
+// InSession returns nothing: agy has no command that changes an open conversation's folder.
 func (*Module) InSession(agent.Install, string) string { return "" }
