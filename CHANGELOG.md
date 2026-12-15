@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+### Security
+
+- Built with Go 1.27.5, which fixes three vulnerabilities in `net/http` and its HTTP/2 code
+  ([GO-2026-7049](https://pkg.go.dev/vuln/GO-2026-7049),
+  [GO-2026-7051](https://pkg.go.dev/vuln/GO-2026-7051),
+  [GO-2026-7052](https://pkg.go.dev/vuln/GO-2026-7052)). (#186)
+
 ## [0.9.1] - 2026-12-10
 
 An account folder can get its shell command (`claude-work`) after it was made, or get it back
