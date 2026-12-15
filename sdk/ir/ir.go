@@ -23,9 +23,10 @@ const (
 	KindReasoning  Kind = "reasoning"
 	KindToolCall   Kind = "tool_call"
 	KindToolResult Kind = "tool_result"
-	KindPlan       Kind = "plan"
-	KindCompaction Kind = "compaction"
-	KindAttachment Kind = "attachment"
+	KindPlan         Kind = "plan"
+	KindCompaction   Kind = "compaction"
+	KindAttachment   Kind = "attachment"
+	KindNotification Kind = "notification"
 )
 
 // Actor is who produced a node.
@@ -55,11 +56,21 @@ type Node struct {
 	Tool       *ToolCall   `json:"tool,omitempty"`
 	Result     *ToolResult `json:"result,omitempty"`
 	Plan       []PlanEntry `json:"plan,omitempty"`
-	Attachment *Attachment `json:"attachment,omitempty"`
-	Reasoning  *Reasoning  `json:"reasoning,omitempty"`
-	Native     *Native     `json:"native,omitempty"`
-	Generated  bool        `json:"generated,omitempty"` // written by hopsesh (briefing, acknowledgement)
-	Coverage   []NodeID    `json:"coverage,omitempty"`  // logical revisions represented by this node
+	Attachment *Attachment  `json:"attachment,omitempty"`
+	Reasoning  *Reasoning   `json:"reasoning,omitempty"`
+	Peer       *PeerMessage `json:"peer,omitempty"`
+	Native     *Native      `json:"native,omitempty"`
+	Generated  bool         `json:"generated,omitempty"` // written by hopsesh (briefing, acknowledgement)
+	Coverage   []NodeID     `json:"coverage,omitempty"`  // logical revisions represented by this node
+}
+
+// PeerMessage describes an inter-session, subagent hand-back, task-notification, or swarm
+// message delivered into a conversation outside the direct user prompt.
+type PeerMessage struct {
+	FromID   string `json:"fromId,omitempty"`
+	FromName string `json:"fromName,omitempty"`
+	ToID     string `json:"toId,omitempty"`
+	Kind     string `json:"kind,omitempty"` // "peer" | "handback" | "task-notification" | "swarm"
 }
 
 // Native is a node's record as its agent wrote it.
@@ -132,8 +143,12 @@ type Search struct {
 
 // Subagent hands a task to a sub-agent.
 type Subagent struct {
-	Description string `json:"description,omitempty"`
-	Prompt      string `json:"prompt,omitempty"`
+	Description   string `json:"description,omitempty"`
+	Prompt        string `json:"prompt,omitempty"`
+	ChildID       string `json:"childId,omitempty"`
+	TypeName      string `json:"typeName,omitempty"`
+	Role          string `json:"role,omitempty"`
+	WorkspaceMode string `json:"workspaceMode,omitempty"` // inherit | branch | share | worktree
 }
 
 // MCP is a call to a tool of an MCP server.
@@ -235,6 +250,18 @@ type WriteRequest struct {
 	Expect Cursor `json:"expect"`
 	Header Header `json:"header"`
 	Items  []Item `json:"items"`
+
+	// Optional graph fields for writing child sub-sessions, forks, or roots with rosters.
+	ParentID      string         `json:"parentId,omitempty"`
+	RootID        string         `json:"rootId,omitempty"`
+	Depth         int            `json:"depth,omitempty"`
+	Edge          EdgeKind       `json:"edge,omitempty"`
+	Name          string         `json:"name,omitempty"`
+	Role          string         `json:"role,omitempty"`
+	TypeName      string         `json:"typeName,omitempty"`
+	AddedDirs     []string       `json:"addedDirs,omitempty"`
+	ForkFromID    string         `json:"forkFromId,omitempty"`
+	SubagentLinks []SubagentLink `json:"subagentLinks,omitempty"`
 }
 
 // Role is who a rendered item speaks as.

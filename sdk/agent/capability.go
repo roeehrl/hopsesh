@@ -28,6 +28,7 @@ const (
 	CapImport        Capability = "import"         // Importer: the agent converts another agent's sessions itself
 	CapPreview       Capability = "preview"        // Previewer: the end of a conversation, for the app
 	CapRename        Capability = "rename"         // Renamer: a new title in the agent's own data
+	CapGraph         Capability = "graph"          // GraphDiscoverer: discovers and reads/writes child sub-sessions and forks
 )
 
 // LiveDetector reports which sessions are open right now.
@@ -133,6 +134,7 @@ func Capabilities(m Module) []Capability {
 	_, preview := m.(Previewer)
 	_, rename := m.(Renamer)
 	_, cd := m.(DirChanger)
+	_, graph := m.(GraphDiscoverer)
 	_, clist := m.(CloudLister)
 	_, csend := m.(CloudSender)
 	_, cfetch := m.(CloudFetcher)
@@ -151,6 +153,7 @@ func Capabilities(m Module) []Capability {
 	add(preview, CapPreview)
 	add(rename, CapRename)
 	add(cd, CapChangeDir)
+	add(graph, CapGraph)
 	add(clist, CapCloudList)
 	add(csend, CapCloudSend)
 	add(cfetch, CapCloudFetch)

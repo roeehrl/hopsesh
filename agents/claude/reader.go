@@ -34,9 +34,14 @@ type chained struct {
 	CWD               string                 `json:"cwd"`
 	GitBranch         string                 `json:"gitBranch"`
 	Version           string                 `json:"version"`
-	SessionID         string                 `json:"sessionId"`
-	Origin            *struct{ Kind string } `json:"origin"`
-	Message           *struct {
+	SessionID string `json:"sessionId"`
+	Origin    *struct {
+		Kind     string `json:"kind"`
+		From     string `json:"from"`
+		Name     string `json:"name"`
+		Handback bool   `json:"handback"`
+	} `json:"origin"`
+	Message *struct {
 		Role    string          `json:"role"`
 		Model   string          `json:"model"`
 		Content json.RawMessage `json:"content"`
@@ -293,7 +298,7 @@ func sameAuthoredRecord(a, b chained) bool {
 	if a.Type != b.Type || a.IsMeta != b.IsMeta || a.IsCompactSummary != b.IsCompactSummary {
 		return false
 	}
-	if (a.Origin == nil) != (b.Origin == nil) || a.Origin != nil && a.Origin.Kind != b.Origin.Kind {
+	if (a.Origin == nil) != (b.Origin == nil) || a.Origin != nil && *a.Origin != *b.Origin {
 		return false
 	}
 	if a.Message == nil || b.Message == nil {
@@ -309,7 +314,28 @@ func nodes(r chained) []ir.Node {
 	}
 	ts := parseTime(r.Timestamp)
 	if r.Type == "user" && r.Origin != nil && r.Origin.Kind != "" && r.Origin.Kind != "human" {
-		return nil // task notifications, peer messages: not the user
+		if r.Origin.Kind == "peer" || r.Origin.Kind == "task-notification" {
+			text := contentText(r.Message.Content)
+			if text == "" {
+				return nil
+			}
+			kind := r.Origin.Kind
+			if kind == "peer" && r.Origin.Handback {
+				kind = "handback"
+			}
+			return []ir.Node{{
+				Kind:  ir.KindNotification,
+				Actor: ir.User,
+				Time:  ts,
+				Text:  text,
+				Peer: &ir.PeerMessage{
+					FromID:   r.Origin.From,
+					FromName: r.Origin.Name,
+					Kind:     kind,
+				},
+			}}
+		}
+		return nil // non-human non-notification origins: not the user
 	}
 	var s string
 	if json.Unmarshal(r.Message.Content, &s) == nil {
