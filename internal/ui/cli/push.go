@@ -56,6 +56,7 @@ Nothing changes until you confirm (or pass --yes). hopsesh undo <id> here undoes
 	f.Bool("dry-run", false, "show the plan and stop")
 	f.Bool("yes", false, "do not ask for confirmation")
 	f.Bool("json", false, "output JSON")
+	addTreeTransferFlags(f)
 	return cmd
 }
 

@@ -99,6 +99,8 @@ type Result struct {
 	// Hop is where a hop from one cloud to another stands (Fetch is its first leg's result,
 	// Handoff its second's).
 	Hop *HopResult `json:"hop,omitempty"`
+	// Graph describes all child/fork sessions and shared notes written during a session-tree transfer.
+	Graph *GraphResult `json:"graph,omitempty"`
 }
 
 // machinesOf reaches the two machines of a move by name, for the journal.

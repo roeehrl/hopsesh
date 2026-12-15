@@ -48,11 +48,11 @@ type Result struct {
 	Path string
 }
 
-// SubagentRun is an INVOKE_SUBAGENT step: the subagent's name, the prompt it was given
-// and the conversations it ran in (the step's conversation_id, then its results').
+// SubagentRun is an INVOKE_SUBAGENT step: the subagent's name, type/role, the prompt it was
+// given and the conversations it ran in (the step's conversation_id, then its results').
 type SubagentRun struct {
-	Name, Prompt  string
-	Conversations []string
+	Name, TypeName, Role, Prompt string
+	Conversations                []string
 }
 
 // ToolCall is a tool the model called.
@@ -121,6 +121,45 @@ func ReadStep(b []byte) (Step, error) {
 			add(stringOf(res, 1))
 		}
 		s.Subagent = run
+	}
+	if s.Type == StepGeneric && s.Subagent == nil {
+		if anyPayload := sub(sub(sub(m, 140), 2), 6); len(anyPayload) > 0 &&
+			strings.HasSuffix(stringOf(anyPayload, 1), "/exa.cortex.core.tools.InvokeSubagent") {
+			if f, ok := anyPayload.Last(2); ok {
+				if inv, err := Decode(f.Bytes()); err == nil {
+					run := &SubagentRun{}
+					add := func(cid string) {
+						if cid != "" && !slices.Contains(run.Conversations, cid) {
+							run.Conversations = append(run.Conversations, cid)
+						}
+					}
+					for _, spf := range inv.All(1) {
+						sp, _ := Decode(spf.Bytes())
+						if run.TypeName == "" {
+							run.TypeName = stringOf(sp, 1)
+						}
+						if run.Role == "" {
+							run.Role = stringOf(sp, 2)
+						}
+						if run.Prompt == "" {
+							run.Prompt = stringOf(sp, 3)
+						}
+					}
+					for _, rf := range inv.All(2) {
+						sr, _ := Decode(rf.Bytes())
+						add(stringOf(sr, 1))
+					}
+					if run.Role != "" {
+						run.Name = run.Role
+					} else {
+						run.Name = run.TypeName
+					}
+					if len(run.Conversations) > 0 || run.Prompt != "" || run.Name != "" {
+						s.Subagent = run
+					}
+				}
+			}
+		}
 	}
 	if pr, ok := m.Last(20); ok {
 		p, _ := Decode(pr.Bytes())
@@ -197,10 +236,14 @@ type Trajectory struct {
 	Workspaces []string
 	Branch     string // the first workspace's git branch
 	CreatedAt  time.Time
-	ParentID   string // parent_conversation_id: set for a subagent's conversation
-	RootID     string
-	ProjectID  string
-	Nesting    int // nesting_depth
+	ParentID        string // parent_conversation_id: set for a subagent's conversation
+	RootID          string
+	ProjectID       string
+	Nesting         int // nesting_depth
+	SubagentType    string
+	SubagentRole    string
+	SubagentPrompt  string
+	SubagentInherit bool
 }
 
 // ReadTrajectory reads a conversation's metadata after checking its format.
@@ -211,6 +254,12 @@ func ReadTrajectory(b []byte) (Trajectory, error) {
 	m, _ := Decode(b)
 	t := Trajectory{CreatedAt: timeOf(sub(m, 2)), ParentID: stringOf(m, 5), RootID: stringOf(m, 6),
 		ProjectID: stringOf(m, 18), Nesting: int(int32(uintOf(m, 17)))}
+	if sp := sub(m, 8); len(sp) > 0 {
+		t.SubagentType = stringOf(sp, 1)
+		t.SubagentRole = stringOf(sp, 2)
+		t.SubagentPrompt = stringOf(sp, 3)
+		t.SubagentInherit = uintOf(sp, 4) != 0
+	}
 	seen := map[string]bool{}
 	add := func(u string) {
 		if u != "" && !seen[u] {

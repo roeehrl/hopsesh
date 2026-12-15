@@ -176,6 +176,7 @@ func init() {
 		}),
 		spec("exa.cortex_pb.GenericStepResult", map[protowire.Number]FieldSpec{
 			1: f("result", String),
+			6: anyMsg("payload"),
 			7: f("full_output_uri", String),
 		}),
 		spec("exa.cortex_pb.CortexStepRunCommand", map[protowire.Number]FieldSpec{
@@ -259,6 +260,7 @@ func init() {
 			5:  f("parent_conversation_id", String),
 			6:  f("root_conversation_id", String),
 			7:  rep("workspace_uris", String),
+			8:  msg("subagent_spec", "exa.cortex_pb.SubagentSpec"),
 			15: rep("mendel_experiment_ids", Varint),
 			17: f("nesting_depth", Varint),
 			18: f("project_id", String),
@@ -271,6 +273,18 @@ func init() {
 			2: f("git_root_absolute_uri", String),
 			3: anyMsg("repository"),
 			4: f("branch_name", String),
+		}),
+		spec("exa.cortex_pb.SubagentSpec", map[protowire.Number]FieldSpec{
+			1:  f("type_name", String),
+			2:  f("role", String),
+			3:  f("initial_prompt", String),
+			4:  f("inherit", Varint),
+			5:  f("branch", String),
+			6:  f("workspace_uri", String),
+			9:  f("run_as_task", Varint),
+			10: f("share", String),
+			11: f("fork", Varint),
+			12: f("model_option", String),
 		}),
 		spec(GeneratorMessage, map[protowire.Number]FieldSpec{
 			1: msg("chat_model", "exa.cortex_pb.ChatModelMetadata"),

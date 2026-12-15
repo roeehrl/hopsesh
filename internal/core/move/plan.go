@@ -152,7 +152,16 @@ type Options struct {
 	// Limits is the history and resource policy for this operation (ir.Limits). Readers,
 	// writers and the archive see it through the operation's context.
 	Limits ir.Limits `json:"limits,omitempty"`
+
+	// Session tree transfer options.
+	WithChildren *bool    `json:"withChildren,omitempty"` // nil/true: include children; false (--root-only): root only
+	WithForks    bool     `json:"withForks,omitempty"`
+	SkipLive     bool     `json:"skipLive,omitempty"`
+	OnlyChildren []string `json:"onlyChildren,omitempty"`
 }
+
+// IncludeChildren reports whether sub-sessions and subagents travel with the root.
+func (o Options) IncludeChildren() bool { return o.WithChildren == nil || *o.WithChildren }
 
 // Via choices: the target agent's own importer, or hopsesh's conversion even when the
 // configuration prefers the importer.
@@ -231,6 +240,7 @@ type Plan struct {
 	Fetch          *FetchPlan    `json:"fetch,omitempty"`
 	Handoff        *HandoffPlan  `json:"handoff,omitempty"`
 	Hop            *HopPlan      `json:"hop,omitempty"`
+	Graph          *GraphPlan    `json:"graph,omitempty"`
 
 	ExpectedDestination    map[string]ir.Cursor `json:"expectedDestination,omitempty"`
 	ExpectedAbsent         []string             `json:"expectedAbsent,omitempty"`

@@ -48,6 +48,7 @@ var (
 	_ agent.SessionWatchProvider = (*Module)(nil)
 	_ agent.HostResumer          = (*Module)(nil)
 	_ agent.Reader               = (*Module)(nil)
+	_ agent.GraphWriter          = (*Module)(nil)
 )
 
 // VirtualSessions marks Antigravity's conversations as databases, each one's size a count

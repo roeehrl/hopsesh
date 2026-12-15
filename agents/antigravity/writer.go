@@ -174,12 +174,66 @@ func render(h agent.Host, req ir.WriteRequest, sid agent.SessionID, base time.Ti
 	w := &written{sid: sid, provenance: map[string]ir.Item{}}
 	conv := convFile{Header: convHeader{ID: string(sid), Store: storeDirs[0].name, UserVersion: convUserVersion}, Rows: map[string][][]any{}}
 	uri := fileURI(h, req.Header.CWD)
+	trajB := new(pb.Builder)
 	ws := new(pb.Builder).String(1, uri)
 	if req.Header.GitBranch != "" {
 		ws.String(4, req.Header.GitBranch)
 	}
-	traj := new(pb.Builder).Message(1, ws).Message(2, timestamp(created)).String(6, string(sid)).String(7, uri).String(18, defaultProject).Encode()
-	conv.Rows["trajectory_meta"] = [][]any{{derivedID(string(sid), "trajectory"), string(sid), int64(pb.TrajectoryCascade), int64(writtenSource)}}
+	trajB.Message(1, ws)
+	seenURIs := map[string]bool{uri: true}
+	var extraURIs []string
+	for _, ad := range req.AddedDirs {
+		if strings.TrimSpace(ad) == "" {
+			continue
+		}
+		au := fileURI(h, ad)
+		if !seenURIs[au] {
+			seenURIs[au] = true
+			extraURIs = append(extraURIs, au)
+			trajB.Message(1, new(pb.Builder).String(1, au))
+		}
+	}
+	trajB.Message(2, timestamp(created))
+	isChild := req.ParentID != "" && req.Edge != ir.EdgeFork
+	rootID := string(sid)
+	source := writtenSource
+	if isChild {
+		if req.RootID != "" {
+			rootID = req.RootID
+		} else {
+			rootID = req.ParentID
+		}
+		source = pb.TrajectorySubagent
+		depth := req.Depth
+		if depth < 1 {
+			depth = 1
+		}
+		conv.Header.Parent = req.ParentID
+		conv.Header.Root = rootID
+		typeName := firstNonEmptyStr(req.TypeName, "general")
+		role := firstNonEmptyStr(req.Role, req.Name, req.Header.Title, "worker")
+		subSpec := new(pb.Builder).String(1, typeName).String(2, role)
+		if req.Header.Title != "" {
+			subSpec.String(3, req.Header.Title)
+		}
+		if req.Edge == ir.EdgeSubagent {
+			subSpec.Varint(4, 1)
+		}
+		subSpec.String(6, uri)
+		trajB.String(5, req.ParentID).String(6, rootID).String(7, uri)
+		for _, eu := range extraURIs {
+			trajB.String(7, eu)
+		}
+		trajB.Message(8, subSpec).Varint(17, uint64(depth)).String(18, defaultProject)
+	} else {
+		trajB.String(6, rootID).String(7, uri)
+		for _, eu := range extraURIs {
+			trajB.String(7, eu)
+		}
+		trajB.String(18, defaultProject)
+	}
+	traj := trajB.Encode()
+	conv.Rows["trajectory_meta"] = [][]any{{derivedID(string(sid), "trajectory"), string(sid), int64(pb.TrajectoryCascade), int64(source)}}
 	conv.Rows["trajectory_metadata_blob"] = [][]any{{"main", traj}}
 	last := created
 	var idx int64

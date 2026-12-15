@@ -761,3 +761,26 @@ func TestSecretsInUnreadableField(t *testing.T) {
 		t.Errorf("%v, %d", err, n)
 	}
 }
+
+func TestRewriteSubagentDescriptorJSON(t *testing.T) {
+	src, m, in := fixture(t)
+	dst, tin := target(t)
+	srcSidecar := cliDir + "/brain/" + convMain + "/.system_generated/subagents/" + convChild + ".json"
+	src.Put(srcSidecar, []byte(`{"conversationId":"`+convChild+`","subagentDescriptor":{"typeName":"research","role":"Audit"},"state":"SUBAGENT_STATE_ALIVE","spawnStepIndex":2,"workspaceUris":["file://`+demoDir+`"]}`), time.Unix(t0, 0))
+
+	// Same-machine fork keeps both copies: child IDs and workspace paths must rewrite inside subagents/*.json.
+	const newID = "88888888-8888-4888-8888-888888888888"
+	newChild := derivedID(newID, convChild)
+	res := move(t, src, m, in, convMain, dst, tin, agent.Placement{Key: agent.SessionKey{Agent: id, Session: newID}, CWD: toDir})
+	dstRel := "antigravity-cli/brain/" + newID + "/.system_generated/subagents/" + newChild + ".json"
+	got, ok := res.staged[dstRel]
+	if !ok {
+		t.Fatalf("missing rewritten sidecar %s in %v", dstRel, keys(res.staged))
+	}
+	if !bytes.Contains(got, []byte(newChild)) || !bytes.Contains(got, []byte("file://"+toDir)) {
+		t.Fatalf("expected child id & workspace rewritten: %s", got)
+	}
+	if bytes.Contains(got, []byte(convChild)) || bytes.Contains(got, []byte(demoDir)) {
+		t.Fatalf("old id or dir remained in rewritten sidecar: %s", got)
+	}
+}

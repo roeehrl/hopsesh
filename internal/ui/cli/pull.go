@@ -58,6 +58,18 @@ func addPullFlags(cmd *cobra.Command) {
 	f.Bool("dry-run", false, "show the plan and stop")
 	f.Bool("yes", false, "do not ask for confirmation")
 	f.Bool("json", false, "output JSON")
+	addTreeTransferFlags(f)
+}
+
+func addTreeTransferFlags(f interface {
+	Bool(string, bool, string) *bool
+	StringSlice(string, []string, string) *[]string
+}) {
+	f.Bool("with-children", true, "include child sub-sessions, subagents, and teammates when moving or continuing")
+	f.Bool("root-only", false, "transfer only the root session without child sub-sessions or subagents")
+	f.Bool("with-forks", false, "include linked native and desktop user forks in a session tree transfer")
+	f.Bool("skip-live", false, "skip currently open child sub-sessions instead of blocking the transfer")
+	f.StringSlice("children", nil, "only include these child sub-sessions or forks (id, prefix, name, or title)")
 }
 
 func (r *run) pullOptions(cmd *cobra.Command) (move.Options, error) {
@@ -130,6 +142,25 @@ func (r *run) pullOptions(cmd *cobra.Command) (move.Options, error) {
 			return o, err
 		}
 		o.Note = strings.TrimSpace(string(b))
+	}
+	withChildren := true
+	if f.Lookup("with-children") != nil {
+		withChildren, _ = f.GetBool("with-children")
+	}
+	if f.Lookup("root-only") != nil {
+		if rootOnly, _ := f.GetBool("root-only"); rootOnly {
+			withChildren = false
+		}
+	}
+	o.WithChildren = &withChildren
+	if f.Lookup("with-forks") != nil {
+		o.WithForks, _ = f.GetBool("with-forks")
+	}
+	if f.Lookup("skip-live") != nil {
+		o.SkipLive, _ = f.GetBool("skip-live")
+	}
+	if f.Lookup("children") != nil {
+		o.OnlyChildren, _ = f.GetStringSlice("children")
 	}
 	return o, nil
 }
@@ -417,6 +448,23 @@ func (r *run) renderPlan(p *move.Plan) {
 		if n := p.NativeCopy; n != nil {
 			r.printf("  also      keeps the %s session there byte for byte, so going back to %s adds only the new work\n", n.Agent, n.Agent)
 		}
+		if g := p.Graph; g != nil {
+			r.printf("  tree      %d session(s) in graph", len(g.Nodes))
+			if len(g.SharedNotes) > 0 {
+				r.printf(" · %d shared note(s)", len(g.SharedNotes))
+			}
+			r.printf("\n")
+			for _, np := range g.Nodes {
+				if np.SourceID == g.RootID {
+					continue
+				}
+				state := np.Action
+				if np.Skipped {
+					state = "skipped: " + np.SkipReason
+				}
+				r.printf("            [%s] %s (%s → %s · %s · %s)\n", nonEmpty(string(np.Edge), "child"), nonEmpty(np.Title, nonEmpty(np.Name, string(np.SourceID))), shortID(np.SourceID), shortID(np.TargetID), np.TargetCWD, state)
+			}
+		}
 	} else {
 		r.printf("  files     %d (%s)\n", len(p.Files.Files), move.Human(p.Bytes))
 	}
@@ -554,6 +602,13 @@ func (r *run) renderResult(p *move.Plan, res *move.Result) {
 	}
 	if res.SyncNote != "" {
 		r.printf("  Code: %s.\n", res.SyncNote)
+	}
+	if res.Graph != nil {
+		r.printf("  Tree: %d session(s) written", len(res.Graph.Nodes))
+		if len(res.Graph.NotePaths) > 0 {
+			r.printf(", %d shared note(s)", len(res.Graph.NotePaths))
+		}
+		r.printf(".\n")
 	}
 	for _, w := range res.Warnings {
 		r.printf("  ! %s\n", w)

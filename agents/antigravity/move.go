@@ -472,7 +472,7 @@ func renameRel(rel string, ren map[string]string) string {
 	}
 	parts := strings.Split(rel, "/")
 	for i, p := range parts {
-		for _, suffix := range []string{"", ".jsonl", ".pbtxt", ".children"} {
+		for _, suffix := range []string{"", ".jsonl", ".pbtxt", ".json", ".children"} {
 			if old, ok := strings.CutSuffix(p, suffix); ok && ren[old] != "" {
 				parts[i] = ren[old] + suffix
 				break

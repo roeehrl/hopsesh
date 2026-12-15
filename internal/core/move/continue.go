@@ -172,6 +172,23 @@ func buildContinue(ctx context.Context, in Input, opt Options) (*Plan, error) {
 	if cp.AppendTo != nil && capacity.Existing > capacity.EffectiveWindow()*7/10 {
 		p.Warnings = append(p.Warnings, "The original is near its context limit. It may need the agent's own compaction before answering; complete conversation history remains preserved.")
 	}
+	if opt.Via != ViaImport && (opt.IncludeChildren() || opt.WithForks) {
+		if gd, ok := src.Module.(agent.GraphDiscoverer); ok {
+			if gr, okR := src.Module.(agent.GraphReader); okR {
+				gs, err := gd.DiscoverGraph(ctx, srcHost, src.Install, s, agent.GraphOptions{
+					IncludeChildren: opt.IncludeChildren(),
+					IncludeForks:    opt.WithForks,
+					OnlyChildren:    opt.OnlyChildren,
+				})
+				if err != nil {
+					return nil, fmt.Errorf("discovering session tree: %w", err)
+				}
+				if len(gs.Nodes) > 1 || len(gs.NotePaths) > 0 {
+					return buildGraphContinue(ctx, p, in, opt, srcHost, targetHost, gs, gr, &seg, fullNodes, capacity)
+				}
+			}
+		}
+	}
 	prof := writer.Profile(tgt.Install)
 	var redact func([]byte) ([]byte, int)
 	if opt.Redact {
@@ -657,6 +674,9 @@ func applyContinue(ctx context.Context, p *Plan, in Input, env Env) (*Result, er
 	h, err := tgt.Machine.For(ctx, tgt.Module.Spec(), tgt.Install, j)
 	if err != nil {
 		return res, err
+	}
+	if p.Graph != nil {
+		return applyGraphContinue(ctx, p, in, env, j, h, res, step)
 	}
 	if err := agent.CheckSpace(h.FS(), cp.Report.Archive, int64(len(cp.archive))); err != nil {
 		return nil, err

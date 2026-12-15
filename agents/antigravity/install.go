@@ -142,7 +142,7 @@ func renames(p agent.Placement, f agent.PlacedFile) map[string]string {
 	}
 	ren[string(p.SourceID)] = string(p.Key.Session)
 	for _, part := range strings.Split(f.From.Rel, "/") {
-		addRename(ren, p, strings.TrimSuffix(strings.TrimSuffix(part, ".jsonl"), ".pbtxt"))
+		addRename(ren, p, strings.TrimSuffix(strings.TrimSuffix(strings.TrimSuffix(part, ".jsonl"), ".pbtxt"), ".json"))
 	}
 	return ren
 }

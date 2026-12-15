@@ -197,10 +197,37 @@ func (pj projector) result(p *projection, st pb.Step, idx int64, add func(ir.Nod
 // conversation answered last.
 func (pj projector) subagent(p *projection, st pb.Step, idx int64, add func(ir.Node, string)) {
 	if st.Call == nil {
-		args, _ := json.Marshal(map[string]string{"SubagentName": st.Subagent.Name, "Prompt": st.Subagent.Prompt})
+		argsMap := map[string]string{
+			"SubagentName": st.Subagent.Name,
+			"Prompt":       st.Subagent.Prompt,
+		}
+		if st.Subagent.Role != "" {
+			argsMap["Role"] = st.Subagent.Role
+		}
+		if st.Subagent.TypeName != "" {
+			argsMap["TypeName"] = st.Subagent.TypeName
+		}
+		args, _ := json.Marshal(argsMap)
 		st.Call = &pb.ToolCall{ID: "step:" + strconv.FormatInt(idx, 10), Name: "invoke_subagent", Arguments: string(args)}
 	}
 	call := pj.callFor(p, st, idx, add)
+	for i := len(p.nodes) - 1; i >= 0; i-- {
+		if p.nodes[i].Kind == ir.KindToolCall && p.nodes[i].Tool != nil && p.nodes[i].Tool.CallID == call.CallID {
+			if p.nodes[i].Tool.Subagent == nil {
+				p.nodes[i].Tool.Subagent = &ir.Subagent{}
+			}
+			if len(st.Subagent.Conversations) > 0 && p.nodes[i].Tool.Subagent.ChildID == "" {
+				p.nodes[i].Tool.Subagent.ChildID = st.Subagent.Conversations[0]
+			}
+			if st.Subagent.TypeName != "" {
+				p.nodes[i].Tool.Subagent.TypeName = st.Subagent.TypeName
+			}
+			if st.Subagent.Role != "" {
+				p.nodes[i].Tool.Subagent.Role = st.Subagent.Role
+			}
+			break
+		}
+	}
 	var parts []string
 	failed := st.Status == stepError
 	for _, cid := range st.Subagent.Conversations {
@@ -288,7 +315,12 @@ func understand(c pb.ToolCall) *ir.ToolCall {
 		}
 	case ir.ToolSubagent:
 		if c.Name == "invoke_subagent" || c.Name == "browser_subagent" {
-			call.Subagent = &ir.Subagent{Description: get("SubagentName", "Name", "TaskName", "Description"), Prompt: get("Prompt", "Task", "Message")}
+			call.Subagent = &ir.Subagent{
+				Description: get("SubagentName", "Role", "Name", "TaskName", "Description"),
+				Role:        get("Role"),
+				TypeName:    get("TypeName"),
+				Prompt:      get("Prompt", "Task", "Message"),
+			}
 		}
 	}
 	return call
