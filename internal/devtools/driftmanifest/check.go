@@ -194,8 +194,16 @@ func checkTargets(ts []target, groups []string, external bool) []string {
 				bad(x, "schema %+v", s)
 			}
 		}
-		if external && (w.Tests != "" || x.Module != "") {
-			bad(x, "watch.tests and module are hopsesh's own (its Go tests and agent modules); leave them out")
+		if external && (w.Tests != "" || x.Module != "" || x.Installer != "" || len(w.Checks) > 0) {
+			bad(x, "watch.tests, watch.checks, installer and module are hopsesh's own (its Go tests, programs, scripts and agent modules); leave them out")
+		}
+		for _, argv := range w.Checks {
+			if len(argv) == 0 {
+				bad(x, "empty check argv")
+			}
+		}
+		if x.Installer != "" && x.Package != "" {
+			bad(x, "a target installs its CLI from npm (package) or with an installer, not both")
 		}
 	}
 	return errs

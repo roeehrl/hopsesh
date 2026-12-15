@@ -195,18 +195,24 @@ func (s remoteSQL) Batch(ctx context.Context, db string, stmts []agent.Statement
 		tier = tierPython3
 	}
 	var out []agent.Rows
-	err := s.read(ctx, db, func(uri string) error {
-		var err error
-		switch tier {
-		case tierSQLite3:
-			out, err = s.sqlite3(ctx, db, uri, stmts, texts)
-		case tierPython3:
-			out, err = s.python3(ctx, db, uri, stmts, texts)
-		default:
-			err = fmt.Errorf("%w: %s has neither sqlite3 nor python3 to read the database", agent.ErrUnsupported, s.m.Name)
+	with := func(tier string) func(uri string) error {
+		return func(uri string) error {
+			var err error
+			switch tier {
+			case tierSQLite3:
+				out, err = s.sqlite3(ctx, db, uri, stmts, texts)
+			case tierPython3:
+				out, err = s.python3(ctx, db, uri, stmts, texts)
+			default:
+				err = fmt.Errorf("%w: %s has neither sqlite3 nor python3 to read the database", agent.ErrUnsupported, s.m.Name)
+			}
+			return err
 		}
-		return err
-	})
+	}
+	err := s.read(ctx, db, with(tier))
+	if errors.Is(err, errClosedWAL) && tier == tierSQLite3 && python {
+		err = s.read(ctx, db, with(tierPython3))
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -243,19 +249,26 @@ func (s remoteSQL) Columns(ctx context.Context, db, table string) ([]string, err
 	texts := []string{"SELECT name FROM pragma_table_info(" + lit + ") ORDER BY cid"}
 	stmts := []agent.Statement{{}}
 	var out []agent.Rows
-	err = s.read(ctx, db, func(uri string) error {
-		var err error
-		switch tier, _ := s.m.sqlTierOf(); tier {
-		case tierSQLite3:
-			out, err = s.columnsSQLite3(ctx, db, uri, texts[0])
-		case tierPython3:
-			// pragma_table_info is SQLite's own: read past the module's table list.
-			out, err = remoteSQL{m: s.m}.python3(ctx, db, uri, stmts, texts)
-		default:
-			err = fmt.Errorf("%w: %s has neither sqlite3 nor python3 to read the database", agent.ErrUnsupported, s.m.Name)
+	with := func(tier string) func(uri string) error {
+		return func(uri string) error {
+			var err error
+			switch tier {
+			case tierSQLite3:
+				out, err = s.columnsSQLite3(ctx, db, uri, texts[0])
+			case tierPython3:
+				// pragma_table_info is SQLite's own: read past the module's table list.
+				out, err = remoteSQL{m: s.m}.python3(ctx, db, uri, stmts, texts)
+			default:
+				err = fmt.Errorf("%w: %s has neither sqlite3 nor python3 to read the database", agent.ErrUnsupported, s.m.Name)
+			}
+			return err
 		}
-		return err
-	})
+	}
+	tier, python := s.m.sqlTierOf()
+	err = s.read(ctx, db, with(tier))
+	if errors.Is(err, errClosedWAL) && tier == tierSQLite3 && python {
+		err = s.read(ctx, db, with(tierPython3))
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -266,13 +279,18 @@ func (s remoteSQL) Columns(ctx context.Context, db, table string) ([]string, err
 	return cols, nil
 }
 
+// errClosedWAL is a WAL database no program has open (no -shm file) that a tool could not
+// open read only. macOS's own sqlite3 shell (3.54) is one that cannot, where python3's
+// SQLite can: a read the shell failed so is tried again with python3 when it is there.
+var errClosedWAL = errors.New("a closed WAL database")
+
 // read runs a read with the database's URI, read only (never immutable, as locally), again
 // while it is busy. A database SQLite cannot open is looked at over SFTP to say why: its
 // file missing is no database of the agent's there (ErrNotInstalled, never a missing
 // session); a WAL database with no -shm file is one no program has open, which SQLite
-// opens read only only where it may make that file, and the tools there may not: the
-// module then reads with its agent's own program (ErrUnsupported), as on a machine
-// without them.
+// opens read only only where it may make that file, and the tools there may not
+// (errClosedWAL): failing python3 too, the module then reads with its agent's own program
+// (ErrUnsupported), as on a machine without them.
 func (s remoteSQL) read(ctx context.Context, db string, run func(uri string) error) error {
 	// A remote database path is always a POSIX one (Windows has no reader).
 	uri := "file:" + uriPath(db, false) + "?mode=ro"
@@ -288,7 +306,7 @@ func (s remoteSQL) read(ctx context.Context, db string, run func(uri string) err
 		return noDatabase(db)
 	}
 	if _, e := fsys.Stat(db + "-shm"); errors.Is(e, fs.ErrNotExist) {
-		return fmt.Errorf("%w: no program has %s open, and SQLite on %s cannot read it read only then (%v)", agent.ErrUnsupported, db, s.m.Name, err)
+		return fmt.Errorf("%w: %w: no program has %s open, and SQLite on %s cannot read it read only then (%v)", agent.ErrUnsupported, errClosedWAL, db, s.m.Name, err)
 	}
 	return err
 }

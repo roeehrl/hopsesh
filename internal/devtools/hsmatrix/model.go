@@ -14,7 +14,7 @@ import (
 type Row struct {
 	N       int    `json:"n"`
 	Op      string `json:"op"`      // what hopsesh does
-	From    string `json:"from"`    // the source session's agent: claude | codex | opencode
+	From    string `json:"from"`    // the source session's agent: claude | codex | opencode | antigravity
 	To      string `json:"to"`      // the agent it ends up in
 	Content string `json:"content"` // the conversation's language, or large
 	Repo    string `json:"repo"`    // the source checkout's state
@@ -36,7 +36,10 @@ var dims = []struct {
 }{
 	{"op", []string{"move", "continue", "bounded", "push", "roundtrip", "quiet-roundtrip", "new-session", "conflict", "undo-used", "skill", "fetch", "handoff", "cloud-roundtrip", "cloud-hop"}},
 	{"agents", []string{"claude>claude", "codex>codex", "claude>codex", "codex>claude",
-		"opencode>opencode", "claude>opencode", "opencode>claude", "codex>opencode", "opencode>codex"}},
+		"opencode>opencode", "claude>opencode", "opencode>claude", "codex>opencode", "opencode>codex",
+		// OpenCode ↔ Antigravity is left to the e2e tests (TestContinueCodexAndOpenCodeInAntigravity,
+		// TestContinueAntigravityInOthers), to keep the pull-request rows few.
+		"antigravity>antigravity", "claude>antigravity", "antigravity>claude", "codex>antigravity", "antigravity>codex"}},
 	{"content", []string{"ascii", "zh", "ja", "ar", "el", "large"}},
 	{"repo", []string{"clean", "unpushed", "uncommitted", "worktree", "none"}},
 	{"naming", []string{"address", "alias"}},
@@ -44,8 +47,8 @@ var dims = []struct {
 }
 
 // only, when set, limits the rows to sessions of these agents (-agents): pull requests
-// leave OpenCode out of the longest runs (two systems in one job), the nightly runs and
-// the mesh take all three.
+// leave OpenCode and Antigravity out of the longest runs (two systems in one job), the
+// nightly runs and the mesh take all four.
 var only map[string]bool
 
 // setAgents takes the -agents flag: a comma-separated list, or "" for every agent.
@@ -54,12 +57,12 @@ func setAgents(list string) error {
 	if strings.TrimSpace(list) == "" {
 		return nil
 	}
-	known := map[string]bool{"claude": true, "codex": true, "opencode": true}
+	known := map[string]bool{"claude": true, "codex": true, "opencode": true, "antigravity": true}
 	only = map[string]bool{}
 	for _, a := range strings.Split(list, ",") {
 		a = strings.TrimSpace(a)
 		if !known[a] {
-			return fmt.Errorf("-agents: unknown agent %q (claude, codex, opencode)", a)
+			return fmt.Errorf("-agents: unknown agent %q (claude, codex, opencode, antigravity)", a)
 		}
 		only[a] = true
 	}
@@ -79,6 +82,9 @@ func valid(v []string) bool {
 	}
 	if cloudOp(op) && (from == "opencode" || to == "opencode") {
 		return false // OpenCode's cloud legs are e2e tests (TestBringCloudWorkIntoOpenCode, the cloud hand-offs)
+	}
+	if cloudOp(op) && (from == "antigravity" || to == "antigravity") {
+		return false // Antigravity's cloud leg (a hand-off through IR) is an e2e test (TestHandoffFromAntigravity); it has no cloud of its own (D11)
 	}
 	if op == "cloud-hop" {
 		// A cloud session goes on to the other vendor's cloud through this machine: Claude

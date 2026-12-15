@@ -20,7 +20,7 @@ UHOME=$(th_home "$U")
 sudo mkdir -p /usr/local/bin
 sudo install -m 0755 "$BIN/hopsesh" /usr/local/bin/hopsesh
 sudo install -m 0755 "$BIN/hsmatrix" /usr/local/bin/hsmatrix
-for a in claude codex opencode; do sudo install -m 0755 "$BIN/fakeagent" "/usr/local/bin/$a"; done
+for a in claude codex opencode agy; do sudo install -m 0755 "$BIN/fakeagent" "/usr/local/bin/$a"; done
 mkdir -p ~/.ssh && chmod 700 ~/.ssh
 [ -f ~/.ssh/id_ed25519 ] || ssh-keygen -q -t ed25519 -N '' -f ~/.ssh/id_ed25519
 sudo -u "$U" -H sh -c 'umask 077; mkdir -p ~/.ssh; touch ~/.ssh/authorized_keys'
@@ -42,6 +42,7 @@ G sudo sh -c '
   install -m 755 /tmp/fakeagent /usr/local/bin/claude
   install -m 755 /tmp/fakeagent /usr/local/bin/codex
   install -m 755 /tmp/fakeagent /usr/local/bin/opencode
+  install -m 755 /tmp/fakeagent /usr/local/bin/agy
   install -d -o hsremote -m 700 /home/hsremote/.ssh
   install -o hsremote -m 600 /tmp/mac.pub /home/hsremote/.ssh/authorized_keys
   su hsremote -c "ssh-keygen -q -t ed25519 -N \"\" -f /home/hsremote/.ssh/id_ed25519"'

@@ -135,6 +135,8 @@ func TestCheckRefuses(t *testing.T) {
 			`"tested": "1.2.0", "baseline": "1.2.0", "floors": [{"version": "1.3.0", "gates": "x", "source": "x.go"}]`, 1) + `]}`, "below 1.3.0"},
 		"floor methods": {`{"project": {"name": "p", "about": "a", "cite": "c"}, "targets": [` + strings.Replace(good, `"tested": ""`,
 			`"tested": "", "floors": [{"version": "1.3.0", "gates": "x", "source": "x.go", "methods": ["m/x"]}]`, 1) + `]}`, "does not run"},
+		"installer": {`{"project": {"name": "p", "about": "a", "cite": "c"}, "targets": [` + strings.Replace(good, `"tested": ""`, `"tested": "", "installer": "x.sh"`, 1) + `]}`, "hopsesh's own"},
+		"checks":    {`{"project": {"name": "p", "about": "a", "cite": "c"}, "targets": [` + strings.Replace(good, `"grep": "x"`, `"grep": "x", "checks": [["go", "run", "./x"]]`, 1) + `]}`, "hopsesh's own"},
 		"format": {`{"project": {"name": "p", "about": "a", "cite": "c"}, "targets": [` + strings.Replace(good, `"grep": "x"`,
 			`"grep": "x", "formats": [{"id": "fa", "what": "w", "fields": ["a"], "readers": ["r.go"]}, {"id": "fa", "what": "w", "fields": ["b"], "readers": ["r.go"]}]`, 1) + `]}`, "needs a unique id"},
 	} {

@@ -68,8 +68,8 @@ go run "github.com/roeehrl/hopsesh/internal/devtools/driftmanifest@$sha" check m
 
 (or from a hopsesh checkout: `go run ./internal/devtools/driftmanifest check
 ci/drift/manifest.schema.json <your manifest>`). The probe runs the same check first and
-stops on an invalid manifest. `module` and `watch.tests` are hopsesh's
-own and are refused in another repository's manifest.
+stops on an invalid manifest. `module`, `installer`, `watch.tests` and `watch.checks` are
+hopsesh's own and are refused in another repository's manifest.
 
 **The focus files** (`ci/drift/focus/<group>.md`): one per review group, a paragraph or two
 on what that review should pay attention to (the formats and flags your code depends on,
@@ -283,6 +283,46 @@ database and changes its schema in bursts, so its target watches more than help 
 - **Isolation.** The probe runs every CLI with OpenCode's data, state, cache and config
   folders in its scratch home and OpenCode's auto-update off, so no probe reads or writes a
   real OpenCode database or starts a service.
+
+### Antigravity
+
+Google's Antigravity CLI (`antigravity`, latest from `antigravity.google/api/releases.json`)
+is not on npm, and keeps its conversations as SQLite databases of protobuf steps, of which
+hopsesh keeps a partial schema (`agents/antigravity/pb`). Its target:
+
+- **Installer.** `installer: scripts/install-agy.sh` stands in for an npm package. The script
+  does what Google's own installer does, without its last step (`agy install`, which edits
+  shell profiles) and with no sign-in: it reads the platform's manifest from Google's release
+  server (version, URL, SHA-512), downloads the build from Google's public bucket and checks
+  its SHA-512. A version the script pins (1.5.30) is checked against the hashes recorded in
+  the script instead, so the probe installs both the latest and, when pinned, the baseline.
+  Its log is `installers/antigravity-<version>.log`.
+- **Help** (`agy --help`, `agy conversations --help`, `agy conversations list --help`) and
+  the flags hopsesh runs (`-r`, `--conversation`, `--resume`, `-p`, `--add-dir`,
+  `conversations list`, `--limit`, `--sort`). `--gemini_dir`, which the tests pass on every
+  call, is hidden from the help and is not listed.
+- **Real-agent tests** (`TestRealAgyMatchesStandIn`): the stand-in agy and the latest agy,
+  each in a home and gemini folder of its own, answer `--version` and `conversations list`
+  alike. No turn, no sign-in.
+- **Checks** (`watch.checks`): `go run ./internal/devtools/agydrift -agy {bin}/agy
+  -snapshots {snapshots}`. agydrift reads the Go protobuf descriptors embedded in the agy
+  binary, in memory (nothing is written but its report), and checks every message, field
+  number, wire kind and enum value hopsesh's partial schema relies on, then the databases'
+  tables and columns against the binary's `CREATE TABLE` statements and gorm column tags,
+  with the testdata schema (`agents/antigravity/testdata/<version>/*.sql`) as what hopsesh
+  expects. A conversation's `user_version` is not in the binary's data and is not checked
+  there (hopsesh's format gate refuses another one). Exit 0 is a match, 1 a mismatch, whose
+  report goes into `probe.md`; anything else is no check. Its two snapshots (`agy-schema.tsv`,
+  `agy-db.tsv`) are diffed against last week's like the tests' are. `-show NAME` prints a
+  message's fields or an enum's values, to name a new field.
+- **Formats** `antigravity-conversation`, `antigravity-steps`, `antigravity-enums`; the
+  desktop app's bundle, processes and URL scheme (`antigravity-desktop-link`: its links open
+  the home with a prompt, a plugin page or a sign-in's return; none opens a conversation).
+
+The nightly job installs the latest agy the same way on Linux and macOS and runs the
+tests and agydrift each night; its model-turn checks (`TestRealAgyResumes*`: a moved
+conversation resumes in its new folder, one hopsesh wrote answers from its history) run only
+with the repository secret `AGY_GEMINI_API_KEY`, which agy bills instead of signing in.
 
 ### Movement and return coverage
 

@@ -49,6 +49,7 @@ install -m 755 '$(WslPath "$LinuxBin\hsmatrix")' /usr/local/bin/hsmatrix
 install -m 755 '$(WslPath "$LinuxBin\fakeagent")' /usr/local/bin/claude
 install -m 755 '$(WslPath "$LinuxBin\fakeagent")' /usr/local/bin/codex
 install -m 755 '$(WslPath "$LinuxBin\fakeagent")' /usr/local/bin/opencode
+install -m 755 '$(WslPath "$LinuxBin\fakeagent")' /usr/local/bin/agy
 install -d -o hsremote -m 700 /home/hsremote/.ssh
 echo '$winPub' > /home/hsremote/.ssh/authorized_keys
 chown hsremote /home/hsremote/.ssh/authorized_keys; chmod 600 /home/hsremote/.ssh/authorized_keys

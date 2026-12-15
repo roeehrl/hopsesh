@@ -23,6 +23,8 @@
 #   real-agents-<id>.txt  hopsesh's real-agent tests against the latest CLI (go test -v)
 #   snapshots/<id>/  what those tests write for the review (OpenCode: its migration ids and
 #                   OpenAPI document), and *.diff against last week's
+#   checks/<id>-<n>.md  hopsesh's own checks against the latest CLI (agydrift for agy)
+#   installers/<id>-<version>.log  what an installer of hopsesh's (scripts/install-agy.sh) said
 # The engine is the hopsesh checkout this script is in; it can run from any folder. Needs
 # node, go, gh, git, jq and curl.
 #   DRIFT_MANIFEST=file   a manifest another repository wrote (ci/drift/manifest.schema.json);
@@ -101,6 +103,17 @@ install() {
   d=$SCRATCH/tools/$(slug "$1@$2")
   if [ ! -d "$d/bin" ]; then
     env -u GH_TOKEN npm install -g --silent --prefix "$d" "$1@$2" > /dev/null 2>&1 || return 1
+  fi
+  printf '%s\n' "$d"
+}
+
+# installed INSTALLER VERSION: a folder holding that version, installed once with one of
+# hopsesh's own installers (scripts/install-agy.sh), which never sees the token.
+installed() {
+  d=$SCRATCH/tools/$ID-$2
+  mkdir -p "$OUT/installers"
+  if [ ! -d "$d/bin" ]; then
+    env -u GH_TOKEN -u GITHUB_PATH -u GITHUB_ENV "$ENGINE/$1" "$2" "$d" > /dev/null 2> "$OUT/installers/$ID-$2.log" || { rm -rf "$d"; return 1; }
   fi
   printf '%s\n' "$d"
 }
@@ -205,12 +218,20 @@ while read -r T <&3; do
   OLD=
   NEW=
   HAVE_OLD=
+  INSTALLER=$(get '.installer // empty')
   if [ -n "$PKG" ] && installing; then
     pv=$LATEST
     [ "$(get .latest.from)" = npm ] || pv=$(npm view "$PKG" version 2> /dev/null)
     NEW=$(install "$PKG" "$pv") || say "- could not install $PKG@$pv"
     if [ -n "$FROM" ]; then
       if OLD=$(install "$PKG" "$FROM"); then HAVE_OLD=1; else say "- could not install $PKG@$FROM"; fi
+    fi
+  elif [ -n "$INSTALLER" ] && installing; then
+    # A CLI npm does not have (agy): hopsesh's own installer, the latest and, when the
+    # installer pins it, the baseline. The installer checks what it downloads.
+    NEW=$(installed "$INSTALLER" latest) || { NEW=; say "- could not install the latest with $INSTALLER (installers/$ID-latest.log)"; }
+    if [ -n "$FROM" ]; then
+      if OLD=$(installed "$INSTALLER" "$FROM"); then HAVE_OLD=1; else OLD=; say "- $INSTALLER has no $FROM to compare with; the help is compared with last week's"; fi
     fi
   fi
   VERSION_OUT=
@@ -391,23 +412,52 @@ while read -r T <&3; do
     say "" '```'
     grep -E '^ *--- (FAIL|SKIP)|^(FAIL|ok|panic)' "$OUT/real-agents-$ID.txt" | tail -n 25 >> "$SECTIONS"
     say '```'
-    # The tests' snapshots against last week's: a new migration or API change shows here.
-    if [ "$(count "$SN")" -gt 0 ]; then
-      diffs=0
-      for f in "$SN"/*; do
-        n=$(basename "$f")
-        case $n in *.diff) continue ;; esac
-        if [ -f "$BASE/snapshots/$ID/$n" ] && ! diff -u --label "$n, last week" --label "$n, this week" "$BASE/snapshots/$ID/$n" "$f" > "$SN/$n.diff"; then
-          diffs=$((diffs + 1))
-        else
-          rm -f "$SN/$n.diff"
-        fi
-        printf '%s\t%s\n' "$n" "$(sha "$f")" >> "$SN/sha256.tsv"
+  fi
+
+  # hopsesh's own checks against the latest CLI (agydrift: the partial schema and the
+  # databases against the binary's descriptors and schema). Exit 1 is a mismatch.
+  if [ "$(get '.watch.checks // [] | length')" -gt 0 ] && [ -n "$NEW" ]; then
+    SN=$OUT/snapshots/$ID
+    mkdir -p "$SN" "$OUT/checks"
+    get '.watch.checks[] | @sh' > "$SCRATCH/checks.txt"
+    n=0
+    while read -r argv <&4; do
+      n=$((n + 1))
+      eval "set -- $argv"
+      for a in "$@"; do
+        shift
+        a=$(printf '%s' "$a" | sed -e "s|{bin}|$NEW/bin|g" -e "s|{snapshots}|$SN|g")
+        set -- "$@" "$a"
       done
-      say "Snapshots from those tests: $(count "$SN") files, $diffs changed since last week (snapshots/$ID/*.diff, sha256.tsv)."
-    else
-      rmdir "$SN" 2> /dev/null
-    fi
+      f=$OUT/checks/$ID-$n.md
+      (cd "$ENGINE" && env -u GH_TOKEN "$@") > "$f" 2>&1
+      st=$?
+      case $st in
+        0) say "" "Check \`$*\` against $LATEST: matches (checks/$ID-$n.md)." ;;
+        1) say "" "**Check \`$*\` against $LATEST found a mismatch** (checks/$ID-$n.md):" "" && cat "$f" >> "$SECTIONS" ;;
+        *) say "" "- check \`$*\` could not run (exit $st; checks/$ID-$n.md): coverage is incomplete" ;;
+      esac
+    done 4< "$SCRATCH/checks.txt"
+  fi
+
+  # What the tests and checks wrote, against last week's: a new migration, API change or
+  # descriptor shows here.
+  SN=$OUT/snapshots/$ID
+  if [ -d "$SN" ] && [ "$(count "$SN")" -gt 0 ]; then
+    diffs=0
+    for f in "$SN"/*; do
+      n=$(basename "$f")
+      case $n in *.diff) continue ;; esac
+      if [ -f "$BASE/snapshots/$ID/$n" ] && ! diff -u --label "$n, last week" --label "$n, this week" "$BASE/snapshots/$ID/$n" "$f" > "$SN/$n.diff"; then
+        diffs=$((diffs + 1))
+      else
+        rm -f "$SN/$n.diff"
+      fi
+      printf '%s\t%s\n' "$n" "$(sha "$f")" >> "$SN/sha256.tsv"
+    done
+    say "Snapshots from those tests and checks: $(count "$SN") files, $diffs changed since last week (snapshots/$ID/*.diff, sha256.tsv)."
+  elif [ -d "$SN" ]; then
+    rmdir "$SN" 2> /dev/null
   fi
 
   # Docs: hashed, and diffed against last week's copy when they changed.

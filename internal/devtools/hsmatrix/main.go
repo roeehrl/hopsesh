@@ -43,7 +43,7 @@ func main() {
 		all := fl.Bool("all", false, "every combination, not pairwise")
 		strength := fl.Int("t", 2, "coverage: 2 = pairs, 3 = triples")
 		seedN := fl.Int64("seed", 1, "pairwise seed")
-		agents := fl.String("agents", os.Getenv("HSMATRIX_AGENTS"), "comma-separated agents whose sessions the rows use (default $HSMATRIX_AGENTS, else claude, codex and opencode)")
+		agents := fl.String("agents", os.Getenv("HSMATRIX_AGENTS"), "comma-separated agents whose sessions the rows use (default $HSMATRIX_AGENTS, else claude, codex, opencode and antigravity)")
 		_ = fl.Parse(os.Args[2:])
 		if err := setAgents(*agents); err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -77,7 +77,7 @@ func runMain(args []string) int {
 	seedN := fl.Int64("seed", 1, "pairwise seed")
 	only := fl.String("only", "", "comma-separated row numbers or ops to run")
 	shard := fl.String("shard", "", "k/n: run every n-th row starting at the k-th (1-based), to split a long run across jobs")
-	agents := fl.String("agents", os.Getenv("HSMATRIX_AGENTS"), "comma-separated agents whose sessions the rows use (default $HSMATRIX_AGENTS, else claude, codex and opencode)")
+	agents := fl.String("agents", os.Getenv("HSMATRIX_AGENTS"), "comma-separated agents whose sessions the rows use (default $HSMATRIX_AGENTS, else claude, codex, opencode and antigravity)")
 	_ = fl.Parse(args)
 	if err := setAgents(*agents); err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -141,16 +141,20 @@ func runMain(args []string) int {
 		"CLAUDE_CONFIG_DIR": filepath.Join(work, "claude"), "CODEX_HOME": filepath.Join(work, "codex"),
 		"HSMATRIX_BASE": filepath.Join(work, "repos"), "HOPSESH_MACHINE": "here", "HOPSESH_TAILSCALE": "off",
 	}
-	// This machine's home stays, so OpenCode's folders go into the work folder too.
+	// This machine's home stays, so OpenCode's folders and Antigravity's gemini folder go
+	// into the work folder too.
 	for k, v := range testkit.OpenCodeEnv(filepath.Join(work, "opencode")) {
 		env[k] = v
 	}
+	env["HOPSESH_ANTIGRAVITY_GEMINI_DIR"] = filepath.Join(work, "gemini")
 	testkit.Apply(env)
-	// The matrix runs only the stand-in agents: a real OpenCode first on PATH would run on
-	// this machine's data.
-	if _, err := standIn(); err != nil {
-		fmt.Fprintln(os.Stderr, "hsmatrix:", err)
-		return 2
+	// The matrix runs only the stand-in agents: a real OpenCode or agy first on PATH would
+	// run on this machine's data.
+	for _, check := range []func() (bool, error){standIn, agyStandIn} {
+		if _, err := check(); err != nil {
+			fmt.Fprintln(os.Stderr, "hsmatrix:", err)
+			return 2
+		}
 	}
 	for _, d := range []string{env["HOPSESH_CONFIG_DIR"], env["CLAUDE_CONFIG_DIR"], filepath.Join(env["CODEX_HOME"], "sessions"), env["HSMATRIX_BASE"]} {
 		_ = os.MkdirAll(d, 0o755)

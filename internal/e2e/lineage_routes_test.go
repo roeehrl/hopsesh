@@ -6,9 +6,11 @@ import (
 	"math/rand"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
+	"github.com/roeehrl/hopsesh/agents/antigravity"
 	"github.com/roeehrl/hopsesh/agents/claude"
 	"github.com/roeehrl/hopsesh/agents/codex"
 	"github.com/roeehrl/hopsesh/agents/opencode"
@@ -54,11 +56,15 @@ func runRoute(t *testing.T, route string, at map[byte]string, patterns ...string
 	root := t.TempDir()
 	start := at['A']
 	places := map[byte]location{}
-	mods := map[string]agent.Module{"claude": claude.New(), "codex": codex.New(), "opencode": opencode.New()}
+	mods := map[string]agent.Module{"claude": claude.New(), "codex": codex.New(), "opencode": opencode.New(), "antigravity": antigravity.New()}
 	installs := map[byte]map[string]agent.Install{}
-	withOC := false
+	withOC, withAgy := false, false
 	for _, c := range []byte(route) {
 		withOC = withOC || at[c] == "opencode"
+		withAgy = withAgy || at[c] == "antigravity"
+	}
+	if withAgy && runtime.GOOS == "windows" {
+		t.Skip("Antigravity's presence lock and folders are tested on POSIX (as in agymove_test.go)")
 	}
 	ocBin := ""
 	if withOC {
@@ -81,6 +87,9 @@ func runRoute(t *testing.T, route string, at map[byte]string, patterns ...string
 		installs[c] = map[string]agent.Install{"claude": l.in, "codex": ci}
 		if ocBin != "" {
 			installs[c]["opencode"] = ocInstall(l)
+		}
+		if withAgy {
+			installs[c]["antigravity"] = agyInstall(l)
 		}
 		if len(patterns) > 0 && patterns[0] == "accounts" {
 			places[c].m.Facts.Endpoint = strings.Repeat("e", 64)
@@ -119,8 +128,11 @@ func runRoute(t *testing.T, route string, at map[byte]string, patterns ...string
 		j, _ := journal.New(t.TempDir(), journal.KindContinue, "seed")
 		h, _ := places['A'].m.For(ctx, w.Spec(), installs['A'][start], j)
 		seeded := sid
-		if start == "opencode" {
+		switch start {
+		case "opencode":
 			seeded = "ses_e29a0000000eRouteSeed00000"
+		case "antigravity":
+			seeded = "a0a0a0a0-0000-4000-8000-0000000000aa" // agy's ids are UUIDs
 		}
 		_, err := w.(agent.Writer).Write(ctx, h, installs['A'][start], ir.WriteRequest{SessionID: seeded, Header: seg.Header, Mode: ir.WriteNew, Items: []ir.Item{{Node: "seed", Role: ir.RoleUser, Text: "ROUTE-SEED"}}})
 		if err != nil {
@@ -158,6 +170,8 @@ func runRoute(t *testing.T, route string, at map[byte]string, patterns ...string
 				appendTurn(t, current.Path, sentinel)
 			case "opencode":
 				ocTurn(t, src, current.Key.Session, sentinel, "reply to "+fmt.Sprint(i))
+			case "antigravity":
+				agyTurn(t, src, string(current.Key.Session), sentinel, "reply to "+fmt.Sprint(i))
 			default:
 				appendCodexTurn(t, current.Path, sentinel, "reply to "+fmt.Sprint(i))
 			}
@@ -343,7 +357,8 @@ func routeText(t *testing.T, l location, m agent.Module, in agent.Install, s age
 }
 
 // rollsOver reports whether a return into the agent's existing copy continues it in a
-// new session instead (OpenCode cannot add to a session: decision D4).
+// new session instead (OpenCode cannot add to a session: decision D4; neither does
+// hopsesh add to an Antigravity conversation in this round).
 func rollsOver(m agent.Module) bool {
 	w, ok := m.(agent.Writer)
 	return ok && !w.Profile(agent.Install{}).PortableAppend && agent.IsVirtual(m)
@@ -416,13 +431,15 @@ func TestContextPressureRoutes(t *testing.T) {
 	}
 }
 
-// Routes through Claude Code, Codex and OpenCode: every ordered pair of agents with
-// OpenCode on one side alternates (ABABA), each triangle goes round (ABCA), and two longer
-// routes come back through both other stops. The nightly run takes every assignment of
-// agents to the stops. OpenCode is the stand-in 2.3.0 (not on Windows: it runs as a link
-// to the test binary).
+// Routes through Claude Code, Codex, OpenCode and Antigravity, three agents at most in
+// one route. For each of OpenCode and Antigravity: every ordered pair of agents with it on
+// one side alternates (ABABA), triangles with it go round (ABCA: every one for OpenCode
+// among the first three agents, three for Antigravity), and two longer routes come back
+// through both other stops. The nightly run takes every assignment of the four agents to
+// the stops. OpenCode is the stand-in 2.3.0 (not on Windows: it runs as a link to the test
+// binary); Antigravity's conversations are agy 1.5.30's (fakeagy), on POSIX only.
 func TestLineageRoutesThreeAgents(t *testing.T) {
-	agents := []string{"claude", "codex", "opencode"}
+	agents := []string{"claude", "codex", "opencode", "antigravity"}
 	type routeCase struct {
 		route   string
 		a, b, c string
@@ -442,12 +459,13 @@ func TestLineageRoutesThreeAgents(t *testing.T) {
 			}
 		}
 	} else {
-		for _, a := range agents {
-			for _, b := range agents {
+		three := agents[:3]
+		for _, a := range three {
+			for _, b := range three {
 				if a == "opencode" || b == "opencode" {
 					cases = append(cases, routeCase{"ABABA", a, b, "claude"})
 				}
-				for _, c := range agents {
+				for _, c := range three {
 					if a != b && b != c && a != c && (a == "opencode" || b == "opencode" || c == "opencode") {
 						cases = append(cases, routeCase{"ABCA", a, b, c})
 					}
@@ -455,6 +473,15 @@ func TestLineageRoutesThreeAgents(t *testing.T) {
 			}
 		}
 		cases = append(cases, routeCase{"ABCBCAB", "opencode", "claude", "codex"}, routeCase{"ABCBCAB", "claude", "opencode", "codex"})
+		for _, other := range agents {
+			cases = append(cases, routeCase{"ABABA", "antigravity", other, "claude"})
+			if other != "antigravity" {
+				cases = append(cases, routeCase{"ABABA", other, "antigravity", "claude"})
+			}
+		}
+		cases = append(cases,
+			routeCase{"ABCA", "antigravity", "claude", "codex"}, routeCase{"ABCA", "claude", "antigravity", "opencode"}, routeCase{"ABCA", "codex", "opencode", "antigravity"},
+			routeCase{"ABCBCAB", "antigravity", "claude", "codex"}, routeCase{"ABCBCAB", "claude", "antigravity", "opencode"})
 	}
 	for _, c := range cases {
 		name := c.route + "/" + c.a + "-" + c.b

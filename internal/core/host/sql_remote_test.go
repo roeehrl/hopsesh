@@ -338,6 +338,43 @@ func openWAL(t *testing.T, db string) func() {
 	return done
 }
 
+// macOS's own sqlite3 shell cannot open a WAL database no program has open (no -shm file)
+// read only, where python3's SQLite can: the read is tried again with python3, and without
+// python3 it is still unsupported (the module's own fallback).
+func TestRemoteSQLClosedWALRetriesWithPython(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	db := filepath.Join(dir, "conv.db")
+	if err := os.WriteFile(db, []byte("SQLite format 3\x00"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reply := func(argv []string) agent.Result {
+		if len(argv) > 5 && argv[5] == "python3" {
+			return agent.Result{Stdout: []byte(`{"results":[{"columns":["id"],"rows":[["c1"]]}]}`)}
+		}
+		return agent.Result{Stderr: []byte("Error: unable to open database file (14)"), Code: 1}
+	}
+	for _, c := range []struct {
+		probe  string
+		python int
+		ok     bool
+	}{
+		{"sqlite3 3.54.0 2026-04-09 x\nsqlite3-blobs yes\npython3 3.12.1\n", 1, true},
+		{"sqlite3 3.54.0 2026-04-09 x\nsqlite3-blobs yes\n", 0, false},
+	} {
+		f := &fakeTools{probe: c.probe, reply: reply}
+		m := &Machine{Name: "mac", Facts: Facts{OS: "darwin", Home: "/home/u"}, sqlExec: f, fs: localFS{}}
+		r := m.SQL().(agent.SQLTableLimiter).Only([]string{"conv"}, nil)
+		got, err := r.Query(ctx, db, "SELECT id FROM conv")
+		if c.ok && (err != nil || got.Rows[0].String("id") != "c1") || !c.ok && !errors.Is(err, agent.ErrUnsupported) {
+			t.Fatalf("%q: %+v %v", c.probe, got, err)
+		}
+		if f.ran("python3") != c.python || f.ran("sqlite3") != 1 {
+			t.Fatalf("%q: calls %v", c.probe, f.calls)
+		}
+	}
+}
+
 // A reader refuses output over its cap before decoding it, on both tiers.
 func TestRemoteSQLOutputCap(t *testing.T) {
 	big := []byte(strings.Repeat("x", 4<<20))

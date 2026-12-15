@@ -13,7 +13,7 @@ go build -o "$BIN/hsmatrix" ./internal/devtools/hsmatrix
 go build -o "$BIN/fakeagent" ./internal/devtools/fakeagent
 for p in hopsesh hsmatrix; do cp "$BIN/$p" "$THERE/bin/$p"; done
 # The stand-in agents on both sides' PATH, first: a real agent installed here never runs.
-for a in claude codex opencode; do cp "$BIN/fakeagent" "$BIN/$a"; cp "$BIN/fakeagent" "$THERE/bin/$a"; done
+for a in claude codex opencode agy; do cp "$BIN/fakeagent" "$BIN/$a"; cp "$BIN/fakeagent" "$THERE/bin/$a"; done
 SFTP=$(for p in /usr/libexec/sftp-server /usr/lib/openssh/sftp-server /usr/lib/ssh/sftp-server; do [ -x "$p" ] && echo "$p" && break; done)
 [ -n "$SFTP" ] || { echo "no sftp-server found" >&2; exit 1; }
 

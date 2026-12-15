@@ -21,7 +21,7 @@ Each has a recommendation.
 
 | # | Decision | Recommendation |
 |---|---|---|
-| D1 | **Surfaces.** The CLI (`~/.gemini/antigravity-cli/`) and the desktop app (`~/.gemini/antigravity/`) keep separate conversation stores in the same format, and neither shows the other's conversations. `agy`'s own import from the app *moves* a conversation and deletes the source. Should hopsesh treat them as one agent with two stores, and resume app conversations in the app? | One agent, `antigravity`, listing both stores with a Kind per surface. Resume CLI conversations with `agy -r <id>`. Resume app conversations in the app if an `antigravity://` link that opens a conversation is confirmed in the sandbox; otherwise "Open Antigravity" plus the conversation's title. Never use `agy`'s import, because it deletes the source. |
+| D1 | **Surfaces.** The CLI (`~/.gemini/antigravity-cli/`) and the desktop app (`~/.gemini/antigravity/`) keep separate conversation stores in the same format, and neither shows the other's conversations. `agy`'s own import from the app *moves* a conversation and deletes the source. Should hopsesh treat them as one agent with two stores, and resume app conversations in the app? | One agent, `antigravity`, listing both stores with a Kind per surface. Resume CLI conversations with `agy -r <id>`. Resume app conversations in the app if an `antigravity://` link that opens a conversation is confirmed in the sandbox; otherwise "Open Antigravity" plus the conversation's title. Never use `agy`'s import, because it deletes the source. **As built (PR 7):** the app 2.40 has no link that opens a conversation (V9), so an app conversation says to open it there. |
 | D2 | **Schema.** The steps are protobuf blobs. `agy` embeds Google's 410 `.proto` descriptors, which give every field name. Shipping those descriptors (extracted from a proprietary binary) in hopsesh is a licensing risk. Instead, hopsesh can carry its own partial schema: the field numbers it reads and rewrites, with every other byte kept as is. | hopsesh's own partial schema (`protowire`, about 60 fields), unknown fields preserved byte for byte. The extracted descriptors are used only by a developer tool that checks the partial schema against each new `agy` release (the drift check). They are never committed. |
 | D3 | **Writing conversation files.** Antigravity has no import or export command or API. A move or a continue-into-Antigravity can only work by writing files into the target's store: a new `conversations/<id>.db`, `brain/<id>/` and `annotations/<id>.pbtxt`. The summaries index (`conversation_summaries.db`) is a cache that `agy` rebuilds from the `.db` files at startup. | Write only new files for a conversation id that is not on the target. Refuse when that id's presence lock is held. Never write `conversation_summaries.db`, `jetbox_summaries_proto.pb`, `history.jsonl` or `cache/last_conversations.json`. Accept that the title shows as "(untitled)" until `agy` rebuilds its index, unless the sandbox shows that an annotation title or a rebuild fixes it (§7, V3). |
 | D4 | **Continue from Claude Code, Codex or OpenCode into Antigravity.** Gemini models need a thought signature on every function call in the history. hopsesh cannot produce one, so a converted history cannot contain native tool calls. | Write a new Antigravity conversation in which earlier tool calls and their results become text in the assistant's turns. This is the same loss Codex already has for foreign tool calls. This ships only if the sandbox shows that `agy -r` resumes such a conversation and the model answers (V5). Otherwise fall back to a new conversation seeded with hopsesh's transfer document (`agy -i "<prompt>"`, the document in the conversation's `brain/` folder). |
@@ -29,7 +29,7 @@ Each has a recommendation.
 | D6 | **Accounts and profiles.** Sign-in lives in the macOS keychain (go-keyring), per macOS user, not per data folder. A second data folder (`agy --gemini_dir`) may therefore share the sign-in (UNVERIFIED). | Ship one account, with no profiles, in this round. Add profiles in an optional PR 9 only if the sandbox shows that a second `--gemini_dir` keeps its own sign-in (V7). The account probe reports only "signed in" or "not signed in", from `agy usage` if it prints no secrets (V8), else not at all. |
 | D7 | **Protection hooks.** Antigravity reads hooks from `~/.gemini/config/hooks.json`, a map from a hook-set name to its events, shared by the CLI and the app. The other option is a plugin under `~/.gemini/config/plugins/hopsesh/`, which needs `config.json`'s `plugins.hopsesh.enabled` set. | One `"hopsesh"` entry in `hooks.json`. hopsesh adds, updates and removes only that key and leaves the others as they are, as it does with Claude's `settings.json`. User hooks fail open, so hopsesh's hook blocks by printing `{"decision":"deny"}` and exiting 0. It also returns `allow` for the user's hopsesh allow-rules. |
 | D8 | **Test fixtures.** Most fixtures can be built by hopsesh's own encoder. Checking that `agy` really resumes a written conversation needs real `agy` runs in a sandbox (`--gemini_dir` in the scratchpad), and each run is a model turn on your Google account (a few short prompts, under 20 turns in total). An app-conversation sample needs one turn in the desktop app. | Yes to sandbox `agy` runs with short prompts. For the app sample, you run one short turn in the app and hopsesh copies the files into the scratchpad. No real conversation of yours is committed; committed fixtures are synthesized or scrubbed sandbox ones. |
-| D9 | **Version range.** The format changes between releases: `step_format`, a legacy `.pb` store, a "DB trajectory V2" switch, and new step types (the changelog notes "unknown step type" errors when older conversations are resumed). | **Decided:** `agy` 1.5 and later, and the app 2.40 and later, with no upper bound. Older versions are "unsupported". Newer versions are not refused by number; the format itself is gated instead: a conversation DB `user_version` other than 1, a `step_format` other than 0, or a field that the partial schema knows changing type makes that conversation read-only, with an "unsupported format" note, never moved or written. CI's drift check installs the latest `agy` and runs the format and resume checks against it, so a later release that breaks hopsesh is caught there, before users report it (§6, PR 7). |
+| D9 | **Version range.** The format changes between releases: `step_format`, a legacy `.pb` store, a "DB trajectory V2" switch, and new step types (the changelog notes "unknown step type" errors when older conversations are resumed). | **Decided:** `agy` 1.5 and later, and the app 2.40 and later, with no upper bound. Older versions are "unsupported". Newer versions are not refused by number; the format itself is gated instead: a conversation DB `user_version` other than 1, a `step_format` other than 0, or a field that the partial schema knows changing type makes that conversation read-only, with an "unsupported format" note, never moved or written. CI's drift check installs the latest `agy` and runs the format and resume checks against it, so a later release that breaks hopsesh is caught there, before users report it (§6, PR 7). **As built (PR 7):** the weekly drift probe and the nightly job install the latest `agy` from Google's release server (SHA-512 checked, no sign-in) and run `agydrift` and the stand-in comparison; the nightly's turn checks need a Gemini API key secret. |
 | D10 | **Stability.** | Ship as `Experimental`. Move to `Stable` after two green weeks of the nightly real-agent job and a pass of the manual checklist (§7.4), as for OpenCode. |
 | D11 | **Antigravity's own cloud** (`agy --remote-agent`, remote projects). | Not in this round: no hand-off into it and no listing of remote agents. |
 
@@ -336,15 +336,22 @@ As built in PR 1 (`agents/antigravity/pb/rewrite.go`); moves use it from PR 3.
   - `internal/devtools/agydrift` extracts the descriptors from that `agy` binary, in memory only,
     and fails when a field number, wire type or enum value in the partial schema no longer
     matches, or when the conversation DB schema (tables, columns, `user_version`) changed.
-  - The stand-in `agy` is compared command by command with the real one (`--version`, `-r` on a
-    missing id, `conversations list` on a fixture store under a scratch `--gemini_dir`), as is
-    done for OpenCode's stand-in.
+  - The stand-in `agy` is compared command by command with the real one (`--version` and
+    `conversations list` on a fixture store under a scratch `--gemini_dir`; not `-r`, which can
+    start a turn), as is done for OpenCode's stand-in.
   - A format snapshot (`snapshots/antigravity/`) records what the latest release produced, so the
     review sees what changed.
   - A failure goes into the drift issue (label `upstream-drift`) with the version that broke.
   - The nightly real-agent job also runs the resume checks (V1, V4, V5) against the latest `agy`
-    when its Google sign-in secret is configured; without it, that part is skipped and says so.
-  - How `agy` is installed on a CI runner without signing in is an open item for PR 7.
+    when its secret is configured; without it, that part is skipped and says so. As built, the
+    secret is a Gemini API key (`AGY_GEMINI_API_KEY`), which agy's docs offer for CI: agy then
+    bills the key and never signs in.
+  - **Installing `agy` on a runner (answered in PR 7):** `scripts/install-agy.sh` does what
+    Google's installer (`antigravity.google/cli/install.sh`) does, without signing in and
+    without its last step (`agy install`, shell profiles): the platform's manifest from Google's
+    release server names the version, the build's URL in Google's public bucket and its
+    SHA-512, which the script checks. A pinned version (1.5.30) is checked against hashes
+    recorded in the script. Google publishes no signature.
 
 ---
 
@@ -384,7 +391,7 @@ gates the PR named.
 | V6 | The hopsesh hook entry is called with the documented input; `deny` blocks; `allow` skips the prompt. **Passed** (1.5.30, 4 runs in `-p`): the input is as documented (plus `rootConversationId`, `lastUserInput`, `modelName`, `artifactDirectoryPath`; `invocationNum` is sent as 0); no output is accepted silently; `deny` refused a `run_command` and the model saw the reason; the notice from `PreInvocation` reached the model on a resumed conversation (`SessionStart` does not run on `agy -r`). `allow` ran the command with no prompt, but in `-p` an undecided command also runs, so the prompt it skips was not seen. `ask` let the command run (agy's review allowed it); `force_ask` refused it in `-p`, so ask rules answer `force_ask` | PR 4 |
 | V7 | A second `--gemini_dir` keeps its own sign-in | PR 9 (optional) |
 | V8 | `agy usage` prints no secrets. **Passed:** four tab-separated lines (model group, limit, percent left, reset time), no account details; it is a real start, though (§2.3) | PR 2 |
-| V9 | An `antigravity://` link opens a given app conversation | PR 7 |
+| V9 | An `antigravity://` link opens a given app conversation. **Failed** (app 2.40.0, read from the bundle, no link opened): the app registers `antigravity` (`CFBundleURLSchemes`) and hands links to its window, which knows `antigravity://oauth-success` (a sign-in's return), `antigravity://open?prompt=…&project=…` (the home, with a prompt drafted; behind a feature flag), `antigravity://teleport/ai_studio?…` (an AI Studio import) and `antigravity://customizations/marketplaces/…`, `antigravity://plugin(s)/<id>` (plugin pages). Its conversation route (`/c/<id>`) is internal; no link reaches it. So app conversations say "open it there". **To check by the user:** with the app installed, `open 'antigravity://open?prompt=hello'` opens its home with "hello" drafted, and `open 'antigravity://c/<an app conversation id>'` does not open that conversation | PR 7 |
 | V10 | File-edit steps decode, and their paths rewrite. **Passed:** 1.5.30 records an edit as a `write_file` or `edit_file` tool call in a `PLANNER_RESPONSE`, then a `GENERIC` result step (fields 133, 140 with a `FileEdit` Any, and 147); no `FILE_CHANGE` step | PR 3 |
 
 ### 7.4 Manual checklist (before `Stable`)
@@ -756,3 +763,58 @@ gates the PR named.
 - **Not in this PR:** the TUI and the window have no Antigravity-specific copy for a moved
   original's tool calls being refused (the notice says it); the app's own `antigravity://`
   link and the matrices are PR 7's.
+
+**Left by PR 7** (the app's link, `agydrift`, agy on CI runners, the nightly job, the matrices):
+- **The app's link (V9).** Read from the app 2.40.0's bundle (its `Info.plist`, `app.asar` and
+  the window's code in the language server), with no link opened: none of its
+  `antigravity://` links opens a given conversation (§7.3). Resuming an app or IDE conversation
+  keeps refusing, now saying why ("the app has no link that opens a conversation"); the words
+  the window and the specs match are unchanged. A drift format, `antigravity-desktop-link`,
+  watches the scheme and the docs for a link that does.
+- **`agydrift`** (`internal/devtools/agydrift`) finds the `FileDescriptorProto`s Go's protobuf
+  embeds in the agy binary (by their `.proto` names, parsed back to the longest that decodes),
+  in memory, and compares hopsesh's partial schema with them: each message, field number, wire
+  kind, message type and repeated label, and the enum values in the new `pb.Enums()` (step
+  types, statuses and sources, a conversation's trajectory type and source, the summaries'
+  run statuses, which hopsesh reads by name). The module's own constants (the writer's
+  source, statuses and trajectory type, the reader's error status) now come from `pb`, so the
+  check covers them. A renamed field or value is a note, a changed number or kind a mismatch.
+  The databases: the binary's `CREATE TABLE` statements (seven tables) and gorm column tags
+  (`steps`, `conversation_summaries`, which have no statement) against the testdata schema;
+  for the tag-only tables only a column's name, `NOT NULL` and default are compared, not its
+  type. `user_version` is not in the binary's data and is a note (the format gate refuses
+  another). Against the local agy 1.5.30: everything matches (416 descriptor files, 184
+  schema facts, 51 database facts, the 2 notes). Tested on made-up descriptors built with
+  `descriptorpb`; no descriptor or report is committed.
+- **agy on CI runners** (`scripts/install-agy.sh`, §6): Linux (x64, arm64, x64 with musl) and macOS.
+  The latest is checked against the SHA-512 in Google's manifest and must come from Google's
+  public bucket; 1.5.30 is pinned with its hashes. Google offers no signature, and agy has no
+  documented switch for its background self-update, so a run may leave a newer agy behind
+  (CI's runners are thrown away). The Windows build (`windows_amd64`, an `.exe`) is not
+  installed: the stand-in comparison is POSIX-only.
+- **Drift.** The `antigravity` target gained `installer`, help probes and relied-on flags, the
+  stand-in comparison (`TestRealAgyMatchesStandIn`) and `watch.checks` (agydrift with
+  `-snapshots`), all hopsesh-only in the manifest schema. The probe runs checks after the
+  tests, puts a mismatch's report into `probe.md`, and diffs the tests' and checks' snapshots
+  against last week's together (docs/drift.md).
+- **Nightly.** On Linux and macOS the real-agent job installs the latest agy, checks that
+  hopsesh reads its version, and runs the stand-in comparison and agydrift. The model-turn
+  checks (`internal/e2e/realagyturn_test.go`: a moved conversation resumes in its new folder,
+  V1 and V4; a conversation hopsesh wrote answers from its history, V5) run only with the
+  secret `AGY_GEMINI_API_KEY`, never on pull requests, and skip saying so without it. None of
+  these has run against a real agy yet (here they ran only as skips): the first nightly with
+  the steps is their first run, and the turn checks' first run waits for the secret.
+- **The matrices.** The scenario matrix covers Antigravity through the agy stand-in, with five
+  pairs: itself, and to and from Claude and Codex. That takes pairwise from 98 to 126 rows and
+  triples from 487 to 631 (the nightly's triples now run in four shards, and the lineage
+  routes, 144 with Antigravity, get 60 minutes). PR runs still leave Antigravity out, as they
+  do OpenCode; the nightly, mesh and release runs include it. OpenCode ↔ Antigravity is tested
+  in Go (the lineage and context tests) rather than in the matrix. Cloud ops and worktree rows
+  from an Antigravity source are left out because it has no cloud.
+- **A fix the matrix found.** A closed Antigravity conversation on a remote Mac could not be
+  read: macOS's sqlite3 shell (3.54) cannot open a WAL database read only once its side files
+  are gone, and the module has no program of its own to fall back to. The remote SQL reader now
+  tries python3 again when the shell fails so and python3 is there (unit-tested; the first
+  nightly macOS matrix and mesh runs are its first real test).
+- **Still open:** a conversation hopsesh writes into Antigravity lists a blank last prompt, and
+  the compaction summary is not carried out of Antigravity (the context tests allow both).
