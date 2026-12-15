@@ -143,17 +143,35 @@ func textString(b []byte) (string, int, error) {
 	if end >= len(b) || b[end] != q {
 		return "", 0, errors.New("a string in the annotation does not end")
 	}
-	// Go's unquoting knows every escape of the text format but \' (and a bare " in a
-	// single-quoted string).
-	raw := strings.ReplaceAll(string(b[1:end]), `\'`, `'`)
-	if q == '\'' {
-		raw = strings.ReplaceAll(raw, `"`, `\"`)
-	}
-	s, err := strconv.Unquote(`"` + raw + `"`)
+	s, err := unquoteText(string(b[1:end]), q)
 	if err != nil {
 		return "", 0, fmt.Errorf("a string in the annotation does not read: %w", err)
 	}
 	return s, end + 1, nil
+}
+
+// unquoteText undoes the text format's escapes in a string's body (without its quotes q).
+// Both \' and \" are escapes in either kind of string, and the other quote may also appear
+// bare.
+func unquoteText(raw string, q byte) (string, error) {
+	var sb strings.Builder
+	for raw != "" {
+		quote := q
+		if len(raw) > 1 && raw[0] == '\\' && (raw[1] == '\'' || raw[1] == '"') {
+			quote = raw[1]
+		}
+		r, multibyte, tail, err := strconv.UnquoteChar(raw, quote)
+		if err != nil {
+			return "", err
+		}
+		if multibyte {
+			sb.WriteRune(r)
+		} else {
+			sb.WriteByte(byte(r))
+		}
+		raw = tail
+	}
+	return sb.String(), nil
 }
 
 func isIdent(c byte) bool {
