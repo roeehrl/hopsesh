@@ -78,6 +78,11 @@ func (m *Module) FinalizeGraph(ctx context.Context, h agent.Host, in agent.Insta
 			return err
 		}
 		sidecar := h.Path().Join(st.Dir, "brain", parentID, ".system_generated", "subagents", string(child.TargetID)+".json")
+		if child.Unchanged {
+			if _, err := h.FS().Stat(sidecar); err == nil {
+				continue
+			}
+		}
 		if err := h.FS().WriteFile(sidecar, b, 0o600); err != nil {
 			return fmt.Errorf("writing subagent descriptor %s: %w", sidecar, err)
 		}

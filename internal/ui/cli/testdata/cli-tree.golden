@@ -301,6 +301,7 @@ hopsesh trust
 hopsesh unblock
   --json
   --restore
+  --tree
   --yes
 hopsesh undo
   --force

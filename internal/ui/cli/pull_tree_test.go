@@ -40,3 +40,19 @@ func TestPullAndPushTreeFlagsParsed(t *testing.T) {
 		}
 	}
 }
+
+func TestUnblockTreeFlagRegistered(t *testing.T) {
+	root := NewRoot(new(bytes.Buffer), all.Registry())
+	cmd, _, err := root.Find([]string{"unblock"})
+	if err != nil {
+		t.Fatalf("find unblock: %v", err)
+	}
+	if err := cmd.Flags().Parse([]string{"--tree", "--restore", "--yes", "--json"}); err != nil {
+		t.Fatalf("parse unblock flags: %v", err)
+	}
+	for _, name := range []string{"tree", "restore", "yes", "json"} {
+		if got, err := cmd.Flags().GetBool(name); err != nil || !got {
+			t.Fatalf("flag --%s = (%v, %v), want true", name, got, err)
+		}
+	}
+}

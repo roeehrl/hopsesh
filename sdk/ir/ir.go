@@ -261,6 +261,7 @@ type WriteRequest struct {
 	TypeName      string         `json:"typeName,omitempty"`
 	AddedDirs     []string       `json:"addedDirs,omitempty"`
 	ForkFromID    string         `json:"forkFromId,omitempty"`
+	TargetPath    string         `json:"targetPath,omitempty"` // exact native file to append to (for child subagents vs standalone paths)
 	SubagentLinks []SubagentLink `json:"subagentLinks,omitempty"`
 }
 

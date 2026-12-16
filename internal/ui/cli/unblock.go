@@ -37,11 +37,41 @@ moving back later needs a comparison or a separate fork instead of a clean retur
 			if e.Machine != app.LocalName() {
 				return fmt.Errorf("the original is on %s: run hopsesh unblock there", e.Machine)
 			}
-			if restore, _ := cmd.Flags().GetBool("restore"); restore {
+			restore, _ := cmd.Flags().GetBool("restore")
+			tree, _ := cmd.Flags().GetBool("tree")
+			if restore {
+				if tree {
+					keys, err := r.app.RestoreTreeBlock(cmd.Context(), inv, e)
+					if err != nil {
+						return err
+					}
+					if r.jsonOut {
+						return r.emitJSON(map[string]any{"restored": keys})
+					}
+					r.printf("The block is back on %q and %d session(s) in its tree until you move back here.\n", e.Session.Title, len(keys))
+					return nil
+				}
 				if err := r.app.RestoreBlock(e.Session.Key); err != nil {
 					return err
 				}
+				if r.jsonOut {
+					return r.emitJSON(map[string]any{"restored": []any{e.Session.Key}})
+				}
 				r.printf("The block is back on %q until you move it back here.\n", e.Session.Title)
+				return nil
+			}
+			if tree {
+				if !r.confirm(fmt.Sprintf("Remove movement blocks from %q and all moved sub-sessions/forks in its tree?", e.Session.Title)) {
+					return errors.New("not unblocked (use --yes to confirm without asking)")
+				}
+				keys, err := r.app.ReleaseTree(cmd.Context(), inv, e)
+				if err != nil {
+					return err
+				}
+				if r.jsonOut {
+					return r.emitJSON(map[string]any{"unblocked": keys})
+				}
+				r.printf("Unblocked %d session(s) in tree %q. hopsesh unblock --restore --tree %s puts the blocks back.\n", len(keys), e.Session.Title, args[0])
 				return nil
 			}
 			n := e.Departure
@@ -52,6 +82,9 @@ moving back later needs a comparison or a separate fork instead of a clean retur
 				return errors.New("this session was not moved away: nothing to unblock")
 			}
 			if r.app.Released(e.Session.Key, n.Operation) {
+				if r.jsonOut {
+					return r.emitJSON(map[string]any{"unblocked": []any{e.Session.Key}, "alreadyUnblocked": true})
+				}
 				r.printf("%q is already unblocked.\n", e.Session.Title)
 				return nil
 			}
@@ -64,11 +97,15 @@ moving back later needs a comparison or a separate fork instead of a clean retur
 			if err := r.app.ReleaseOriginal(e.Session.Key, n.Operation); err != nil {
 				return err
 			}
+			if r.jsonOut {
+				return r.emitJSON(map[string]any{"unblocked": []any{e.Session.Key}})
+			}
 			r.printf("Unblocked. hopsesh unblock --restore %s puts the block back.\n", args[0])
 			return nil
 		},
 	}
 	cmd.Flags().Bool("restore", false, "put the block back")
+	cmd.Flags().Bool("tree", false, "apply across the root and all moved child sub-sessions and forks")
 	cmd.Flags().Bool("yes", false, "do not ask for confirmation")
 	cmd.Flags().Bool("json", false, "output JSON")
 	return cmd

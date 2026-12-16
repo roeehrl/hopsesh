@@ -83,7 +83,7 @@ type block struct {
 // to the start) into IR. From a cursor it returns only the nodes after cursor.Head, which
 // must still be on the branch (ErrDiverged otherwise).
 func (m *Module) Read(ctx context.Context, h agent.Host, in agent.Install, s agent.Summary, from ir.Cursor) (ir.Segment, error) {
-	return readSegment(ctx, h, in, s, from, false)
+	return readSegment(ctx, h, in, s, from, strings.Contains(toSlash(s.Path), "/subagents/"))
 }
 
 func readSegment(ctx context.Context, h agent.Host, _ agent.Install, s agent.Summary, from ir.Cursor, allowSidechain bool) (ir.Segment, error) {

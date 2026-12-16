@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/roeehrl/hopsesh/internal/config"
+	"github.com/roeehrl/hopsesh/internal/core/host"
 	"github.com/roeehrl/hopsesh/internal/core/lineage"
 	"github.com/roeehrl/hopsesh/sdk/agent"
 )
@@ -74,6 +76,128 @@ func (a *App) ReleaseOriginal(key agent.SessionKey, operation string) error {
 // RestoreBlock undoes ReleaseOriginal.
 func (a *App) RestoreBlock(key agent.SessionKey) error {
 	return a.editReleases(func(m map[string]Release) { delete(m, key.String()) })
+}
+
+type treeNodeTarget struct {
+	key  agent.SessionKey
+	path string
+}
+
+func (a *App) collectTreeTargets(ctx context.Context, inv *Inventory, root Entry) []treeNodeTarget {
+	seen := map[agent.SessionKey]bool{root.Session.Key: true}
+	out := []treeNodeTarget{{key: root.Session.Key, path: root.Session.Path}}
+
+	if tr, err := a.DiscoverTree(ctx, inv, root, agent.GraphOptions{IncludeChildren: true, IncludeForks: true}); err == nil {
+		for _, gn := range tr.Nodes {
+			if gn.Key.Session == "" || seen[gn.Key] {
+				continue
+			}
+			seen[gn.Key] = true
+			out = append(out, treeNodeTarget{key: gn.Key, path: gn.Summary.Path})
+		}
+	}
+
+	if root.Session.Path != "" {
+		if tm, err := lineage.ReadTree(host.LocalFS(), root.Session.Path); err == nil && tm != nil {
+			localEP := ""
+			if m := inv.Machine(root.Machine); m != nil && m.host != nil {
+				localEP = m.host.Facts.Endpoint
+			}
+			for _, tn := range tm.Nodes {
+				for _, r := range tn.Replicas {
+					if r.Key.Session == "" || seen[r.Key] {
+						continue
+					}
+					if localEP != "" && r.Endpoint != localEP {
+						continue
+					}
+					seen[r.Key] = true
+					out = append(out, treeNodeTarget{key: r.Key, path: r.Path})
+				}
+			}
+		}
+	}
+	return out
+}
+
+// ReleaseTree removes movement blocks across root and every moved child/fork in its tree,
+// returning the session keys that received a release.
+func (a *App) ReleaseTree(ctx context.Context, inv *Inventory, root Entry) ([]agent.SessionKey, error) {
+	targets := a.collectTreeTargets(ctx, inv, root)
+	byKey := map[agent.SessionKey]Entry{}
+	if inv != nil {
+		for _, e := range inv.Entries {
+			if e.Machine == root.Machine {
+				byKey[e.Session.Key] = e
+			}
+		}
+	}
+	ops := make(map[agent.SessionKey]string, len(targets))
+	var released []agent.SessionKey
+	fsys := host.LocalFS()
+	for _, tgt := range targets {
+		var op string
+		if e, ok := byKey[tgt.key]; ok {
+			n := e.Departure
+			if n == nil {
+				n = e.Movement
+			}
+			if n != nil {
+				op = n.Operation
+			}
+		}
+		if op == "" && tgt.path != "" {
+			if g, err := lineage.Read(fsys, tgt.path); err == nil && g != nil {
+				if _, id, ok := g.Find(tgt.key, LocalName()); ok {
+					if hop, dep := g.Departed(id); dep {
+						op = hop.ID
+					}
+				} else {
+					for _, r := range g.Replicas {
+						if r.Key == tgt.key && r.Line == g.Branch {
+							if hop, dep := g.Departed(r.ID); dep {
+								op = hop.ID
+							}
+							break
+						}
+					}
+				}
+			}
+		}
+		if op != "" {
+			ops[tgt.key] = op
+			released = append(released, tgt.key)
+		}
+	}
+	if len(ops) == 0 {
+		return nil, errors.New("nothing in this session tree was moved away to unblock")
+	}
+	now := time.Now().UTC()
+	if err := a.editReleases(func(m map[string]Release) {
+		for k, op := range ops {
+			m[k.String()] = Release{Operation: op, At: now}
+		}
+	}); err != nil {
+		return nil, err
+	}
+	return released, nil
+}
+
+// RestoreTreeBlock restores movement blocks across root and every child/fork in its tree.
+func (a *App) RestoreTreeBlock(ctx context.Context, inv *Inventory, root Entry) ([]agent.SessionKey, error) {
+	targets := a.collectTreeTargets(ctx, inv, root)
+	keys := make([]agent.SessionKey, 0, len(targets))
+	for _, t := range targets {
+		keys = append(keys, t.key)
+	}
+	if err := a.editReleases(func(m map[string]Release) {
+		for _, k := range keys {
+			delete(m, k.String())
+		}
+	}); err != nil {
+		return nil, err
+	}
+	return keys, nil
 }
 
 func (a *App) editReleases(edit func(map[string]Release)) error {

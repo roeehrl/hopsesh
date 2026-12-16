@@ -62,6 +62,7 @@ type WrittenChild struct {
 	GitBranch   string         `json:"gitBranch,omitempty"`
 	Path        string         `json:"path,omitempty"`
 	ArchivePath string         `json:"archivePath,omitempty"`
+	Unchanged   bool           `json:"unchanged,omitempty"`
 	Result      ir.WriteResult `json:"result"`
 }
 

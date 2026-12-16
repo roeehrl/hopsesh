@@ -126,6 +126,7 @@ type Manifest struct {
 	sizeLimit     int
 	Format        string         `json:"hopsesh"`
 	Family        string         `json:"family"`
+	TreeID        string         `json:"treeId,omitempty"`
 	Branch        string         `json:"branch"` // branch of the native session beside this manifest
 	Branches      []Branch       `json:"branches"`
 	Replicas      []Replica      `json:"replicas"`
@@ -216,7 +217,7 @@ func (m *Manifest) Outline() *Manifest {
 	if m == nil {
 		return nil
 	}
-	out := &Manifest{Format: m.Format, Family: m.Family, Branch: m.Branch, Branches: slices.Clone(m.Branches), Replicas: slices.Clone(m.Replicas), Hops: slices.Clone(m.Hops), Compensations: slices.Clone(m.Compensations)}
+	out := &Manifest{Format: m.Format, Family: m.Family, TreeID: m.TreeID, Branch: m.Branch, Branches: slices.Clone(m.Branches), Replicas: slices.Clone(m.Replicas), Hops: slices.Clone(m.Hops), Compensations: slices.Clone(m.Compensations)}
 	used := map[StateID]bool{}
 	for _, h := range m.Hops {
 		used[h.Source], used[h.Target] = true, true
@@ -687,6 +688,9 @@ func (m *Manifest) Merge(o *Manifest) error {
 	}
 	if err := next.Validate(); err != nil {
 		return err
+	}
+	if next.TreeID == "" && incoming.TreeID != "" {
+		next.TreeID = incoming.TreeID
 	}
 	*m = *next
 	return nil

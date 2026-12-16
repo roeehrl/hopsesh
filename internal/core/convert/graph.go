@@ -23,6 +23,7 @@ type GraphNodeSpec struct {
 	Mappings     []agent.Mapping
 	ExtraRules   []Rules
 	Missing      []string
+	SkipConvert  bool
 }
 
 // GraphRequest configures GraphConvert over a full SessionGraph.
@@ -152,6 +153,9 @@ func GraphConvert(req GraphRequest) (GraphResult, error) {
 
 	for _, n := range ordered {
 		spec := req.Nodes[n.ID]
+		if spec.SkipConvert {
+			continue
+		}
 		tid := spec.TargetID
 		if tid == "" {
 			tid = n.ID

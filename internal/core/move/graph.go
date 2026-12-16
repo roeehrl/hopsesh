@@ -48,6 +48,8 @@ type GraphNodePlan struct {
 // shared notes, and pre-allocated target mappings).
 type GraphPlan struct {
 	RootID      agent.SessionID     `json:"rootId"`
+	TreeID      string              `json:"treeId,omitempty"`
+	TreePath    string              `json:"treePath,omitempty"`
 	Nodes       []GraphNodePlan     `json:"nodes"`
 	SharedNotes []string            `json:"sharedNotes,omitempty"`
 	Report      convert.GraphReport `json:"report"`
@@ -58,6 +60,7 @@ type GraphPlan struct {
 	targetIDs  map[string]agent.SessionID
 	targetCWDs map[string]string
 	noteDir    string
+	rt         *graphRoundTripState
 }
 
 // GraphNodeResult records one written node in a completed tree transfer.
@@ -158,6 +161,29 @@ func buildGraphContinue(
 			break
 		}
 	}
+
+	rt, err := prepareGraphRoundTrip(ctx, p, in, opt, srcHost, targetHost, gs, &fullGraph, keptNodes, skipped, bySummaryID, rootCapacity)
+	if err != nil {
+		return nil, err
+	}
+	if len(skipped) > 0 {
+		filtered := keptNodes[:0]
+		for _, n := range keptNodes {
+			if _, isSkipped := skipped[n.ID]; isSkipped {
+				continue
+			}
+			if n.ParentID != "" {
+				if pReason, pSkipped := skipped[n.ParentID]; pSkipped {
+					skipped[n.ID] = "parent skipped (" + pReason + ")"
+					delete(rt.children, n.ID)
+					continue
+				}
+			}
+			filtered = append(filtered, n)
+		}
+		keptNodes = filtered
+	}
+
 	filteredGraph := ir.SessionGraph{
 		RootID:      fullGraph.RootID,
 		Nodes:       keptNodes,
@@ -168,29 +194,22 @@ func buildGraphContinue(
 		return nil, fmt.Errorf("validating filtered session graph: %w", err)
 	}
 
-	// Pre-allocate target IDs and resolve per-node CWDs BEFORE GraphConvert so peer IDs and
-	// roster links resolve to exact destination session IDs.
 	targetIDs := map[string]agent.SessionID{
 		fullGraph.RootID: p.Placement.Key.Session,
 	}
 	targetCWDs := map[string]string{
 		fullGraph.RootID: p.Target.CWD,
 	}
-	usedIDs := map[agent.SessionID]bool{
-		p.Placement.Key.Session: true,
-	}
-	for seq, n := range filteredGraph.Nodes {
+	for _, n := range filteredGraph.Nodes {
 		if n.ID == fullGraph.RootID {
 			continue
 		}
-		tid := allocateChildID(tgt.Module, tgt.Install, p.OperationID, n.ID, seq+1)
-		for usedIDs[tid] {
-			seq += 100
-			tid = allocateChildID(tgt.Module, tgt.Install, p.OperationID, fmt.Sprintf("%s:%d", n.ID, seq), seq)
+		pc := rt.children[n.ID]
+		if pc == nil {
+			continue
 		}
-		usedIDs[tid] = true
-		targetIDs[n.ID] = tid
-		targetCWDs[n.ID] = resolveChildCWD(p, in, n, srcHost, targetHost)
+		targetIDs[n.ID] = pc.targetID
+		targetCWDs[n.ID] = pc.targetCWD
 	}
 
 	noteDir := targetHost.Path().Join(tgt.Install.Main(), "hopsesh", string(spec.ID), "trees", string(p.Placement.Key.Session), "notes")
@@ -207,10 +226,6 @@ func buildGraphContinue(
 	if opt.Redact {
 		redact = scan.Redact
 	}
-	freshCap, err := agent.CapacityFor(ctx, tgt.Module, targetHost, tgt.Install, nil)
-	if err != nil {
-		return nil, err
-	}
 	prof := writer.Profile(tgt.Install)
 	fidelity := opt.Fidelity
 	if opt.Bounded {
@@ -224,14 +239,15 @@ func buildGraphContinue(
 		tcwd := targetCWDs[n.ID]
 		archivePath := targetHost.Path().Join(tgt.Install.Main(), "hopsesh", "archives", string(tid)+".jsonl")
 
-		nodeCap := freshCap
-		var limitVal int
+		nodeCap := rootCapacity
+		skipConv := false
 		if n.ID == filteredGraph.RootID {
-			nodeCap = rootCapacity
-			limitVal = rootCapacity.Allowance()
-		} else {
-			limitVal = freshCap.Allowance()
+			skipConv = rt.rootAction == graphActionSame
+		} else if pc := rt.children[n.ID]; pc != nil {
+			nodeCap = pc.capacity
+			skipConv = pc.relation == graphActionSame
 		}
+		limitVal := nodeCap.Allowance()
 		ns := convert.GraphNodeSpec{
 			TargetID:     string(tid),
 			DesktopID:    bySummaryID[n.ID].DesktopID,
@@ -242,6 +258,10 @@ func buildGraphContinue(
 			Capacity:     nodeCap,
 			ArchivePath:  archivePath,
 			Mappings:     rootMaps,
+			SkipConvert:  skipConv,
+		}
+		if skipConv {
+			ns.ArchivePath = ""
 		}
 		if n.ID == filteredGraph.RootID {
 			ns.ExtraRules = instructionRules(p, srcHost, src, in.Session.CWD, opt)
@@ -249,8 +269,10 @@ func buildGraphContinue(
 		} else if n.Workspace.CWD != "" && n.Workspace.CWD != tcwd {
 			ns.Mappings = append(append([]agent.Mapping(nil), rootMaps...), agent.Mapping{From: n.Workspace.CWD, To: tcwd})
 		}
-		if err := agent.CheckSpace(targetHost.FS(), archivePath, int64(len(n.Segment.Nodes)*128+1024)); err != nil {
-			p.Blockers = append(p.Blockers, err.Error())
+		if !skipConv {
+			if err := agent.CheckSpace(targetHost.FS(), archivePath, int64(len(n.Segment.Nodes)*128+1024)); err != nil {
+				p.Blockers = append(p.Blockers, err.Error())
+			}
 		}
 		specs[n.ID] = ns
 	}
@@ -284,9 +306,8 @@ func buildGraphContinue(
 		return nil, err
 	}
 
-	rootConv := gRes.Nodes[filteredGraph.RootID]
-	// Re-build root archive using fullRootNodes when delta trimmed rootSeg.
-	if len(rootArchiveNodes) != len(rootSeg.Nodes) {
+	// Re-build archives using full node histories when delta trimmed root or an appended child.
+	if len(rootArchiveNodes) != len(rootSeg.Nodes) && rt.rootAction != graphActionSame {
 		rootSpec := specs[filteredGraph.RootID]
 		bf := briefingFor(p, srcHost, src, in.Session, spec, tgt.Machine.Name, p.Target.CWD, opt)
 		bf.Roster = rosterLinks(filteredGraph, targetIDs, targetCWDs, specs)
@@ -302,22 +323,50 @@ func buildGraphContinue(
 			Briefing: bf,
 			Limits:   opt.Limits,
 		}); aerr == nil {
+			rootConv := gRes.Nodes[filteredGraph.RootID]
 			rootConv.Archive = arch
 			gRes.Nodes[filteredGraph.RootID] = rootConv
 		}
 	}
-
-	cp.items = rootConv.Result.Items
-	cp.archive = rootConv.Archive
-	cp.Report = rootConv.Result.Report
-	for _, it := range cp.items {
-		if it.Node == "hopsesh/briefing" || strings.Contains(it.Text, "[hopsesh] This conversation was moved") {
-			cp.Briefing = it.Text
+	for id, pc := range rt.children {
+		if pc.relation == graphActionAppend && len(pc.fullNodes) != len(pc.deltaNodes) {
+			cspec := specs[id]
+			if conv, ok := gRes.Nodes[id]; ok {
+				if arch, aerr := convert.Archive(pc.fullNodes, convert.Request{
+					Nodes:    pc.fullNodes,
+					From:     cp.From,
+					To:       spec.Name,
+					Fidelity: fidelity,
+					Mappings: cspec.Mappings,
+					Redact:   redact,
+					Limits:   opt.Limits,
+				}); aerr == nil {
+					conv.Archive = arch
+					gRes.Nodes[id] = conv
+				}
+			}
 		}
+	}
+
+	if rt.rootAction != graphActionSame {
+		rootConv := gRes.Nodes[filteredGraph.RootID]
+		cp.items = rootConv.Result.Items
+		cp.archive = rootConv.Archive
+		cp.Report = rootConv.Result.Report
+		for _, it := range cp.items {
+			if it.Node == "hopsesh/briefing" || strings.Contains(it.Text, "[hopsesh] This conversation was moved") {
+				cp.Briefing = it.Text
+			}
+		}
+	} else {
+		cp.items = nil
+		cp.archive = nil
+		cp.Report = convert.Report{Fidelity: fidelity, Capacity: rootCapacity}
 	}
 
 	gp := &GraphPlan{
 		RootID:      in.Session.Key.Session,
+		TreeID:      rt.treeID,
 		SharedNotes: sharedNotes,
 		Report:      gRes.Report,
 		summary:     gs,
@@ -326,6 +375,7 @@ func buildGraphContinue(
 		targetIDs:   targetIDs,
 		targetCWDs:  targetCWDs,
 		noteDir:     noteDir,
+		rt:          rt,
 	}
 
 	// Build summary node plans covering both converted nodes and any skipped nodes.
@@ -363,14 +413,19 @@ func buildGraphContinue(
 			np.ParentTargetID = targetIDs[string(gn.ParentID)]
 		}
 		np.TargetCWD = targetCWDs[sid]
-		np.Action = "new"
-		if gn.Key.Session == in.Session.Key.Session && cp.Relation == RelationAppend {
-			np.Action = "append"
+		if gn.Key.Session == in.Session.Key.Session {
+			np.Action = rt.rootAction
+		} else if pc := rt.children[sid]; pc != nil {
+			np.Action = pc.relation
+		} else {
+			np.Action = graphActionNew
 		}
 		np.ArchivePath = specs[sid].ArchivePath
-		if conv, ok := gRes.Nodes[sid]; ok {
-			rep := conv.Result.Report
-			np.Report = &rep
+		if np.Action != graphActionSame {
+			if conv, ok := gRes.Nodes[sid]; ok {
+				rep := conv.Result.Report
+				np.Report = &rep
+			}
 		}
 		gp.Nodes = append(gp.Nodes, np)
 	}
@@ -411,15 +466,19 @@ func applyGraphContinue(
 	gp := p.Graph
 	spec := tgt.Module.Spec()
 
+	if err := verifyGraphPreflight(ctx, p, in, h); err != nil {
+		return res, err
+	}
+
 	gw, hasGW := tgt.Module.(agent.GraphWriter)
 	var gprof ir.GraphProfile
 	if hasGW {
 		gprof = gw.GraphProfile(tgt.Install)
 	}
 
-	// Preserve archives for every converted node first.
+	// Preserve archives for every node being written or rolled over.
 	for _, np := range gp.Nodes {
-		if np.Skipped {
+		if np.Skipped || np.Action == graphActionSame || np.ArchivePath == "" {
 			continue
 		}
 		conv := gp.converted.Nodes[string(np.SourceID)]
@@ -431,10 +490,10 @@ func applyGraphContinue(
 		}
 	}
 
-	// Keep native copy for root on cross-machine transfers if planned.
+	// Keep native copy for root on cross-machine transfers if planned and root is being written.
 	var nativeDst string
 	var nativeHead ir.Cursor
-	if np := p.native; np != nil {
+	if np := p.native; np != nil && (gp.rt == nil || gp.rt.rootAction != graphActionSame) {
 		name := src.Module.Spec().Name
 		step("keeping the " + name + " session here too")
 		if np.NoWork {
@@ -468,6 +527,7 @@ func applyGraphContinue(
 	var (
 		rootWrite       ir.WriteResult
 		writtenChildren []agent.WrittenChild
+		writtenResults  = make(map[string]ir.WriteResult, len(ordered))
 		nodeResults     []GraphNodeResult
 		totalBytes      int64
 		totalFiles      int
@@ -479,6 +539,64 @@ func applyGraphContinue(
 		tid := actualIDs[gn.ID]
 		tcwd := gp.targetCWDs[gn.ID]
 		isRoot := gn.ID == gp.graph.RootID
+
+		var pc *plannedChildLineage
+		if !isRoot && gp.rt != nil {
+			pc = gp.rt.children[gn.ID]
+		}
+		var archPath string
+		for _, np := range gp.Nodes {
+			if string(np.SourceID) == gn.ID {
+				archPath = np.ArchivePath
+				break
+			}
+		}
+
+		// Untouched root or child: skip native write and archive generation (0 tokens, 0 bytes).
+		if isRoot && gp.rt != nil && gp.rt.rootAction == graphActionSame && p.SyncTo != nil {
+			rootWrite = ir.WriteResult{
+				SessionID: string(p.SyncTo.Key.Session),
+				Path:      p.SyncTo.Path,
+				Cursor:    p.ExpectedDestination[p.SyncTo.Path],
+			}
+			writtenResults[gn.ID] = rootWrite
+			nodeResults = append(nodeResults, GraphNodeResult{
+				SourceID: agent.SessionID(gn.ID),
+				TargetID: p.SyncTo.Key.Session,
+				Edge:     gn.Edge,
+				Title:    gn.Title,
+				CWD:      tcwd,
+				Action:   graphActionSame,
+				Path:     p.SyncTo.Path,
+			})
+			continue
+		}
+		if !isRoot && pc != nil && pc.relation == graphActionSame {
+			nodeResults = append(nodeResults, GraphNodeResult{
+				SourceID: agent.SessionID(gn.ID),
+				TargetID: pc.targetID,
+				Edge:     gn.Edge,
+				Title:    gn.Title,
+				CWD:      tcwd,
+				Action:   graphActionSame,
+				Path:     pc.targetPath,
+			})
+			writtenChildren = append(writtenChildren, agent.WrittenChild{
+				SourceID:  agent.SessionID(gn.ID),
+				TargetID:  pc.targetID,
+				ParentID:  agent.SessionID(actualIDs[gn.ParentID]),
+				Edge:      gn.Edge,
+				Name:      gn.Name,
+				Title:     gn.Title,
+				Role:      gn.Role,
+				TypeName:  gn.TypeName,
+				CWD:       tcwd,
+				GitBranch: gn.Workspace.GitBranch,
+				Path:      pc.targetPath,
+				Unchanged: true,
+			})
+			continue
+		}
 
 		hdr := ir.Header{
 			CWD:       tcwd,
@@ -516,6 +634,11 @@ func applyGraphContinue(
 			req.Name = gn.Name
 			req.Role = gn.Role
 			req.TypeName = gn.TypeName
+			if pc != nil && pc.relation == graphActionAppend {
+				req.Mode = ir.WriteAppend
+				req.Expect = pc.expect
+				req.TargetPath = pc.targetPath
+			}
 			if gn.Edge == ir.EdgeFork {
 				req.ForkFromID = actualIDs[gn.ParentID]
 			}
@@ -542,21 +665,17 @@ func applyGraphContinue(
 			actualIDs[gn.ID] = w.SessionID
 			key.Session = agent.SessionID(w.SessionID)
 		}
+		writtenResults[gn.ID] = w
 		j.AddKey(key)
 
 		totalFiles++
 		totalBytes += w.To - w.From
 
-		var archPath string
-		for _, np := range gp.Nodes {
-			if string(np.SourceID) == gn.ID {
-				archPath = np.ArchivePath
-				break
-			}
-		}
-		action := "new"
-		if isRoot && cp.Relation == RelationAppend {
-			action = "append"
+		action := graphActionNew
+		if isRoot && gp.rt != nil {
+			action = gp.rt.rootAction
+		} else if !isRoot && pc != nil {
+			action = pc.relation
 		}
 		nodeResults = append(nodeResults, GraphNodeResult{
 			SourceID: agent.SessionID(gn.ID),
@@ -630,14 +749,21 @@ func applyGraphContinue(
 		},
 	})
 
-	if err := recordContinuation(ctx, p, in, j, rootWrite, nativeDst, nativeHead, res); err != nil {
+	if gp.rt == nil || gp.rt.rootAction != graphActionSame {
+		if err := recordContinuation(ctx, p, in, j, rootWrite, nativeDst, nativeHead, res); err != nil {
+			return res, err
+		}
+	}
+	if err := recordGraphLineageAndTree(ctx, p, in, j, rootWrite, writtenResults, res); err != nil {
 		return res, err
 	}
 	pl := p.Placement
 	pl.Name = cp.header.Title
-	if pi, ok := tgt.Module.(agent.PostInstaller); ok && !agent.InstallsViaVendor(tgt.Module) {
-		if err := pi.AfterInstall(ctx, h, tgt.Install, pl.Key, pl); err != nil {
-			res.Warnings = append(res.Warnings, "after writing: "+err.Error())
+	if gp.rt == nil || gp.rt.rootAction != graphActionSame {
+		if pi, ok := tgt.Module.(agent.PostInstaller); ok && !agent.InstallsViaVendor(tgt.Module) {
+			if err := pi.AfterInstall(ctx, h, tgt.Install, pl.Key, pl); err != nil {
+				res.Warnings = append(res.Warnings, "after writing: "+err.Error())
+			}
 		}
 	}
 	finishResume(ctx, p, tgt, h, res)

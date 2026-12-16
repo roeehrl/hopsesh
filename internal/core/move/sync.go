@@ -69,5 +69,6 @@ func recordSync(ctx context.Context, p *Plan, in Input, j *journal.Journal, res 
 	if err != nil {
 		res.Warnings = append(res.Warnings, "source receipt acknowledgement pending: "+err.Error())
 	}
+	syncNoWorkTree(ctx, p, in, j, res)
 	return nil
 }
