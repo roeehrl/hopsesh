@@ -198,3 +198,62 @@ func TestAntigravityDiscoverAndReadGraphMultiDepthAndCursors(t *testing.T) {
 		}
 	}
 }
+
+func TestAntigravityGraphConformance(t *testing.T) {
+	rootID := "10000000-0000-4000-8000-000000000001"
+	child1ID := "20000000-0000-4000-8000-000000000002"
+	rootRepo := "/work/main-app"
+	m := New()
+
+	agenttest.RunGraph(t, m, func(t *testing.T) *agenttest.FakeHost {
+		ctx := context.Background()
+		fh := agenttest.NewFakeHost(home)
+		fh.AddBinary(binName, "1.5.31")
+		fh.Put(rootRepo+"/.keep", []byte(""), time.Now())
+		fh.Put(home+"/.gemini/antigravity-cli/conversations/.keep", []byte(""), time.Now())
+		in, err := m.Detect(ctx, fh)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h := agent.Confine(fh, m.Spec(), in)
+		ts := time.Date(2026, 10, 1, 10, 0, 0, 0, time.UTC)
+		if _, err := m.Write(ctx, h, in, ir.WriteRequest{
+			OperationID: "conf-root",
+			Mode:        ir.WriteNew,
+			SessionID:   rootID,
+			Header:      ir.Header{CWD: rootRepo, Title: "Root", Created: ts},
+			Items: []ir.Item{
+				{Node: "r1", Role: ir.RoleUser, Text: "Root prompt", Time: ts},
+				{Node: "r2", Role: ir.RoleAgent, Text: "Root reply", Time: ts.Add(time.Second)},
+			},
+		}); err != nil {
+			t.Fatalf("Write root: %v", err)
+		}
+		wChild, err := m.WriteChild(ctx, h, in, ir.WriteRequest{
+			OperationID: "conf-child",
+			Mode:        ir.WriteNew,
+			SessionID:   child1ID,
+			ParentID:    rootID,
+			RootID:      rootID,
+			Depth:       1,
+			Edge:        ir.EdgeSubagent,
+			Role:        "Worker",
+			TypeName:    "research",
+			Header:      ir.Header{CWD: rootRepo, Title: "Child", Created: ts},
+			Items: []ir.Item{
+				{Node: "c1", Role: ir.RoleUser, Text: "Child task", Time: ts},
+				{Node: "c2", Role: ir.RoleAgent, Text: "Child result", Time: ts.Add(time.Second)},
+			},
+		})
+		if err != nil {
+			t.Fatalf("WriteChild: %v", err)
+		}
+		if err := m.FinalizeGraph(ctx, h, in, agent.SessionKey{Agent: id, Session: agent.SessionID(rootID)}, []agent.WrittenChild{{
+			SourceID: agent.SessionID(child1ID), TargetID: agent.SessionID(child1ID), ParentID: agent.SessionID(rootID),
+			Edge: ir.EdgeSubagent, Role: "Worker", TypeName: "research", CWD: rootRepo, Path: wChild.Path, Result: wChild,
+		}}, nil); err != nil {
+			t.Fatalf("FinalizeGraph: %v", err)
+		}
+		return fh
+	}, agent.SessionID(rootID))
+}

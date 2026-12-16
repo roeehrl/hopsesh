@@ -111,6 +111,19 @@ func (m *Module) layout(ctx context.Context, h agent.Host, in agent.Install, s a
 	if skipped > 0 {
 		b.Warnings = append(b.Warnings, "the git worktrees Antigravity's subagents made for this conversation (in its brain folder) do not move: hopsesh does not set them up again")
 	}
+	for _, np := range discoverSharedNotePaths(h, in, s.Key.Session) {
+		if rel, ok := h.Path().Rel(in.Root(rootGemini), np); ok {
+			if fi, serr := h.FS().Stat(np); serr == nil && fi.Mode().IsRegular() {
+				b.Files = append(b.Files, agent.BundleFile{
+					Root:    rootGemini,
+					Rel:     strings.ReplaceAll(rel, `\`, "/"),
+					Size:    fi.Size(),
+					Role:    agent.RoleSide,
+					Rewrite: agent.RewriteText,
+				})
+			}
+		}
+	}
 	return b, st, fam, nil
 }
 
@@ -279,7 +292,7 @@ func safeRel(rel string) bool {
 	if rel == "" || path.IsAbs(rel) || path.Clean(rel) != rel || strings.HasPrefix(rel, "../") || strings.Contains(rel, `\`) {
 		return false
 	}
-	if strings.HasPrefix(rel, "hopsesh/"+string(id)+"/sessions/") {
+	if strings.HasPrefix(rel, "hopsesh/"+string(id)+"/sessions/") || strings.HasPrefix(rel, "hopsesh/"+string(id)+"/trees/") {
 		return true
 	}
 	parts := strings.SplitN(rel, "/", 3)

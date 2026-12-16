@@ -10,8 +10,13 @@ import (
 	"time"
 
 	"github.com/roeehrl/hopsesh/sdk/agent"
+	"github.com/roeehrl/hopsesh/sdk/agent/agenttest"
 	"github.com/roeehrl/hopsesh/sdk/ir"
 )
+
+func TestCodexGraphConformance(t *testing.T) {
+	agenttest.RunGraph(t, New(), newHost, t1)
+}
 
 func TestCodexDiscoverAndReadGraphMultiDepthAndForks(t *testing.T) {
 	ctx := context.Background()

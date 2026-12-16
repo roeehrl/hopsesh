@@ -212,7 +212,7 @@ func buildGraphContinue(
 		targetCWDs[n.ID] = pc.targetCWD
 	}
 
-	noteDir := targetHost.Path().Join(tgt.Install.Main(), "hopsesh", string(spec.ID), "trees", string(p.Placement.Key.Session), "notes")
+	noteDir := sharedNotesDir(targetHost.Path(), tgt.Install.Main(), spec.ID, p.Placement.Key.Session)
 	sharedNotes := make([]string, 0, len(filteredGraph.Notes))
 	for _, note := range filteredGraph.Notes {
 		rel := strings.TrimPrefix(path.Clean(strings.ReplaceAll(note.RelPath, `\`, "/")), "/")
@@ -848,6 +848,13 @@ func rosterLinks(g ir.SessionGraph, targetIDs map[string]agent.SessionID, target
 		})
 	}
 	return out
+}
+
+func sharedNotesDir(pa agent.Path, mainRoot string, agentID agent.ID, rootSession agent.SessionID) string {
+	if agentID == "claude" {
+		return pa.Join(mainRoot, "hopsesh", "trees", string(rootSession), "notes")
+	}
+	return pa.Join(mainRoot, "hopsesh", string(agentID), "trees", string(rootSession), "notes")
 }
 
 func subagentHintFor(targetID agent.ID) string {

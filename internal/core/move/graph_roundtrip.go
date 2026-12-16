@@ -434,9 +434,10 @@ func prepareGraphRoundTrip(
 			}
 		}
 		if !needsGraphApply && len(fullGraph.Notes) > 0 {
+			notesBase := sharedNotesDir(targetHost.Path(), tgt.Install.Main(), spec.ID, p.Placement.Key.Session)
 			for _, note := range fullGraph.Notes {
 				rel := strings.TrimPrefix(strings.ReplaceAll(note.RelPath, `\`, "/"), "/")
-				noteDst := targetHost.Path().Join(tgt.Install.Main(), "hopsesh", string(spec.ID), "trees", string(p.Placement.Key.Session), "notes", rel)
+				noteDst := targetHost.Path().Join(append([]string{notesBase}, strings.Split(rel, "/")...)...)
 				if _, serr := tgtFS.Stat(noteDst); serr != nil {
 					needsGraphApply = true
 					break

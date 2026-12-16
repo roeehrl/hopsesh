@@ -53,6 +53,9 @@ var (
 	_ agent.DirChangeHelp        = (*Module)(nil)
 	_ agent.NativeForkVerifier   = (*Module)(nil)
 	_ agent.NativeForkOrphans    = (*Module)(nil)
+	_ agent.GraphDiscoverer      = (*Module)(nil)
+	_ agent.GraphReader          = (*Module)(nil)
+	_ agent.GraphWriter          = (*Module)(nil)
 )
 
 // VirtualSessions marks OpenCode's sessions as rows of a database, each one's size a count
@@ -188,6 +191,9 @@ func (m *Module) Bundle(ctx context.Context, h agent.Host, in agent.Install, s a
 	for _, c := range kids {
 		b.Files = append(b.Files, agent.BundleFile{Root: rootData, Rel: childRel(s.Key.Session, c), Role: agent.RoleSide, Rewrite: agent.RewriteJSONL, Virtual: true, Size: estimate(1)})
 	}
+	walkRegularFiles(h.FS(), h.Path(), sharedNotesDir(h, in, s.Key.Session), "hopsesh/"+string(id)+"/trees/"+string(s.Key.Session)+"/notes", func(noteRel string, size int64) {
+		b.Files = append(b.Files, agent.BundleFile{Root: rootData, Rel: noteRel, Role: agent.RoleSide, Rewrite: agent.RewriteText, Size: size})
+	})
 	return b, nil
 }
 
@@ -237,6 +243,9 @@ func placedBundle(h agent.Host, in agent.Install, s agent.Summary, main agent.Bu
 		child := agent.SessionID(strings.TrimSuffix(e.Name(), ".jsonl"))
 		b.Files = append(b.Files, agent.BundleFile{Root: rootData, Rel: childRel(s.Key.Session, child), Role: agent.RoleSide, Rewrite: agent.RewriteJSONL, Size: e.Size()})
 	}
+	walkRegularFiles(h.FS(), h.Path(), sharedNotesDir(h, in, s.Key.Session), "hopsesh/"+string(id)+"/trees/"+string(s.Key.Session)+"/notes", func(noteRel string, size int64) {
+		b.Files = append(b.Files, agent.BundleFile{Root: rootData, Rel: noteRel, Role: agent.RoleSide, Rewrite: agent.RewriteText, Size: size})
+	})
 	return b, true
 }
 
@@ -257,11 +266,15 @@ func (m *Module) PlanMove(_, _ agent.Install, s agent.Summary, b agent.Bundle, p
 	for _, f := range b.Files {
 		to := agent.AnchorRel(id, p.Key.Session)
 		if f.Role != agent.RoleMain {
-			child := childOf(s.Key.Session, f.Rel)
-			if child == "" {
-				return agent.MovePlan{}, fmt.Errorf("%s is not a file of the OpenCode session %s", f.Rel, s.Key.Session)
+			if rest, ok := isNoteRel(s.Key.Session, f.Rel); ok {
+				to = "hopsesh/" + string(id) + "/trees/" + string(p.Key.Session) + "/notes/" + rest
+			} else {
+				child := childOf(s.Key.Session, f.Rel)
+				if child == "" {
+					return agent.MovePlan{}, fmt.Errorf("%s is not a file of the OpenCode session %s", f.Rel, s.Key.Session)
+				}
+				to = childRel(p.Key.Session, child)
 			}
-			to = childRel(p.Key.Session, child)
 		}
 		mp.Files = append(mp.Files, agent.PlacedFile{From: f, ToRoot: rootData, ToRel: to})
 	}

@@ -191,3 +191,38 @@ func TestClaudeDiscoverAndReadFullGraph(t *testing.T) {
 		t.Fatalf("missing edge types: sub=%v side=%v fork=%v", subFound, sideFound, forkFound)
 	}
 }
+
+func TestClaudeGraphConformance(t *testing.T) {
+	const (
+		homeDir  = "/home/u"
+		rootRepo = "/home/u/git/demo"
+		rootCLI  = "4a6e8af1-0000-4000-8000-000000000001"
+	)
+	agenttest.RunGraph(t, New(), func(t *testing.T) *agenttest.FakeHost {
+		fh := agenttest.NewFakeHost(homeDir)
+		fh.AddBinary("claude", "2.1.284 (Claude Code)")
+		fh.Put(rootRepo+"/.keep", []byte(""), time.Now())
+		cfg := path.Join(homeDir, ".claude")
+		proj := path.Join(cfg, "projects", Slug(rootRepo))
+		encode := func(lines []line) []byte {
+			var out []byte
+			for _, l := range lines {
+				b, _ := json.Marshal(l)
+				out = append(out, b...)
+				out = append(out, '\n')
+			}
+			return out
+		}
+		fh.Put(path.Join(proj, rootCLI+".jsonl"), encode([]line{
+			msg("user", "u1", "", "2026-10-01T10:00:00Z", "Coordinate task", line{"cwd": rootRepo, "sessionId": rootCLI}),
+			msg("assistant", "a1", "u1", "2026-10-01T10:00:01Z", text("Started subagent."), line{"cwd": rootRepo, "sessionId": rootCLI}),
+		}), time.Now())
+		subMeta, _ := json.Marshal(map[string]any{"agentType": "Explore", "description": "Explore files"})
+		fh.Put(path.Join(proj, rootCLI, "subagents", "agent-sub1.meta.json"), subMeta, time.Now())
+		fh.Put(path.Join(proj, rootCLI, "subagents", "agent-sub1.jsonl"), encode([]line{
+			msg("user", "su1", "", "2026-10-01T10:00:02Z", "Check repo", line{"cwd": rootRepo, "isSidechain": true, "sessionId": rootCLI}),
+			msg("assistant", "sa1", "su1", "2026-10-01T10:00:03Z", text("Repo checked."), line{"cwd": rootRepo, "isSidechain": true, "sessionId": rootCLI}),
+		}), time.Now())
+		return fh
+	}, rootCLI)
+}
