@@ -438,15 +438,24 @@ func buildGraphContinue(
 	if opt.Go {
 		prompt = "Continue."
 	}
-	p.Resume = tgt.Module.Resume(tgt.Install, p.Placement.Key, p.Placement, agent.ResumeOptions{RemoteControl: opt.RemoteControl, App: opt.App, Prompt: prompt})
+	p.resumeOpts = agent.ResumeOptions{
+		RemoteControl: opt.RemoteControl && agent.Has(tgt.Module, agent.CapRemoteControl),
+		Name:          p.NewName,
+		Prompt:        prompt,
+		App:           opt.App && agent.Has(tgt.Module, agent.CapApp),
+	}
 	p.appRemoteControl()
-	if opt.App {
+	if p.resumeOpts.App {
+		if tgt.Install.Profile != nil && !tgt.Install.Profile.Default {
+			p.Blockers = append(p.Blockers, "desktop opening cannot select an account profile; use a terminal")
+		}
 		if checker, ok := tgt.Module.(agent.AppChecker); ok {
-			if err := checker.CheckApp(tgt.Install, p.Placement.Key, agent.ResumeOptions{App: true, RemoteControl: opt.RemoteControl}); err != nil {
+			if err := checker.CheckApp(tgt.Install, p.Placement.Key, p.resumeOpts); err != nil {
 				p.Blockers = append(p.Blockers, err.Error())
 			}
 		}
 	}
+	p.Resume = tgt.Module.Resume(tgt.Install, p.Placement.Key, p.Placement, p.resumeOpts)
 	return p, nil
 }
 

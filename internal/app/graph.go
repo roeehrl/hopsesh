@@ -112,10 +112,18 @@ func (a *App) DiscoverTrees(ctx context.Context, inv *Inventory, entries []Entry
 		wg  sync.WaitGroup
 		sem = make(chan struct{}, 8)
 	)
+loop:
 	for _, e := range entries {
+		if ctx.Err() != nil {
+			break loop
+		}
 		e := e
+		select {
+		case sem <- struct{}{}:
+		case <-ctx.Done():
+			break loop
+		}
 		wg.Add(1)
-		sem <- struct{}{}
 		go func() {
 			defer func() { <-sem; wg.Done() }()
 			tr, err := a.DiscoverTree(ctx, inv, e, opts)

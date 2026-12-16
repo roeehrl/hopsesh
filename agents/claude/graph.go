@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/roeehrl/hopsesh/sdk/agent"
@@ -80,7 +81,39 @@ func useDesktopStore(h agent.Host, in agent.Install) bool {
 	return h.Facts().Home != ""
 }
 
-func loadDesktopIndex(ctx context.Context, h agent.Host, in agent.Install) desktopIndex {
+type cachedDesktopFile struct {
+	size    int64
+	modTime time.Time
+	meta    desktopSessionMeta
+	valid   bool
+}
+
+type desktopFileCache struct {
+	mu    sync.Mutex
+	files map[string]cachedDesktopFile
+}
+
+func newDesktopFileCache() *desktopFileCache {
+	return &desktopFileCache{files: map[string]cachedDesktopFile{}}
+}
+
+func (c *desktopFileCache) get(key string, size int64, modTime time.Time) (desktopSessionMeta, bool, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e, ok := c.files[key]
+	if !ok || e.size != size || !e.modTime.Equal(modTime) {
+		return desktopSessionMeta{}, false, false
+	}
+	return e.meta, e.valid, true
+}
+
+func (c *desktopFileCache) put(key string, size int64, modTime time.Time, meta desktopSessionMeta, valid bool) {
+	c.mu.Lock()
+	c.files[key] = cachedDesktopFile{size: size, modTime: modTime, meta: meta, valid: valid}
+	c.mu.Unlock()
+}
+
+func (m *Module) loadDesktopIndex(ctx context.Context, h agent.Host, in agent.Install) desktopIndex {
 	idx := desktopIndex{
 		byDesktopID: map[string]desktopSessionMeta{},
 		byCLIID:     map[string]desktopSessionMeta{},
@@ -96,7 +129,10 @@ func loadDesktopIndex(ctx context.Context, h agent.Host, in agent.Install) deskt
 		return idx
 	}
 	for _, a := range accts {
-		if !a.IsDir() || ctx.Err() != nil {
+		if ctx.Err() != nil {
+			return idx
+		}
+		if !a.IsDir() {
 			continue
 		}
 		acctDir := pa.Join(sessRoot, a.Name())
@@ -105,7 +141,10 @@ func loadDesktopIndex(ctx context.Context, h agent.Host, in agent.Install) deskt
 			continue
 		}
 		for _, o := range orgs {
-			if !o.IsDir() || ctx.Err() != nil {
+			if ctx.Err() != nil {
+				return idx
+			}
+			if !o.IsDir() {
 				continue
 			}
 			orgDir := pa.Join(acctDir, o.Name())
@@ -114,23 +153,41 @@ func loadDesktopIndex(ctx context.Context, h agent.Host, in agent.Install) deskt
 				continue
 			}
 			for _, f := range files {
+				if ctx.Err() != nil {
+					return idx
+				}
 				if f.IsDir() || !strings.HasPrefix(f.Name(), "local_") || !strings.HasSuffix(f.Name(), ".json") {
 					continue
 				}
-				b, err := fsys.ReadFile(pa.Join(orgDir, f.Name()), 2<<20)
-				if err != nil {
+				fullPath := pa.Join(orgDir, f.Name())
+				cacheKey := h.Facts().Machine + "\x00" + fullPath
+				var (
+					meta  desktopSessionMeta
+					valid bool
+					hit   bool
+				)
+				if m != nil && m.desk != nil {
+					meta, valid, hit = m.desk.get(cacheKey, f.Size(), f.ModTime())
+				}
+				if !hit {
+					b, err := fsys.ReadFile(fullPath, 2<<20)
+					if err != nil {
+						continue
+					}
+					valid = json.Unmarshal(b, &meta) == nil && meta.SessionID != ""
+					if m != nil && m.desk != nil {
+						m.desk.put(cacheKey, f.Size(), f.ModTime(), meta, valid)
+					}
+				}
+				if !valid {
 					continue
 				}
-				var m desktopSessionMeta
-				if json.Unmarshal(b, &m) != nil || m.SessionID == "" {
-					continue
+				idx.byDesktopID[meta.SessionID] = meta
+				if meta.CLISessionID != "" {
+					idx.byCLIID[meta.CLISessionID] = meta
 				}
-				idx.byDesktopID[m.SessionID] = m
-				if m.CLISessionID != "" {
-					idx.byCLIID[m.CLISessionID] = m
-				}
-				if m.SpawnedFrom != nil && m.SpawnedFrom.SessionID != "" {
-					idx.children[m.SpawnedFrom.SessionID] = append(idx.children[m.SpawnedFrom.SessionID], m)
+				if meta.SpawnedFrom != nil && meta.SpawnedFrom.SessionID != "" {
+					idx.children[meta.SpawnedFrom.SessionID] = append(idx.children[meta.SpawnedFrom.SessionID], meta)
 				}
 			}
 		}
@@ -233,7 +290,7 @@ func (m *Module) DiscoverGraph(ctx context.Context, h agent.Host, in agent.Insta
 	if homeRoot == "" {
 		homeRoot = in.Root("root")
 	}
-	desk := loadDesktopIndex(ctx, h, in)
+	desk := m.loadDesktopIndex(ctx, h, in)
 
 	rootMeta, hasRootMeta := desk.byCLIID[string(root.Key.Session)]
 	if !hasRootMeta {
@@ -393,6 +450,9 @@ func (m *Module) DiscoverGraph(ctx context.Context, h agent.Host, in agent.Insta
 			if entries, err := fsys.ReadDir(subDir); err == nil {
 				slices.SortFunc(entries, func(a, b fs.FileInfo) int { return cmp.Compare(a.Name(), b.Name()) })
 				for _, e := range entries {
+					if err := ctx.Err(); err != nil {
+						return agent.GraphSummary{}, err
+					}
 					if e.IsDir() || !strings.HasSuffix(e.Name(), ".jsonl") || strings.Contains(e.Name(), ".orphaned-") {
 						continue
 					}
@@ -667,7 +727,10 @@ func scanCLIForks(ctx context.Context, fsys agent.FS, pa agent.Path, homeRoot, p
 		return out
 	}
 	for _, d := range dirs {
-		if !d.IsDir() || ctx.Err() != nil {
+		if ctx.Err() != nil {
+			return out
+		}
+		if !d.IsDir() {
 			continue
 		}
 		dir := pa.Join(projects, d.Name())
@@ -676,6 +739,9 @@ func scanCLIForks(ctx context.Context, fsys agent.FS, pa agent.Path, homeRoot, p
 			continue
 		}
 		for _, e := range entries {
+			if ctx.Err() != nil {
+				return out
+			}
 			n := e.Name()
 			if e.IsDir() || !strings.HasSuffix(n, ".jsonl") || strings.Contains(n, ".orphaned-") {
 				continue

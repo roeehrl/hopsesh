@@ -226,7 +226,17 @@ func TestUndoContinueIntoAntigravity(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if v := vendorEntries(j); len(v) != 1 || !v[0].Created || string(v[0].Key.Session) != made || v[0].Stamp == "" {
+		v := vendorEntries(j)
+		hasRoot := false
+		for _, entry := range v {
+			if !entry.Created || entry.Stamp == "" {
+				t.Fatalf("the written conversation in the journal: %+v", v)
+			}
+			if string(entry.Key.Session) == made {
+				hasRoot = true
+			}
+		}
+		if len(v) == 0 || !hasRoot {
 			t.Fatalf("the written conversation in the journal: %+v", v)
 		}
 		if used {
@@ -243,11 +253,15 @@ func TestUndoContinueIntoAntigravity(t *testing.T) {
 		} else if err := j.Undo(ctx, reach, false); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := os.Stat(agyDB(here, made)); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("undo left the conversation (used %v)", used)
-		}
-		if _, ok := agySessions(t, here, ag)[agent.SessionID(made)]; ok {
-			t.Fatalf("undo left the conversation listed (used %v)", used)
+		listed := agySessions(t, here, ag)
+		for _, entry := range v {
+			sid := string(entry.Key.Session)
+			if _, err := os.Stat(agyDB(here, sid)); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("undo left the conversation %s (used %v)", sid, used)
+			}
+			if _, ok := listed[agent.SessionID(sid)]; ok {
+				t.Fatalf("undo left the conversation %s listed (used %v)", sid, used)
+			}
 		}
 	}
 }

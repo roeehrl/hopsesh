@@ -166,10 +166,21 @@ func TestWindowRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	rollouts, _ := filepath.Glob(filepath.Join(os.Getenv("HOME"), ".codex", "sessions", "*", "*", "*", "rollout-*.jsonl"))
-	if len(rollouts) != 1 {
-		t.Fatalf("rollouts: %v", rollouts)
+	rootID := there.Key
+	if i := strings.LastIndexByte(rootID, '/'); i >= 0 {
+		rootID = rootID[i+1:]
 	}
-	f, _ := os.OpenFile(rollouts[0], os.O_APPEND|os.O_WRONLY, 0)
+	var rootRollout string
+	for _, r := range rollouts {
+		if strings.Contains(filepath.Base(r), rootID) {
+			rootRollout = r
+			break
+		}
+	}
+	if len(rollouts) == 0 || rootRollout == "" {
+		t.Fatalf("rollouts for %s: %v", rootID, rollouts)
+	}
+	f, _ := os.OpenFile(rootRollout, os.O_APPEND|os.O_WRONLY, 0)
 	ts := time.Now().UTC().Add(-time.Minute).Format("2006-01-02T15:04:05.000Z")
 	for _, l := range []string{
 		`{"timestamp":"2030-01-01T00:00:00.000Z","type":"event_msg","payload":{"type":"user_message","message":"Now in uppercase","images":[]}}`,

@@ -26,10 +26,12 @@ const (
 )
 
 // Module is the Claude Code module.
-type Module struct{}
+type Module struct {
+	desk *desktopFileCache
+}
 
 // New returns the module.
-func New() *Module { return &Module{} }
+func New() *Module { return &Module{desk: newDesktopFileCache()} }
 
 var (
 	_ agent.Module           = (*Module)(nil)
