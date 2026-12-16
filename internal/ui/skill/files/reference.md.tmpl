@@ -81,9 +81,10 @@ a hand-off (a cloud session itself stays in the cloud).
 ## JSON
 
 `plan --json` prints the plan: `kind` (`move` or `continue`), `key`, `title`, `agent`,
-`source`, `target.cwd`, `repo`, `sync`, `conflict`, `warnings`, `blockers`, and for
-another agent `continue` (`relation`, `report`, `briefing`). `pull --json --yes` prints
-`{"plan": …, "result": …, "command": "…"}`; the result has `journal` (for undo), `syncNote`,
+`source`, `target.cwd`, `repo`, `sync`, `conflict`, `warnings`, `blockers`, when a session
+tree transfers `graph`, and for another agent `continue` (`relation`, `report`, `briefing`).
+`pull --json --yes` prints `{"plan": …, "result": …, "command": "…"}`; the result has `journal`
+(for undo), `syncNote`, `graph` (when a session tree was written),
 `pushed`, `pushError`, `warnings`. `handoff --json --yes` prints
 `{"plan": …, "result": …, "handoff": …}` (and `error` when a step failed); `handoff` has
 `session`, `url`, `branch`, `env`, `noun`, `steps`, `stayed`, `failed`, `message`, `manual`,

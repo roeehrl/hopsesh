@@ -13,6 +13,25 @@ conversation's original with a hook.
 
 ### Added
 
+- **Session trees across agents** ([docs/client-api.md](docs/client-api.md),
+  [docs/antigravity.md](docs/antigravity.md)). hopsesh discovers, inspects, moves, continues,
+  round-trips, unblocks, and undoes full session trees—child sub-sessions, subagents,
+  teammates, and shared notes—across Claude Code, Antigravity (`1.5.31+` `InvokeSubagent`
+  and earlier subagents), Codex (native `thread_spawn` and `subagent_notification` nodes),
+  and OpenCode:
+  - **Discovery & CLI:** `ls --tree` displays hierarchy and shared notes while keeping child
+    sessions collapsed from flat listings (`--with-forks` includes native/desktop user forks).
+    `plan`, `pull`, and `push` include children by default (`--root-only`, `--with-forks`,
+    `--skip-live`, and `--children` select subsets), and `unblock --tree` releases or
+    restores blocks across a tree.
+  - **Round trips & undo:** `TreeManifest` tracks per-node lineage and delta-appends new work
+    to matching child sessions on return across agents, while `undo` removes the whole
+    written tree.
+  - **Client API, TUI & Desktop GUI:** `session-graphs` capability, `Session.subagents`,
+    `session.tree`, `session.unblockTree`, tree inspection (`t`), inline expandable
+    sub-session chips and Inspector trees, plan tree previews and toggles, and tree-wide
+    unblock controls.
+
 - **Antigravity, experimental** ([docs/antigravity.md](docs/antigravity.md)). hopsesh lists,
   moves and continues conversations of `agy` 1.5 or newer (tested with 1.5), and lists those
   of the Antigravity desktop app 2.40 or newer (#184, #185, #187, #190, #191, #192, #193):

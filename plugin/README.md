@@ -5,7 +5,8 @@ reads Agent Skills (`hopsesh skill install` also puts it where OpenCode and Anti
 agent things like "bring my laptop session here", "continue this in Codex" or "which sessions
 are open on the studio?", and it uses the hopsesh command to list your coding-agent sessions
 on all your machines, move one here with the repository, worktree and paths fixed up,
-continue it in another agent, hand it to a cloud, or undo a move. It always shows the plan
+continue it in another agent (carrying child sub-sessions, subagents, teammates, and shared
+notes as a session tree), hand it to a cloud, or undo a move. It always shows the plan
 first and moves only after you say yes.
 
 The plugin needs the hopsesh command on this machine:

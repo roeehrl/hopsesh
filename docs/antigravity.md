@@ -135,6 +135,21 @@ agy -r <id> --add-dir <dir>
 `hopsesh pull <ref> --to <dir>` for a conversation already on this machine is refused the same
 way.
 
+## Session trees
+
+When an Antigravity conversation invokes subagents (including `InvokeSubagent` steps in `agy`
+1.5.31+), hopsesh keeps them grouped under their root session rather than cluttering the top
+level:
+
+- **Discovery and listing:** root sessions show their sub-session count (`ls --tree` shows
+  child sub-sessions, `side-session` / workspace links, and shared `brain/` notes; add
+  `--with-forks` for native or desktop user forks).
+- **Moves and cross-agent transfers:** child sub-sessions and shared notes (artifacts and
+  scratch files in `brain/`) transfer with the root by default into Claude Code, Codex, or
+  OpenCode, and round trips delta-append new child turns where supported or create linked
+  children. Pass `--root-only` to transfer only the root, `--skip-live` to skip open
+  children, or `--children` to choose a subset.
+
 ## Protecting the copy left behind
 
 For Claude Code and Codex, hopsesh's hooks refuse a prompt in the copy a move left behind.
