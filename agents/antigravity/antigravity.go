@@ -51,6 +51,7 @@ var (
 	_ agent.GraphDiscoverer      = (*Module)(nil)
 	_ agent.GraphReader          = (*Module)(nil)
 	_ agent.GraphWriter          = (*Module)(nil)
+	_ agent.PostTransferAdvisor  = (*Module)(nil)
 )
 
 // VirtualSessions marks Antigravity's conversations as databases, each one's size a count

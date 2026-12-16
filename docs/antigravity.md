@@ -123,6 +123,13 @@ because every `agy` start writes to `~/.gemini`.
 hopsesh cannot stop a running `agy`, and never signals the desktop app or its language
 server. When the copy here is open, a move asks you to quit it first.
 
+`agy remote-control` runs a background daemon whose conversation index scans
+`conversations/*.db` only on startup, so sessions hopsesh transfers while it is running
+will not appear in Remote Control until that daemon restarts. hopsesh checks
+`agy remote-control status` after writing or moving a conversation and prints a warning
+with the restart command rather than restarting the daemon and disconnecting active
+Remote Control sessions.
+
 ### Another folder, same conversation
 
 `hopsesh cd` is refused for Antigravity: a conversation's folder is in many of its records and

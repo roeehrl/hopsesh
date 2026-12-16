@@ -59,6 +59,14 @@ type PostInstaller interface {
 	AfterInstall(ctx context.Context, h Host, in Install, key SessionKey, p Placement) error
 }
 
+// PostTransferAdvisor is an optional module interface that returns non-blocking
+// target-host notices after a session has been installed or written (for example,
+// when a running background daemon indexes conversations only at startup and needs
+// a restart to show newly transferred sessions).
+type PostTransferAdvisor interface {
+	PostTransferWarnings(ctx context.Context, h Host, in Install, key SessionKey) []string
+}
+
 // Reader lifts a session into the conversation IR, from a cursor (incremental reads for
 // round trips).
 type Reader interface {

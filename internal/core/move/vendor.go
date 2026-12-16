@@ -325,4 +325,18 @@ func finishResume(ctx context.Context, p *Plan, tgt Side, h agent.Host, res *Res
 	if !ok {
 		res.Run, p.Resume = agent.Command{}, agent.Command{}
 	}
+	if !p.NoWork && !p.ResumeHere {
+		appendPostTransferWarnings(ctx, tgt, h, p.Placement.Key, res)
+	}
+}
+
+func appendPostTransferWarnings(ctx context.Context, tgt Side, h agent.Host, key agent.SessionKey, res *Result) {
+	if h == nil || tgt.Module == nil || res == nil {
+		return
+	}
+	adv, ok := tgt.Module.(agent.PostTransferAdvisor)
+	if !ok {
+		return
+	}
+	res.Warnings = append(res.Warnings, adv.PostTransferWarnings(ctx, h, tgt.Install, key)...)
 }
