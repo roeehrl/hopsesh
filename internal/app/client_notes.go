@@ -83,6 +83,18 @@ var noteRules = []noteRule{
 			return m[1], "set up hopsesh on " + m[2] + " first",
 				[]clientapi.PlanAction{{Kind: clientapi.ActionSetup, Label: "Set up hopsesh on " + m[2], Machine: m[2]}}
 		}},
+	{regexp.MustCompile(`^(sub-session .+ is open on .+); close it, pass --skip-live, or pass --fork$`),
+		func(m []string) (string, string, []clientapi.PlanAction) {
+			return m[1], "close it, skip open sub-sessions, or keep the original usable",
+				[]clientapi.PlanAction{
+					replan("Skip open sub-sessions", map[string]any{"skipLive": true}),
+					replan("Keep original usable", map[string]any{"fork": true}),
+				}
+		}},
+	{regexp.MustCompile(`^(skipping live sub-session .+?) per --skip-live$`),
+		func(m []string) (string, string, []clientapi.PlanAction) {
+			return m[1], "", nil
+		}},
 }
 
 // planNote is a plan's warning or blocker as a client gets it.

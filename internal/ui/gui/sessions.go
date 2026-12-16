@@ -142,6 +142,8 @@ type EntryDTO struct {
 	Location string         `json:"location"`
 	Cloud    *CloudEntryDTO `json:"cloud,omitempty"`
 	Mirror   *MirrorDTO     `json:"mirror,omitempty"`
+	// Subagents is the count of discovered child sub-sessions/subagents under this root.
+	Subagents int `json:"subagents,omitempty"`
 	// Handoff are the clouds it can be handed off to (every cloud; a disabled one with its
 	// reason); Hop, for a cloud session, the other clouds it can be handed on to through
 	// this machine.
@@ -613,7 +615,7 @@ func entryDTO(core *app.App, inv *app.Inventory, it app.Item, targets []AgentOpt
 		Status: statusWords(core, e), Live: e.Live.State == agent.Live, LastActive: s.LastActivity.Format(time.RFC3339),
 		ContextOverflow: s.ContextOverflow, LastPrompt: s.LastPrompt, CWD: s.CWD, ContinueIn: []AgentOpt{},
 		Needs:   e.Live.State == agent.Live && strings.HasPrefix(e.Live.Status, "waiting"),
-		Journey: journey(e.Lineage), LineageError: e.LineageError, CanArchiveLineage: e.CanArchiveLineage, History: history(core, e.Lineage), Location: string(e.Location.Kind), Cloud: cloudEntryDTO(core, e), Mirror: mirrorDTO(s.Mirror), Owner: inv.Logins().OwnerOf(e)}
+		Journey: journey(e.Lineage), LineageError: e.LineageError, CanArchiveLineage: e.CanArchiveLineage, History: history(core, e.Lineage), Location: string(e.Location.Kind), Cloud: cloudEntryDTO(core, e), Mirror: mirrorDTO(s.Mirror), Subagents: s.Subagents, Owner: inv.Logins().OwnerOf(e)}
 	if e.SizeUnit == app.SizeMessages {
 		d.Messages = s.Size
 	} else {
@@ -848,6 +850,11 @@ type OptsDTO struct {
 	// handed off from.
 	CodeOnly bool `json:"codeOnly"`
 	Append   bool `json:"append"`
+	// Session tree transfer controls.
+	WithChildren *bool    `json:"withChildren,omitempty"`
+	WithForks    bool     `json:"withForks,omitempty"`
+	SkipLive     bool     `json:"skipLive,omitempty"`
+	OnlyChildren []string `json:"onlyChildren,omitempty"`
 }
 
 func (o OptsDTO) options(d move.Options) move.Options {
@@ -864,6 +871,7 @@ func (o OptsDTO) options(d move.Options) move.Options {
 	d.Fidelity, d.Native, d.Note, d.Go = convert.Fidelity(nonEmpty(o.Fidelity, string(convert.History))), o.Native, strings.TrimSpace(o.Note), o.Go
 	d.RuleFiles = o.RuleFiles
 	d.CarryRules, d.CodeOnly, d.AppendOriginal = o.CarryRules, o.CodeOnly, o.Append
+	d.WithChildren, d.WithForks, d.SkipLive, d.OnlyChildren = o.WithChildren, o.WithForks, o.SkipLive, o.OnlyChildren
 	if o.Via == move.ViaImport {
 		d.Via = move.ViaImport
 	}
@@ -948,6 +956,8 @@ type PlanDTO struct {
 	SourceAgent   agent.ID         `json:"sourceAgent"`
 	Machine       string           `json:"machine,omitempty"` // a push: the machine it goes to
 	Fetch         *move.FetchPlan  `json:"fetch,omitempty"`   // bringing it from a cloud
+	Subagents     int              `json:"subagents,omitempty"`
+	Graph         *move.GraphPlan  `json:"graph,omitempty"`
 }
 
 // Plan works out how a session comes here: in its own agent (target "") or continued in
@@ -1074,7 +1084,7 @@ func planDTO(p *move.Plan, e app.Entry, tm agent.Module) *PlanDTO {
 		Mappings: p.Placement.Mappings, Files: len(p.Files.Files), Bytes: p.Bytes, Sync: p.Sync,
 		FromSource: p.SyncFromSource, Push: p.Push, StopHere: p.StopHere, Conflict: p.Conflict, HistoryChanged: p.HistoryChanged,
 		Warnings: p.Warnings, Blockers: p.Blockers, NewName: p.NewName, OtherAcct: p.Placement.OtherAccount, ReviewNewSession: p.ReviewNewSession,
-		SetAside: len(p.SetAside), NativeCopy: p.NativeCopy, Options: p.Options, SessionKey: p.Key, SourceAgent: e.Agent,
+		SetAside: len(p.SetAside), NativeCopy: p.NativeCopy, Options: p.Options, SessionKey: p.Key, SourceAgent: e.Agent, Subagents: e.Session.Subagents, Graph: p.Graph,
 		Can: CanDTO{Fork: agent.Has(tm, agent.CapFork), RemoteControl: agent.Has(tm, agent.CapRemoteControl),
 			App: agent.Has(tm, agent.CapApp), Native: !p.Options.OtherAccount && agent.Has(tm, agent.CapNativeReplay),
 			Import: !p.Options.OtherAccount && importsFrom(tm, e.Agent)}}
@@ -1136,7 +1146,8 @@ type DoneDTO struct {
 	AuditDir    string `json:"auditDir"`
 	// Fetch is a session brought from a cloud: waiting for the user's terminal, or the
 	// code only.
-	Fetch *BroughtDTO `json:"fetch,omitempty"`
+	Fetch *BroughtDTO       `json:"fetch,omitempty"`
+	Graph *move.GraphResult `json:"graph,omitempty"`
 }
 
 // Apply carries out the last plan, sending each step to the window.
@@ -1163,7 +1174,7 @@ func (a *App) Apply() (*DoneDTO, error) {
 		Secrets: res.Secrets.Total, Redacted: p.Options.Redact, Cloned: res.Cloned, Worktree: res.Worktree, Journal: res.Journal,
 		SourceHost: p.Source.Location, Stopped: res.Stopped, Pushed: res.Pushed, PushError: res.PushError, SyncNote: res.SyncNote,
 		Notice: res.Notice, Warnings: res.Warnings, InApp: p.Options.App, RestartsService: res.RestartsService, RemoteControlInApp: p.RemoteControlInApp, Key: p.Placement.Key.String(),
-		AuditDir: filepath.Join(config.StateDir(), "log"), ContinuationHint: p.ContinuationHint()}
+		AuditDir: filepath.Join(config.StateDir(), "log"), ContinuationHint: p.ContinuationHint(), Graph: res.Graph}
 	if p.NoWork && p.SyncTo != nil && p.SyncTo.Title != "" {
 		d.Title = p.SyncTo.Title
 	}

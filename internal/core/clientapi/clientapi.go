@@ -34,8 +34,9 @@ const (
 	FeaturePush         = "plan.push"      // plan and apply a move from here to another machine
 	FeatureOwners       = "owners"         // reads other programs' owner records (owners/<name>/<pid>.json)
 	FeatureTerminal     = "terminal.open"  // runs a session in a terminal hopsesh owns (needs hopsesh serve)
-	FeatureNotes        = "plan.notes"     // plans carry notes: each warning and blocker with its fix and actions
-	FeatureSetup        = "machines.setup" // sets hopsesh up on a machine reached over SSH
+	FeatureNotes         = "plan.notes"     // plans carry notes: each warning and blocker with its fix and actions
+	FeatureSetup         = "machines.setup" // sets hopsesh up on a machine reached over SSH
+	FeatureSessionGraphs = "session-graphs" // discovers and transfers sub-sessions, subagents, shared notes, and forks
 )
 
 // Methods.
@@ -49,8 +50,10 @@ const (
 	MethodApply          = "apply"           // carry out a plan; step events, then a receipt
 	MethodCancel         = "cancel"          // drop a plan that was not applied
 	MethodUndo           = "undo"            // reverse an applied plan by its journal id
-	MethodTerminalOpen   = "terminal.open"   // run a session here in a terminal hopsesh owns
-	MethodSetup          = "machines.setup"  // set hopsesh up on a machine; step events, then a report
+	MethodTerminalOpen   = "terminal.open"       // run a session here in a terminal hopsesh owns
+	MethodSetup          = "machines.setup"      // set hopsesh up on a machine; step events, then a report
+	MethodTree           = "session.tree"        // discover sub-sessions, subagents, shared notes, and forks
+	MethodUnblockTree    = "session.unblockTree" // release or restore movement blocks across a session tree
 )
 
 // Events.

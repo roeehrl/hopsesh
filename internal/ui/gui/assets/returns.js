@@ -2,7 +2,7 @@
 // return from copy timestamps or from a fork's parent journey.
 import { refreshSelection } from "./sessions.js";
 import { api, h, dialog, here, sys, state, entries, when, ago, agentBadge, fail, go, manyAccounts, icon, ICONS, toast } from "./core.js";
-import { removeBlock, restoreBlock, withCLI, loadHookHealth, movedTo, activeAt, protectionOf, protectionLine, driftOf, stillOpen, oldCopiesOf, day } from "./guard.js";
+import { removeBlock, restoreBlock, removeTreeBlock, restoreTreeBlock, withCLI, loadHookHealth, movedTo, activeAt, protectionOf, protectionLine, driftOf, stillOpen, oldCopiesOf, day } from "./guard.js";
 import { planFor } from "./plan.js";
 import { sessionExitHelp } from "./session-exit.js";
 
@@ -108,7 +108,9 @@ export function movementNotice(e, show, viewJourney) {
     h("div", {style:"display:flex;gap:6px;flex-wrap:wrap"},
       h("button", {class:"btn small primary",onclick:()=>showMovementDestination(n,show)}, `Open in ${n.cloud || n.agentName || n.agent}`),
       local && g?.mode === "block" ? h("button", {class:"btn small danger",onclick:()=>removeBlock(e,()=>refreshSelection())}, "Remove block…") : null,
+      local && g?.mode === "block" && e.subagents > 0 ? h("button", {class:"btn small danger",onclick:()=>removeTreeBlock(e,()=>refreshSelection())}, "Remove block for tree…") : null,
       local && g?.mode === "released" ? h("button", {class:"btn small",onclick:()=>restoreBlock(e,()=>refreshSelection())}, "Block again") : null,
+      local && g?.mode === "released" && e.subagents > 0 ? h("button", {class:"btn small",onclick:()=>restoreTreeBlock(e,()=>refreshSelection())}, "Block tree again") : null,
       h("button", {class:"btn small",onclick:viewJourney}, "View journey"),
       null));
 }

@@ -481,18 +481,18 @@ export { focusTree };
 // tree draws the groups: a header (chevron, name, count, what needs you and what works)
 // and, open, its sessions (row draws one). Collapsed groups have no rows built.
 let chunkObserver=null, chunksByKey=new Map();
-function chunkedRows(body,rows,makeRow){
- if(rows.length<250){for(const e of rows)body.append(makeRow(e));return}
+function chunkedRows(body,rows,makeRow,afterRow=null){
+ if(rows.length<250){for(const e of rows){body.append(makeRow(e));const extra=afterRow?.(e);if(extra)body.append(extra);}return}
  for(let start=0;start<rows.length;start+=50){
   const entries=rows.slice(start,start+50),height=entries.length*(list.density==="compact"?36:72);
   const chunk=h("div",{class:"session-chunk",role:"none",style:`min-height:${height}px`});
-  const mount=()=>{if(chunk.childElementCount)return;chunk.style.minHeight="";chunk.append(...entries.map(makeRow));};
+  const mount=()=>{if(chunk.childElementCount)return;chunk.style.minHeight="";const out=[];for(const e of entries){out.push(makeRow(e));const extra=afterRow?.(e);if(extra)out.push(extra);}chunk.append(...out);};
   chunk.__mount=mount;
   for(const e of entries)chunksByKey.set(entryKey(e),mount);
   body.append(chunk);if(start===0)mount();chunkObserver.observe(chunk);
  }
 }
-export function tree(groups, row, selKey) {
+export function tree(groups, row, selKey, afterRow = null) {
  chunkObserver?.disconnect();chunksByKey=new Map();
  chunkObserver=new IntersectionObserver(changes=>{
   for(const c of changes){const chunk=c.target;if(c.isIntersecting)chunk.__mount();else if(chunk.childElementCount&&!chunk.contains(document.activeElement)&&!chunk.querySelector('[aria-selected="true"]')){chunk.style.minHeight=chunk.getBoundingClientRect().height+"px";chunk.replaceChildren()}}
@@ -505,7 +505,7 @@ export function tree(groups, row, selKey) {
     if (flat) {
       // Group by None: one level, the sessions in one card.
       const card = h("div", { class: "grp flat", role: "none" });
-      chunkedRows(card,g.rows,e=>row(e,1));
+      chunkedRows(card,g.rows,e=>row(e,1),afterRow);
       const firstRow = card.querySelector(".row");
       if (firstRow) firstRow.tabIndex = 0;
       t.append(card);
@@ -537,7 +537,7 @@ export function tree(groups, row, selKey) {
          item.prepend(h("span",{class:"family-ancestry muted",title:e.relationship.ancestors?.join(" → ")},"⑂ Fork of "+(e.relationship.ancestors?.at(-1)||"a parent not listed")));
        }
        return item;
-     });
+     },afterRow);
       gi.append(body);
     }
     if (first) { gi.tabIndex = 0; first = false; }

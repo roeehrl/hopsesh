@@ -16,6 +16,7 @@ function defaults() {
   const d = state.info.defaults;
   return { worktree: "auto", remoteControl: false, notify: d.movementNotices !== false, fork: false, redact: false, clone: false, targetDir: "", reposDir: "",
     syncCode: d.syncCode, push: d.pushSource, stopLocal: false, app: false, conflict: "",
+    withChildren: true, withForks: false, skipLive: false,
     fidelity: "history", native: false, note: "", go: false, carryRules: false, ruleFiles: [], via: "", codeOnly: false, append: false, contextBudget: 0, older: "" };
 }
 
@@ -146,6 +147,7 @@ async function replan() {
     if (cur !== c || c.revision !== revision || !p) return;
     const newConflict = !!p.conflict && !c.plan?.conflict;
     c.plan = p;
+    if (p.graph?.nodes?.length > 1 || p.graph?.sharedNotes?.length > 0 || p.subagents > 0) c.hadGraph = true;
     if(c.recoveryNotice && (p.blockers||[]).some(b=>/destination copy is open/.test(b))) c.recoveryNotice='The original session started running again. End it before adding the new work.';
 if(p.sourceEntry && c.e) c.e={...c.e,...p.sourceEntry};
     if(!c.sendTo && p.kind!=="fetch") {
@@ -264,6 +266,11 @@ function summaryContent(p) {
   const clones = r.action === "clone" ? 1 : (r.members || []).filter((m) => m.action === "clone").length;
   if (clones) add.push(count(clones, "clone"));
   if (r.worktree) add.push("1 worktree");
+  if (p.graph) {
+    const subs = (p.graph.nodes || []).filter((n, i) => i > 0 && !n.skipped).length;
+    if (subs) add.push(count(subs, "sub-session"));
+    if (p.graph.sharedNotes?.length) add.push(count(p.graph.sharedNotes.length, "shared note"));
+  }
   if (p.setAside) chg.push(`${count(p.setAside, "older copy", "older copies")} set aside`);
   if (p.stopHere) chg.push("1 quit here first");
   return h("div", { class: "summary", "aria-label": "What changes" },
@@ -352,6 +359,37 @@ function launchControl(p,blocked) {
   enabled?h("button",{class:"btn primary big split-chevron",disabled:!!c.busy||!!c.applying,'aria-label':'Choose where to open the continued session','aria-haspopup':'menu','aria-expanded':'false',onclick:ev=>openMenu(ev.currentTarget,choices.map(choice=>({...choice,radio:(c.launch||opensIn())===choice.id,run:async()=>{await api('SetPlace',c.target||c.e.agent,choice.id);state.info.places||={};state.info.places[c.target||c.e.agent]=choice.id;c.launch=choice.id;c.launchNotice='';await replan();sheet.querySelector('#go')?.focus()}})),{label:'Open continued session in',align:'end',width:300})},'▾'):null));
 }
 
+function planEdgeLabel(edge, isRoot) {
+  if (isRoot) return "root";
+  return { subagent: "subagent", "side-session": "side-session", fork: "branch", teammate: "teammate" }[edge] || edge || "sub-session";
+}
+
+function sessionTree(p) {
+  const g = p.graph, o = cur.opts;
+  if (!p.continue || (!g && !(p.subagents > 0) && !cur.hadGraph && o.withChildren !== false && !o.withForks)) return null;
+  const nodes = g?.nodes || [];
+  const hasLiveChild = nodes.some((n, i) => i > 0 && n.live) || (p.blockers || []).some((b) => /^sub-session .* is open on /.test(b));
+  const opts = [
+    check("Include sub-sessions", "withChildren", "Bring spawned subagents and side-sessions together with this conversation."),
+    check("Include branched sessions", "withForks", "Also bring linked sibling branches of this session."),
+    (o.skipLive || hasLiveChild) ? check("Skip open sub-sessions", "skipLive", "Leave open child sub-sessions behind instead of blocking.") : null,
+  ].filter(Boolean);
+  const treeList = nodes.length ? h("div", { class: "plan-tree", "aria-label": "Planned session tree nodes" },
+    nodes.map((n, i) => h("div", { class: "plan-tree-node" + (n.skipped ? " skipped" : ""), style: `--depth:${Math.min(n.depth || 0, 4)}` },
+      h("span", { class: "edge-badge" }, planEdgeLabel(n.edge, i === 0)),
+      h("span", { class: "pt-title", title: n.title || n.name || n.sourceId }, n.title || n.name || n.sourceId),
+      n.live ? h("span", { class: "chip st-warn" }, "Live") : null,
+      h("span", { class: "action-pill " + (n.skipped ? "skip" : n.action || "new") }, n.skipped ? `skipped: ${n.skipReason || "excluded"}` : (n.action || "new")),
+      (n.gitBranch || (n.sourceCwd && n.sourceCwd !== p.sourceCwd)) ? h("span", { class: "pt-meta mono muted" }, [n.gitBranch, n.sourceCwd && n.sourceCwd !== p.sourceCwd ? n.sourceCwd : ""].filter(Boolean).join(" · ")) : null)))
+    : (o.withChildren === false ? h("span", { class: "muted", style: "font-size:12px" }, "Only the root session will be transferred. Child sub-sessions stay where they are.") : null);
+  const notesList = g?.sharedNotes?.length ? h("div", { class: "muted", style: "font-size:12px" }, `${count(g.sharedNotes.length, "shared note")}: ${g.sharedNotes.join(", ")}`) : null;
+  return h("section", { class: "sec", "aria-label": "Session tree", style: "gap:10px" },
+    h("span", { class: "sec-h" }, "Session tree"),
+    h("div", { class: "opts-grid" }, opts),
+    treeList,
+    notesList);
+}
+
 // sameFolder: the session stays in its folder on this machine (another agent here).
 const sameFolder = (p) => !p.machine && p.sourceCwd === p.targetCwd && p.sourceHost === here();
 
@@ -437,6 +475,9 @@ function blocker(p, b) {
       h("button", { class: "btn small", onclick: () => set("conflict", "keep-both") }, "Review a separate session"),
       cont || cur.returnCandidate ? null : h("button", { class: "btn small", onclick: () => set("conflict", "replace") }, "Replace the copy here"),
       h("button", { class: "btn small", onclick: () => sheet.close() }, "Cancel transfer — change neither copy")));
+  if (/^sub-session .* is open on .*; close it, pass --skip-live/.test(b)) return item("err", plain(b), "", h("div", { style: "display:flex;gap:8px;flex-wrap:wrap" },
+    h("button", { class: "btn primary small", onclick: () => set("skipLive", true) }, "Skip open sub-sessions"),
+    h("button", { class: "btn small", onclick: () => replan() }, "Check again")));
   if (/open on this machine|running on this machine/.test(b)) return item("err", plain(b), "", h("button", { class: "btn primary small", style: "align-self:flex-start", onclick: () => set("stopLocal", true) }, "Quit it and continue"));
   if (/--to\b/.test(b) && !p.machine) return item("err", plain(b), "", h("button", { class: "btn small", style: "align-self:flex-start", onclick: chooseFolder }, "Choose a folder…"));
   return item("err", plain(b), "");
@@ -528,7 +569,7 @@ function render() {
       summary(p)),
     h("div", { class: "sheet-body" }, cur.recoveryNotice ? h("p",{role:"status",class:"notice"},cur.recoveryNotice) : null,
       conflict ? conflictReview(p, {separate: !reviewConflict}) : null,
-      endOriginalFirst ? checks(p) : null, p.continue ? conversation(p) : null, repository(p), !endOriginalFirst ? checks(p) : null, options(p), paths(p)),
+      endOriginalFirst ? checks(p) : null, p.continue ? conversation(p) : null, sessionTree(p), repository(p), !endOriginalFirst ? checks(p) : null, options(p), paths(p)),
     h("footer", { class: "sheet-foot" },
       h("span", { class: "muted", style: "font-size:12px;flex:1 1 260px" }, reviewConflict
         ? "Reviewing a separate session changes nothing. Both existing conversations stay intact."
@@ -709,6 +750,7 @@ function happened(d, p) {
   } else {
     out.push(item("ok", `${count(d.files, "file")}, ${d.bytes} copied`, `${count(d.paths, "path")} rewritten.`));
   }
+  if (d.graph?.nodes?.length > 1) out.push(item("ok", `Session tree: ${count(d.graph.nodes.length, "session")} written`, d.graph.notePaths?.length ? `${count(d.graph.notePaths.length, "shared note")} copied.` : ""));
   if (d.cloned) out.push(item("ok", "Repository cloned", ""));
   if (d.worktree) out.push(item("ok", "Worktree created", d.worktree));
   if (d.secrets) out.push(item(d.redacted ? "ok" : "warn", `${count(d.secrets, "likely secret")} ${d.redacted ? "redacted" : "found in the copy"}`, ""));

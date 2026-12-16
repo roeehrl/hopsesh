@@ -314,6 +314,9 @@ func TestCodexLiveProbeIncludesSubagents(t *testing.T) {
 			rootSum = s
 		}
 	}
+	if rootSum.Subagents != 1 {
+		t.Fatalf("expected fixture root t1 to count 1 subagent in List(), got %d", rootSum.Subagents)
+	}
 	gs, err := m.DiscoverGraph(ctx, h, in, rootSum, agent.DefaultGraphOptions())
 	if err != nil {
 		t.Fatal(err)

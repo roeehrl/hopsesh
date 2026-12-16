@@ -87,7 +87,7 @@ func (a *App) collectTreeTargets(ctx context.Context, inv *Inventory, root Entry
 	seen := map[agent.SessionKey]bool{root.Session.Key: true}
 	out := []treeNodeTarget{{key: root.Session.Key, path: root.Session.Path}}
 
-	if tr, err := a.DiscoverTree(ctx, inv, root, agent.GraphOptions{IncludeChildren: true, IncludeForks: true}); err == nil {
+	if tr, err := a.DiscoverTreeSelected(ctx, inv, root, agent.GraphOptions{IncludeChildren: true, IncludeForks: true}); err == nil {
 		for _, gn := range tr.Nodes {
 			if gn.Key.Session == "" || seen[gn.Key] {
 				continue
@@ -100,8 +100,10 @@ func (a *App) collectTreeTargets(ctx context.Context, inv *Inventory, root Entry
 	if root.Session.Path != "" {
 		if tm, err := lineage.ReadTree(host.LocalFS(), root.Session.Path); err == nil && tm != nil {
 			localEP := ""
-			if m := inv.Machine(root.Machine); m != nil && m.host != nil {
-				localEP = m.host.Facts.Endpoint
+			if inv != nil {
+				if m := inv.Machine(root.Machine); m != nil && m.host != nil {
+					localEP = m.host.Facts.Endpoint
+				}
 			}
 			for _, tn := range tm.Nodes {
 				for _, r := range tn.Replicas {

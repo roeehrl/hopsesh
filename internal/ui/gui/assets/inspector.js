@@ -370,6 +370,53 @@ function history(e) {
         h("div", {}, h("div", {}, x.what), x.loss?.length ? h("div", {class:"muted",style:"font-size:12px"}, `Fidelity: ${x.loss.join("; ")}`) : null, h("div", { class: "muted", style: "font-size:11px" }, when(x.when)))))] : null);
 }
 
+const subsessionsCache = new Map();
+const subEdgeWord = (edge) => ({ subagent: "subagent", "side-session": "side-session", fork: "branch", teammate: "teammate" }[edge] || edge || "sub-session");
+
+function subsessions(e) {
+  if (e.cloud || !(e.subagents > 0)) return null;
+  const k = `${e.machine}\u0000${e.key}\u0000${e.lastActive || ""}\u0000${e.subagents}`;
+  const body = h("div", { class: "ins-subsessions" });
+  const draw = (res) => {
+    if (res?.error) {
+      fill(body, h("span", { class: "err", style: "font-size:12px" }, res.error));
+      return;
+    }
+    const nodes = (res?.nodes || []).slice(1);
+    if (!nodes.length && !(res?.notePaths || []).length) {
+      fill(body, h("span", { class: "muted", style: "font-size:12px" }, "No sub-sessions found."));
+      return;
+    }
+    fill(body,
+      nodes.map((n) => h("div", { class: "tree-child", style: `--depth:${Math.min(n.depth || 1, 4)}` },
+        h("span", { class: "edge-badge" }, subEdgeWord(n.edge)),
+        h("span", { class: "tc-title", title: n.title || n.name || n.id }, n.title || n.name || n.id),
+        n.live ? h("span", { class: "dot working", title: "Open now" }) : null,
+        (n.cwd || n.gitBranch) ? h("span", { class: "tc-meta mono muted" }, [n.gitBranch, n.cwd && n.cwd !== e.cwd ? n.cwd : ""].filter(Boolean).join(" · ")) : null)),
+      res?.notePaths?.length ? h("div", { class: "muted", style: "font-size:11.5px;margin-top:4px" }, `Shared notes: ${res.notePaths.join(", ")}`) : null);
+  };
+  const load = async () => {
+    if (subsessionsCache.has(k)) { draw(subsessionsCache.get(k)); return; }
+    fill(body, h("span", { class: "muted", style: "font-size:12px" }, "Loading sub-sessions…"));
+    try {
+      const res = await api("SessionTree", e.machine, e.key, true);
+      subsessionsCache.set(k, res);
+      if (body.isConnected) draw(res);
+    } catch (err) {
+      const failRes = { error: cap(errText(err)) };
+      subsessionsCache.set(k, failRes);
+      if (body.isConnected) draw(failRes);
+    }
+  };
+  const sec = section("subsessions", "Sub-sessions", false, h("span", { class: "chip disc-n" }, String(e.subagents)), body);
+  const toggle = sec.querySelector(".disc-h");
+  toggle?.addEventListener("click", () => {
+    if (toggle.getAttribute("aria-expanded") === "true") load();
+  });
+  if (sectionOpen("subsessions", false)) load();
+  return sec;
+}
+
 function details(e) {
   const kv = (label, value) => value ? [h("dt", {}, label), h("dd", {}, value)] : null;
   const id = e.cloud ? e.cloud.id : e.session || e.key.split("/").pop();
@@ -411,7 +458,7 @@ export function inspector(e, previous=null) {
   const journey = () => { setSection("copies", true); refresh(e); $("#sec-copies")?.scrollIntoView({block:"nearest"}); };
   return h("aside", { class: "inspector", id: "inspector", "aria-label": e.cloud ? `Cloud ${e.cloud.noun || "session"} details` : "Session details", "data-key": e.machine + "\u0000" + e.key, "data-signature":signature, "data-conversation-key":conversationKey },
     header(e, journey), actionRow(e, m), oldCopiesSection(e, selectDestination), isOldCopy(e) ? null : movementNotice(e, selectDestination, journey),
-    returnSection(m), openIn(e, m), retained || conversation(e), repository(e), history(e), details(e), e.cloud ? cloudNotes(e) : null);
+    returnSection(m), openIn(e, m), retained || conversation(e), repository(e), subsessions(e), history(e), details(e), e.cloud ? cloudNotes(e) : null);
 }
 
 function returnSection(m) {

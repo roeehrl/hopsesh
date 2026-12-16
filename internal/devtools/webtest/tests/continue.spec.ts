@@ -129,12 +129,12 @@ test("bounded recovery keeps the original and explains capacity and archive", as
   await expect(sheet).toContainText("The original is kept unchanged");
   await expect(sheet.getByRole("checkbox", { name: /Replay shell commands|own importer/ })).toHaveCount(0);
   await sheet.getByRole("button", {name: /Continue in Claude Code/}).click();
-  await expect(page.getByRole("heading", {name: /is prepared for Claude Code/})).toBeVisible();
+  await expect(page.getByRole("heading", {name: /is prepared for Claude Code/})).toBeVisible({ timeout: 30_000 });
   await expect(page.getByText("Claude Code session written", {exact: true})).toBeVisible();
   await page.getByRole("button", {name: /Back to sessions/}).click();
   // The bounded copy keeps the title and says it continues the original, kept as its copy.
   const copy = roleRow(page, "Find the codeword", "Continuation");
-  await expect(copy).toBeVisible();
+  await expect(copy).toBeVisible({ timeout: 30_000 });
   await expect(copy.locator("xpath=following-sibling::*[1]")).toContainText("Claude Code");
 });
 

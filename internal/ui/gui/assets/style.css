@@ -1037,3 +1037,18 @@ body.terminal-right .divider[data-pane="inspector"]{display:none}
 
 /* The phone companion line on Settings › Machines: Learn more, and Hide. */
 .mline-actions { display: inline-flex; align-items: center; gap: 10px; }
+
+/* Session trees (sub-sessions, subagents, side-sessions, shared notes). */
+.tree-chip { border: 1px solid var(--line); cursor: pointer; background: var(--hover); color: var(--ink2); font: inherit; font-size: 11px; }
+.tree-chip:hover { border-color: var(--faint); background: var(--sel); }
+.tree-children { display: flex; flex-direction: column; gap: 2px; padding: 6px 14px 8px 34px; border-top: 1px solid var(--line2); background: color-mix(in srgb, var(--bg) 55%, var(--panel)); }
+.tree-child, .plan-tree-node { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; padding: 3px 0; padding-left: calc((var(--depth, 1) - 1) * 14px); font-size: 12px; min-width: 0; }
+.plan-tree-node { padding-left: calc(var(--depth, 0) * 14px); }
+.edge-badge { flex: 0 0 auto; font-size: 10.5px; font-weight: 500; padding: 1px 6px; border-radius: 5px; background: var(--hover); border: 1px solid var(--line2); color: var(--muted); }
+.tc-title, .pt-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; }
+.tc-meta, .pt-meta { font-size: 11px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ins-subsessions { display: flex; flex-direction: column; gap: 2px; }
+.plan-tree { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border: 1px solid var(--line2); border-radius: 8px; background: var(--bg); }
+.action-pill { flex: 0 0 auto; font-size: 10.5px; font-weight: 500; padding: 1px 6px; border-radius: 999px; background: var(--ok-soft); color: var(--ok); }
+.action-pill.skip { background: var(--warn-soft); color: var(--warn); }
+.action-pill.same { background: var(--hover); color: var(--muted); }

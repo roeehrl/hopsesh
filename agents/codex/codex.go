@@ -198,6 +198,48 @@ func (m *Module) List(ctx context.Context, h agent.Host, in agent.Install) (agen
 		}()
 	}
 	wg.Wait()
+	parentIDs := make([]string, len(files))
+	childIDs := make([]string, len(files))
+	var subWG sync.WaitGroup
+	for i, s := range sums {
+		if s != nil || errs[i] != nil {
+			continue
+		}
+		subWG.Add(1)
+		sem <- struct{}{}
+		go func(i int, f rollout) {
+			defer func() { <-sem; subWG.Done() }()
+			if first, ok := readFirstMeta(h, f); ok && first.ID != "" {
+				if parentID, _, _, _, isSub := parseSubagentSource(first.Source); isSub && parentID != "" {
+					childIDs[i] = first.ID
+					parentIDs[i] = parentID
+				}
+			}
+		}(i, files[i])
+	}
+	subWG.Wait()
+	parentOf := map[string]string{}
+	for i := range parentIDs {
+		if childIDs[i] != "" && parentIDs[i] != "" {
+			parentOf[childIDs[i]] = parentIDs[i]
+		}
+	}
+	subCounts := map[string]int{}
+	for childID := range parentOf {
+		cur := childID
+		seen := map[string]bool{cur: true}
+		for {
+			p, ok := parentOf[cur]
+			if !ok || p == "" || seen[p] {
+				break
+			}
+			seen[p] = true
+			cur = p
+		}
+		if cur != childID {
+			subCounts[cur]++
+		}
+	}
 	for i, s := range sums {
 		switch {
 		case errs[i] != nil:
@@ -209,6 +251,7 @@ func (m *Module) List(ctx context.Context, h agent.Host, in agent.Install) (agen
 					s.LegacyLabel, s.Title = &l, orig
 				}
 			}
+			s.Subagents = subCounts[string(s.Key.Session)]
 			out.Sessions = append(out.Sessions, *s)
 		}
 	}
@@ -454,6 +497,29 @@ func summarizeRollout(h agent.Host, r rollout, allowSubagent bool) (*agent.Summa
 		return nil, first, nil // a fully sampled file has no conversation yet
 	}
 	return s, first, nil
+}
+
+// readFirstMeta decodes only the initial session_meta record from rollout r.
+func readFirstMeta(h agent.Host, r rollout) (meta, bool) {
+	f, err := h.FS().Open(r.path)
+	if err != nil {
+		return meta{}, false
+	}
+	defer f.Close()
+	size := r.info.Size()
+	if size <= 0 {
+		return meta{}, false
+	}
+	head := make([]byte, min(size, headChunk))
+	n, err := f.ReadAt(head, 0)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return meta{}, false
+	}
+	m, err := firstMeta(head[:n])
+	if err != nil {
+		return meta{}, false
+	}
+	return m, true
 }
 
 // readHead reads up to headChunk bytes from the start of a rollout, however large it is.
