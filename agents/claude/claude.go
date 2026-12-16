@@ -44,6 +44,7 @@ var (
 	_ agent.NativeForkOrphans  = (*Module)(nil)
 	_ agent.GraphDiscoverer    = (*Module)(nil)
 	_ agent.GraphReader        = (*Module)(nil)
+	_ agent.GraphWriter        = (*Module)(nil)
 )
 
 // iconSVG is the module's own mark for the window (drawn for hopsesh, not the vendor's
@@ -297,6 +298,9 @@ func (m *Module) Bundle(_ context.Context, h agent.Host, in agent.Install, s age
 		// backups of file contents: never altered
 		b.Files = append(b.Files, agent.BundleFile{Root: home, Rel: r, Size: size, Role: agent.RoleSide, Rewrite: agent.RewriteNone})
 	})
+	walk(fsys, pa, pa.Join(root, "hopsesh", "trees", sid, "notes"), "hopsesh/trees/"+sid+"/notes", func(r string, size int64) {
+		b.Files = append(b.Files, agent.BundleFile{Root: home, Rel: r, Size: size, Role: agent.RoleSide, Rewrite: agent.RewriteText})
+	})
 	return b, nil
 }
 
@@ -349,6 +353,8 @@ func (m *Module) PlanMove(src, dst agent.Install, s agent.Summary, b agent.Bundl
 			to = dstProject + "/" + newID + "/" + strings.TrimPrefix(f.Rel, srcProject+"/"+oldID+"/")
 		case strings.HasPrefix(f.Rel, "file-history/"+oldID+"/"):
 			to = "file-history/" + newID + "/" + strings.TrimPrefix(f.Rel, "file-history/"+oldID+"/")
+		case strings.HasPrefix(f.Rel, "hopsesh/trees/"+oldID+"/notes/"):
+			to = "hopsesh/trees/" + newID + "/notes/" + strings.TrimPrefix(f.Rel, "hopsesh/trees/"+oldID+"/notes/")
 		}
 		pf := agent.PlacedFile{From: f, ToRoot: home, ToRel: to}
 		if f.Role == agent.RoleMain {

@@ -48,6 +48,8 @@ var (
 	_ agent.SessionWatchProvider = (*Module)(nil)
 	_ agent.HostResumer          = (*Module)(nil)
 	_ agent.Reader               = (*Module)(nil)
+	_ agent.GraphDiscoverer      = (*Module)(nil)
+	_ agent.GraphReader          = (*Module)(nil)
 	_ agent.GraphWriter          = (*Module)(nil)
 )
 

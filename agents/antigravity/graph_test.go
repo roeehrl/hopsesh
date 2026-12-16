@@ -2,139 +2,199 @@ package antigravity
 
 import (
 	"context"
-	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
-	"github.com/roeehrl/hopsesh/agents/antigravity/pb"
 	"github.com/roeehrl/hopsesh/sdk/agent"
+	"github.com/roeehrl/hopsesh/sdk/agent/agenttest"
 	"github.com/roeehrl/hopsesh/sdk/ir"
 )
 
-func TestGraphWriterChildMetadataAndFinalizeGraph(t *testing.T) {
-	dst, tin := target(t)
-	m := New()
-	h := confined(dst, m, tin)
+func TestAntigravityDiscoverAndReadGraphMultiDepthAndCursors(t *testing.T) {
 	ctx := context.Background()
+	fh := agenttest.NewFakeHost(home)
+	fh.AddBinary(binName, "1.5.31")
+	m := New()
+	in := agent.DefaultInstall(m.Spec(), fh)
+	in.Version = "1.5.31"
+	in.Present = true
 
-	rootID := "11111111-1111-4111-8111-111111111111"
-	childID := "22222222-2222-4222-8222-222222222222"
-	forkID := "33333333-3333-4333-8333-333333333333"
+	rootRepo := "/work/main-app"
+	addedRepo := "/work/shared-lib"
+	childWT := "/work/main-app/.worktrees/c1"
+	fh.Put(rootRepo+"/.keep", []byte(""), time.Now())
+	fh.Put(addedRepo+"/.keep", []byte(""), time.Now())
+	fh.Put(childWT+"/.keep", []byte(""), time.Now())
 
-	childRes, err := m.WriteChild(ctx, h, tin, ir.WriteRequest{
-		Mode:      ir.WriteNew,
-		SessionID: childID,
-		ParentID:  rootID,
-		RootID:    rootID,
-		Depth:     1,
-		Edge:      ir.EdgeSpawned,
-		Name:      "sdk-worker",
-		Role:      "Design challenges SDK",
-		TypeName:  "general",
-		Header:    ir.Header{CWD: "/work/wt", Title: "SDK Worker", GitBranch: "feat/sdk", Created: time.Unix(t0, 0).UTC()},
+	h := agent.Confine(fh, m.Spec(), in)
+
+	rootID := "10000000-0000-4000-8000-000000000001"
+	child1ID := "20000000-0000-4000-8000-000000000002"
+	grandID := "30000000-0000-4000-8000-000000000003"
+	forkID := "40000000-0000-4000-8000-000000000004"
+
+	ts := time.Date(2026, 10, 1, 10, 0, 0, 0, time.UTC)
+	wRoot, err := m.Write(ctx, h, in, ir.WriteRequest{
+		OperationID: "op-graph-1",
+		Mode:        ir.WriteNew,
+		SessionID:   rootID,
+		AddedDirs:   []string{addedRepo},
+		Header:      ir.Header{CWD: rootRepo, Title: "Coordinator", GitBranch: "main", Created: ts},
 		Items: []ir.Item{
-			{Role: ir.RoleUser, Text: "Design SDK", Time: time.Unix(t0, 0).UTC()},
-			{Role: ir.RoleAgent, Text: "SDK contract ready", Time: time.Unix(t0+1, 0).UTC()},
+			{Node: "r1", Role: ir.RoleUser, Text: "Coordinate session", Time: ts},
+			{Node: "r2", Role: ir.RoleAgent, Text: "Spawning worker", Time: ts.Add(time.Second)},
 		},
-	})
-	if err != nil {
-		t.Fatalf("WriteChild: %v", err)
-	}
-	forkRes, err := m.WriteChild(ctx, h, tin, ir.WriteRequest{
-		Mode:      ir.WriteNew,
-		SessionID: forkID,
-		ParentID:  rootID,
-		RootID:    rootID,
-		Depth:     1,
-		Edge:      ir.EdgeFork,
-		Header:    ir.Header{CWD: "/work/main", Title: "Alt Fork", Created: time.Unix(t0, 0).UTC()},
-		Items:     []ir.Item{{Role: ir.RoleUser, Text: "Try alternative"}},
-	})
-	if err != nil {
-		t.Fatalf("WriteChild fork: %v", err)
-	}
-	_, err = m.Write(ctx, h, tin, ir.WriteRequest{
-		Mode:      ir.WriteNew,
-		SessionID: rootID,
-		AddedDirs: []string{"/work/added"},
-		Header:    ir.Header{CWD: "/work/main", Title: "Root Coordinator", Created: time.Unix(t0, 0).UTC()},
-		Items:     []ir.Item{{Role: ir.RoleUser, Text: "Coordinate"}},
 	})
 	if err != nil {
 		t.Fatalf("Write root: %v", err)
 	}
 
-	rootKey := agent.SessionKey{Agent: id, Session: agent.SessionID(rootID)}
-	err = m.FinalizeGraph(ctx, h, tin, rootKey, []agent.WrittenChild{
-		{
-			SourceID: "local_child_1",
-			TargetID: agent.SessionID(childID),
-			ParentID: agent.SessionID(rootID),
-			Edge:     ir.EdgeSpawned,
-			Name:     "sdk-worker",
-			Title:    "SDK Worker",
-			Role:     "Design challenges SDK",
-			TypeName: "general",
-			CWD:      "/work/wt",
-			Result:   childRes,
+	wChild1, err := m.WriteChild(ctx, h, in, ir.WriteRequest{
+		OperationID: "op-graph-1:child1",
+		Mode:        ir.WriteNew,
+		SessionID:   child1ID,
+		ParentID:    rootID,
+		RootID:      rootID,
+		Depth:       1,
+		Edge:        ir.EdgeSubagent,
+		Role:        "Worker One",
+		TypeName:    "research",
+		Header:      ir.Header{CWD: childWT, Title: "Child Worktree", GitBranch: "feat-x", Created: ts},
+		Items: []ir.Item{
+			{Node: "c1", Role: ir.RoleUser, Text: "Investigate module A", Time: ts},
+			{Node: "c2", Role: ir.RoleAgent, Text: "Module A uses TOKEN-1111", Time: ts.Add(time.Second)},
 		},
-		{
-			SourceID: "local_fork_1",
-			TargetID: agent.SessionID(forkID),
-			ParentID: agent.SessionID(rootID),
-			Edge:     ir.EdgeFork,
-			Title:    "Alt Fork",
-			CWD:      "/work/main",
-			Result:   forkRes,
-		},
-	}, []ir.SharedArtifact{{Name: "handover.md", RelPath: "handover.md", Content: []byte("shared notes")}})
+	})
 	if err != nil {
+		t.Fatalf("WriteChild child1: %v", err)
+	}
+
+	wGrand, err := m.WriteChild(ctx, h, in, ir.WriteRequest{
+		OperationID: "op-graph-1:grand",
+		Mode:        ir.WriteNew,
+		SessionID:   grandID,
+		ParentID:    child1ID,
+		RootID:      rootID,
+		Depth:       2,
+		Edge:        ir.EdgeSubagent,
+		Role:        "Deep Tracer",
+		TypeName:    "research",
+		Header:      ir.Header{CWD: childWT, Title: "Depth 2 Subagent", Created: ts},
+		Items: []ir.Item{
+			{Node: "g1", Role: ir.RoleUser, Text: "Trace leaf call", Time: ts},
+			{Node: "g2", Role: ir.RoleAgent, Text: "Leaf TOKEN-2222", Time: ts.Add(time.Second)},
+		},
+	})
+	if err != nil {
+		t.Fatalf("WriteChild grand: %v", err)
+	}
+
+	wFork, err := m.WriteChild(ctx, h, in, ir.WriteRequest{
+		OperationID: "op-graph-1:fork",
+		Mode:        ir.WriteNew,
+		SessionID:   forkID,
+		Edge:        ir.EdgeFork,
+		ForkFromID:  rootID,
+		Header:      ir.Header{CWD: rootRepo, Title: "Alt Approach Fork", Created: ts},
+		Items: []ir.Item{
+			{Node: "f1", Role: ir.RoleUser, Text: "Try alternate fix", Time: ts},
+			{Node: "f2", Role: ir.RoleAgent, Text: "Alt fix tested", Time: ts.Add(time.Second)},
+		},
+	})
+	if err != nil {
+		t.Fatalf("WriteChild fork: %v", err)
+	}
+
+	children := []agent.WrittenChild{
+		{SourceID: "s-c1", TargetID: agent.SessionID(child1ID), ParentID: agent.SessionID(rootID), Edge: ir.EdgeSubagent, Role: "Worker One", TypeName: "research", Title: "Child Worktree", CWD: childWT, Path: wChild1.Path, Result: wChild1},
+		{SourceID: "s-g1", TargetID: agent.SessionID(grandID), ParentID: agent.SessionID(child1ID), Edge: ir.EdgeSubagent, Role: "Deep Tracer", TypeName: "research", Title: "Depth 2 Subagent", CWD: childWT, Path: wGrand.Path, Result: wGrand},
+		{SourceID: "s-f1", TargetID: agent.SessionID(forkID), ParentID: agent.SessionID(rootID), Edge: ir.EdgeFork, Title: "Alt Approach Fork", CWD: rootRepo, Path: wFork.Path, Result: wFork},
+	}
+	notes := []ir.SharedArtifact{{Name: "plan.md", RelPath: "plan.md", Content: []byte("SHARED-PLAN-BODY\n")}}
+	if err := m.FinalizeGraph(ctx, h, in, agent.SessionKey{Agent: id, Session: agent.SessionID(rootID)}, children, notes); err != nil {
 		t.Fatalf("FinalizeGraph: %v", err)
 	}
 
-	// Verify child DB has TrajectorySubagent source, parent_conversation_id, nesting_depth, subagent_spec.
-	childDB := toGemini + "/antigravity-cli/conversations/" + childID + ".db"
-	if got := rows(t, dst, childDB, "SELECT source FROM trajectory_meta")[0].Int("source"); got != pb.TrajectorySubagent {
-		t.Fatalf("expected child source=%d, got %d", pb.TrajectorySubagent, got)
+	// Write a minimal .hopsesh-tree.json beside root anchor recording the fork link, just as move does.
+	fh.Put(anchorOf(h, in, agent.SessionID(rootID))+".hopsesh-tree.json", []byte(`{"hopseshTree":"tree/1","treeId":"t1","rootFamily":"f-root","nodes":[{"nodeFamily":"f-fork","parentFamily":"f-root","edge":"fork","replicas":[{"endpoint":"ep","key":{"agent":"antigravity","session":"`+forkID+`"}}]}]}`), ts)
+
+	listing, err := m.List(ctx, h, in)
+	if err != nil {
+		t.Fatalf("List: %v", err)
 	}
-	trBytes := rows(t, dst, childDB, "SELECT data FROM trajectory_metadata_blob")[0]["data"].([]byte)
-	tr, err := pb.ReadTrajectory(trBytes)
-	if err != nil || tr.ParentID != rootID || tr.RootID != rootID || tr.Nesting != 1 || tr.SubagentRole != "Design challenges SDK" {
-		t.Fatalf("unexpected child trajectory: %+v err=%v", tr, err)
+	var rootSum agent.Summary
+	for _, s := range listing.Sessions {
+		if string(s.Key.Session) == rootID {
+			rootSum = s
+		}
+	}
+	if rootSum.Key.Session == "" || rootSum.Subagents != 2 {
+		t.Fatalf("expected root in List with 2 subagent descendants, got %+v", rootSum)
 	}
 
-	// Verify fork DB is top-level (no parent_conversation_id) with TrajectoryCLI.
-	forkDB := toGemini + "/antigravity-cli/conversations/" + forkID + ".db"
-	if got := rows(t, dst, forkDB, "SELECT source FROM trajectory_meta")[0].Int("source"); got != pb.TrajectoryCLI {
-		t.Fatalf("expected fork source=%d, got %d", pb.TrajectoryCLI, got)
+	// 1. DiscoverGraph default (children, no forks).
+	gs, err := m.DiscoverGraph(ctx, h, in, rootSum, agent.GraphOptions{IncludeChildren: true})
+	if err != nil {
+		t.Fatalf("DiscoverGraph: %v", err)
 	}
-	ftr, _ := pb.ReadTrajectory(rows(t, dst, forkDB, "SELECT data FROM trajectory_metadata_blob")[0]["data"].([]byte))
-	if ftr.ParentID != "" {
-		t.Fatalf("fork should not have parent_conversation_id, got %+v", ftr)
+	if len(gs.Nodes) != 3 || len(gs.NotePaths) != 1 {
+		t.Fatalf("DiscoverGraph nodes=%d notes=%d, want 3 nodes and 1 note: %+v", len(gs.Nodes), len(gs.NotePaths), gs)
+	}
+	if !strings.Contains(strings.Join(gs.Nodes[0].Workspace.AddedDirs, ","), addedRepo) {
+		t.Fatalf("root AddedDirs = %v, want %s", gs.Nodes[0].Workspace.AddedDirs, addedRepo)
+	}
+	if gs.Nodes[1].Role != "Worker One" || gs.Nodes[1].TypeName != "research" || gs.Nodes[1].Workspace.CWD != childWT {
+		t.Fatalf("unexpected child1 summary: %+v", gs.Nodes[1])
+	}
+	if gs.Nodes[2].ParentID != agent.SessionID(child1ID) || gs.Nodes[2].Depth != 2 || gs.Nodes[2].Role != "Deep Tracer" {
+		t.Fatalf("unexpected grand summary: %+v", gs.Nodes[2])
 	}
 
-	// Verify root addedDirs in Workspaces.
-	rootDB := toGemini + "/antigravity-cli/conversations/" + rootID + ".db"
-	rtr, _ := pb.ReadTrajectory(rows(t, dst, rootDB, "SELECT data FROM trajectory_metadata_blob")[0]["data"].([]byte))
-	if len(rtr.Workspaces) != 2 || rtr.Workspaces[1] != "file:///work/added" {
-		t.Fatalf("expected added dir workspace URI on root, got %+v", rtr.Workspaces)
+	// 2. DiscoverGraph with forks & OnlyChildren filtering (preserving ancestor chain to depth-2 child).
+	gsOnly, err := m.DiscoverGraph(ctx, h, in, rootSum, agent.GraphOptions{
+		IncludeChildren: true,
+		IncludeForks:    true,
+		OnlyChildren:    []string{"Deep Tracer"},
+	})
+	if err != nil {
+		t.Fatalf("DiscoverGraph OnlyChildren: %v", err)
+	}
+	if len(gsOnly.Nodes) != 3 || string(gsOnly.Nodes[2].Key.Session) != grandID {
+		t.Fatalf("expected root -> child1 -> grand ancestor chain, got %+v", gsOnly.Nodes)
 	}
 
-	// Verify sidecar JSON and no sidecar written for fork.
-	sidecarPath := toGemini + "/antigravity-cli/brain/" + rootID + "/.system_generated/subagents/" + childID + ".json"
-	sb, ok := dst.Get(sidecarPath)
-	if !ok {
-		t.Fatalf("missing subagent sidecar %s", sidecarPath)
+	// 3. MaxDepth = 1 excludes depth-2 grandchild.
+	gsDepth1, err := m.DiscoverGraph(ctx, h, in, rootSum, agent.GraphOptions{IncludeChildren: true, MaxDepth: 1})
+	if err != nil {
+		t.Fatalf("DiscoverGraph MaxDepth=1: %v", err)
 	}
-	var sc subagentSidecarJSON
-	if err := json.Unmarshal(sb, &sc); err != nil || sc.ConversationID != childID || sc.State != "SUBAGENT_STATE_ALIVE" || sc.SubagentDescriptor.Role != "Design challenges SDK" {
-		t.Fatalf("unexpected sidecar: %s (%v)", sb, err)
+	if len(gsDepth1.Nodes) != 2 {
+		t.Fatalf("expected 2 nodes at MaxDepth=1, got %+v", gsDepth1.Nodes)
 	}
-	if _, ok := dst.Get(toGemini + "/antigravity-cli/brain/" + rootID + "/.system_generated/subagents/" + forkID + ".json"); ok {
-		t.Fatal("fork should not get a subagent descriptor sidecar")
+
+	// 4. ReadGraph full & with incremental cursors.
+	full, err := m.ReadGraph(ctx, h, in, rootSum, nil, agent.GraphOptions{IncludeChildren: true, IncludeForks: true})
+	if err != nil {
+		t.Fatalf("ReadGraph: %v", err)
 	}
-	notePath := toGemini + "/hopsesh/antigravity/trees/" + rootID + "/notes/handover.md"
-	if nb, ok := dst.Get(notePath); !ok || string(nb) != "shared notes" {
-		t.Fatalf("missing or wrong shared note %s: %q", notePath, nb)
+	if len(full.Nodes) != 4 || len(full.Notes) != 1 || string(full.Notes[0].Content) != "SHARED-PLAN-BODY\n" {
+		t.Fatalf("unexpected ReadGraph output: nodes=%d notes=%+v", len(full.Nodes), full.Notes)
+	}
+
+	cursors := map[agent.SessionID]ir.Cursor{
+		agent.SessionID(rootID):   wRoot.Cursor,
+		agent.SessionID(child1ID): wChild1.Cursor,
+		agent.SessionID(grandID):  wGrand.Cursor,
+		agent.SessionID(forkID):   wFork.Cursor,
+	}
+	delta, err := m.ReadGraph(ctx, h, in, rootSum, cursors, agent.GraphOptions{IncludeChildren: true, IncludeForks: true})
+	if err != nil {
+		t.Fatalf("ReadGraph with cursors: %v", err)
+	}
+	for _, n := range delta.Nodes {
+		if len(n.Segment.Nodes) != 0 {
+			t.Fatalf("expected 0 new nodes after exact cursor on %s, got %d", n.ID, len(n.Segment.Nodes))
+		}
 	}
 }

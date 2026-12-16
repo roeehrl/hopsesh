@@ -517,17 +517,22 @@ func (m *Module) DiscoverGraph(ctx context.Context, h agent.Host, in agent.Insta
 	// Shared notes: side-session-notes/<rootDesktopID>/* and any hopsesh-returned tree notes.
 	var notePaths []string
 	noteSeen := map[string]bool{}
-	addNotesDir := func(dir string) {
+	var addNotesDir func(dir string)
+	addNotesDir = func(dir string) {
 		entries, err := fsys.ReadDir(dir)
 		if err != nil {
 			return
 		}
 		slices.SortFunc(entries, func(a, b fs.FileInfo) int { return cmp.Compare(a.Name(), b.Name()) })
 		for _, e := range entries {
-			if e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+			if strings.HasPrefix(e.Name(), ".") {
 				continue
 			}
 			p := pa.Join(dir, e.Name())
+			if e.IsDir() {
+				addNotesDir(p)
+				continue
+			}
 			if !noteSeen[p] {
 				noteSeen[p] = true
 				notePaths = append(notePaths, p)
@@ -601,7 +606,7 @@ func (m *Module) ReadGraph(ctx context.Context, h agent.Host, in agent.Install, 
 				Title:     n.Title,
 				GitBranch: n.Workspace.GitBranch,
 			}}
-		case n.Edge == ir.EdgeSubagent:
+		case n.Edge == ir.EdgeSubagent || strings.Contains(toSlash(n.Summary.Path), "/subagents/"):
 			seg, err = readSegment(ctx, h, in, n.Summary, cur, true)
 		default:
 			seg, err = readSegment(ctx, h, in, n.Summary, cur, false)

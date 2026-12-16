@@ -84,7 +84,7 @@ func (m *Module) ContextCapacity(ctx context.Context, h agent.Host, in agent.Ins
 			return c, err
 		}
 		nativeModel := ""
-		branch, err := activeBranch(recs)
+		branch, err := activeBranchMode(recs, strings.Contains(toSlash(s.Path), "/subagents/"))
 		if err != nil {
 			return c, err
 		}

@@ -1,10 +1,13 @@
 package antigravity
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/roeehrl/hopsesh/sdk/agent"
@@ -32,6 +35,341 @@ func (*Module) GraphProfile(agent.Install) ir.GraphProfile {
 		ParentFirst:       false,
 		MaxDepth:          4,
 	}
+}
+
+// DiscoverGraph discovers a root Antigravity conversation's child subagent conversations
+// recursively (via trajectory_metadata_blob parent/root ids, conversation_summaries.db
+// parent links, and brain/<parent>/.system_generated/subagents/<child>.json descriptors),
+// optional hopsesh fork links, and shared notes under trees/<rootID>/notes/.
+func (m *Module) DiscoverGraph(ctx context.Context, h agent.Host, in agent.Install, root agent.Summary, opts agent.GraphOptions) (agent.GraphSummary, error) {
+	if err := versionGate(in); err != nil {
+		return agent.GraphSummary{}, err
+	}
+	if _, err := sqlOf(h); err != nil {
+		return singleGraphSummary(root), nil
+	}
+
+	st, err := locate(h, in, root.Key.Session)
+	if err != nil {
+		return agent.GraphSummary{}, err
+	}
+	convs, err := conversations(h, st)
+	if err != nil {
+		return agent.GraphSummary{}, err
+	}
+	rootID := string(root.Key.Session)
+	if convs[rootID] == nil {
+		return agent.GraphSummary{}, fmt.Errorf("%w: no Antigravity conversation %s", agent.ErrNotFound, root.Key.Session)
+	}
+
+	rows := summaries(ctx, h, st)
+	annos := annotationInfos(h, st)
+
+	readCache := map[string]conv{}
+	readErrors := map[string]error{}
+	loadConv := func(sid string) (conv, bool) {
+		if c, ok := readCache[sid]; ok {
+			return c, true
+		}
+		if _, failed := readErrors[sid]; failed {
+			return conv{}, false
+		}
+		c, rerr := readConv(ctx, h, st.db(h, sid))
+		if rerr != nil {
+			readErrors[sid] = rerr
+			return conv{}, false
+		}
+		readCache[sid] = c
+		return c, true
+	}
+
+	parentOf := map[string]string{}
+	rootOf := map[string]string{}
+	for _, sid := range sortedIDs(convs) {
+		if r, ok := rows[sid]; ok && r.ID != "" {
+			if r.Parent != "" {
+				parentOf[sid] = r.Parent
+			}
+			// Always read full metadata if it's root, a child, or missing parent info when
+			// cache may not record subagent metadata yet.
+			if sid != rootID && r.Parent == "" && !r.child() {
+				continue
+			}
+		}
+		if c, ok := loadConv(sid); ok {
+			if c.Trajectory.ParentID != "" {
+				parentOf[sid] = c.Trajectory.ParentID
+			}
+			if c.Trajectory.RootID != "" {
+				rootOf[sid] = c.Trajectory.RootID
+			}
+		}
+	}
+
+	// Build parent -> sorted direct child IDs index.
+	childrenByParent := map[string][]string{}
+	addChildEdge := func(p, child string) {
+		if p == "" || child == "" || p == child || convs[child] == nil {
+			return
+		}
+		if !slices.Contains(childrenByParent[p], child) {
+			childrenByParent[p] = append(childrenByParent[p], child)
+		}
+	}
+	for _, sid := range sortedIDs(convs) {
+		if p := parentOf[sid]; p != "" {
+			addChildEdge(p, sid)
+		} else if rootOf[sid] == rootID && sid != rootID {
+			addChildEdge(rootID, sid)
+		}
+	}
+
+	// Load brain sidecar descriptors for each parent encountered.
+	sidecarByParentChild := map[string]map[string]subagentSidecarJSON{}
+	loadSidecars := func(parentID string) map[string]subagentSidecarJSON {
+		if m, ok := sidecarByParentChild[parentID]; ok {
+			return m
+		}
+		out := map[string]subagentSidecarJSON{}
+		dir := h.Path().Join(st.Dir, "brain", parentID, ".system_generated", "subagents")
+		entries, err := h.FS().ReadDir(dir)
+		if err == nil {
+			for _, e := range entries {
+				if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+					continue
+				}
+				b, rerr := h.FS().ReadFile(h.Path().Join(dir, e.Name()), 256<<10)
+				if rerr != nil {
+					continue
+				}
+				var sc subagentSidecarJSON
+				if json.Unmarshal(b, &sc) == nil {
+					cid := sc.ConversationID
+					if cid == "" {
+						cid = strings.TrimSuffix(e.Name(), ".json")
+						sc.ConversationID = cid
+					}
+					if cid != "" {
+						out[cid] = sc
+					}
+				}
+			}
+		}
+		sidecarByParentChild[parentID] = out
+		return out
+	}
+
+	// Also surface root-sidecar or tree-manifest fork links if requested.
+	forkLinks := map[string][]string{}
+	if opts.IncludeForks {
+		for _, fl := range readTreeForkIDs(h, in, root.Key.Session) {
+			if fl != rootID && convs[fl] != nil {
+				forkLinks[rootID] = append(forkLinks[rootID], fl)
+			}
+		}
+	}
+
+	rootConv, _ := loadConv(rootID)
+	rootRow := rows[rootID]
+	rootSubCount := len(childrenByParent[rootID])
+	rootSum := summaryOf(h, in, convs[rootID], rootRow, rootConv, readAnnotation(h, st, rootID, annos), rootSubCount)
+	if rootSum.Title == "" && root.Title != "" {
+		rootSum.Title = root.Title
+	}
+	rootWS := workspaceFromTrajectory(h, rootConv, rootSum.CWD, subagentSidecarJSON{})
+	if rootWS.CWD == "" {
+		rootWS.CWD = nonEmptyStr(rootSum.CWD, root.CWD)
+	}
+	if rootSum.CWD == "" {
+		rootSum.CWD = rootWS.CWD
+	}
+
+	nodes := []agent.GraphNodeSummary{{
+		Key:       rootSum.Key,
+		RootID:    root.Key.Session,
+		Depth:     0,
+		Title:     rootSum.Title,
+		Workspace: rootWS,
+		Summary:   rootSum,
+	}}
+
+	seen := map[string]bool{rootID: true}
+	if opts.IncludeChildren || opts.IncludeForks {
+		type edgeCandidate struct {
+			id   string
+			edge ir.EdgeKind
+		}
+		queue := []int{0}
+		for len(queue) > 0 {
+			curIdx := queue[0]
+			queue = queue[1:]
+			cur := nodes[curIdx]
+			if opts.MaxDepth > 0 && cur.Depth >= opts.MaxDepth {
+				continue
+			}
+			curID := string(cur.Key.Session)
+
+			var candidates []edgeCandidate
+			if opts.IncludeChildren {
+				sidecars := loadSidecars(curID)
+				for _, cid := range childrenByParent[curID] {
+					candidates = append(candidates, edgeCandidate{id: cid, edge: ir.EdgeSubagent})
+				}
+				var scIDs []string
+				for cid := range sidecars {
+					if !slices.Contains(childrenByParent[curID], cid) {
+						scIDs = append(scIDs, cid)
+					}
+				}
+				slices.Sort(scIDs)
+				for _, cid := range scIDs {
+					if convs[cid] != nil {
+						candidates = append(candidates, edgeCandidate{id: cid, edge: ir.EdgeSubagent})
+					}
+				}
+			}
+			if opts.IncludeForks {
+				var flIDs = slices.Clone(forkLinks[curID])
+				slices.Sort(flIDs)
+				for _, fl := range flIDs {
+					candidates = append(candidates, edgeCandidate{id: fl, edge: ir.EdgeFork})
+				}
+			}
+
+			sidecars := sidecarByParentChild[curID]
+			for _, cand := range candidates {
+				cid := cand.id
+				if seen[cid] || convs[cid] == nil {
+					continue
+				}
+				seen[cid] = true
+				c, _ := loadConv(cid)
+				row := rows[cid]
+				sc := sidecars[cid]
+				childCount := len(childrenByParent[cid])
+				csum := summaryOf(h, in, convs[cid], row, c, readAnnotation(h, st, cid, annos), childCount)
+				ws := workspaceFromTrajectory(h, c, csum.CWD, sc)
+				if ws.CWD == "" {
+					ws.CWD = csum.CWD
+				}
+				if csum.CWD == "" {
+					csum.CWD = ws.CWD
+				}
+				role := firstNonEmptyStr(sc.SubagentDescriptor.Role, c.Trajectory.SubagentRole)
+				typeName := firstNonEmptyStr(sc.SubagentDescriptor.TypeName, c.Trajectory.SubagentType)
+				title := firstNonEmptyStr(csum.Title, role, typeName, cid)
+				csum.Title = title
+				status := firstNonEmptyStr(runStatus(row.Status), sidecarRunStatus(sc.State))
+				depth := cur.Depth + 1
+				if c.Trajectory.Nesting > depth && cand.edge != ir.EdgeFork {
+					depth = c.Trajectory.Nesting
+				}
+
+				nodes = append(nodes, agent.GraphNodeSummary{
+					Key:       csum.Key,
+					ParentID:  cur.Key.Session,
+					RootID:    root.Key.Session,
+					Edge:      cand.edge,
+					Depth:     depth,
+					Name:      role,
+					Title:     title,
+					Role:      role,
+					TypeName:  typeName,
+					Status:    status,
+					Workspace: ws,
+					Summary:   csum,
+				})
+				queue = append(queue, len(nodes)-1)
+			}
+		}
+	}
+
+	if len(opts.OnlyChildren) > 0 {
+		nodes = filterGraphNodes(nodes, opts.OnlyChildren)
+	}
+
+	// Probe Live() once across all selected nodes.
+	ids := make([]agent.SessionID, 0, len(nodes))
+	for _, n := range nodes {
+		ids = append(ids, n.Key.Session)
+	}
+	if liveMap, err := m.Live(ctx, h, in, ids); err == nil {
+		for i := range nodes {
+			nodes[i].Live = liveMap[nodes[i].Key.Session]
+		}
+	}
+
+	return agent.GraphSummary{
+		Root:      rootSum.Key,
+		Nodes:     nodes,
+		NotePaths: discoverSharedNotePaths(h, in, root.Key.Session),
+	}, nil
+}
+
+// ReadGraph lifts an entire Antigravity session graph (root, subagents, optional forks,
+// and shared notes) into IR, reading each node from its own cursor.
+func (m *Module) ReadGraph(ctx context.Context, h agent.Host, in agent.Install, root agent.Summary, cursors map[agent.SessionID]ir.Cursor, opts agent.GraphOptions) (ir.SessionGraph, error) {
+	gs, err := m.DiscoverGraph(ctx, h, in, root, opts)
+	if err != nil {
+		return ir.SessionGraph{}, err
+	}
+	nodes := make([]ir.SessionNode, 0, len(gs.Nodes))
+	for _, gn := range gs.Nodes {
+		var from ir.Cursor
+		if cursors != nil {
+			from = cursors[gn.Key.Session]
+		}
+		seg, err := m.Read(ctx, h, in, gn.Summary, from)
+		if err != nil {
+			return ir.SessionGraph{}, fmt.Errorf("reading %s: %w", gn.Key.Session, err)
+		}
+		nodes = append(nodes, ir.SessionNode{
+			ID:           string(gn.Key.Session),
+			ParentID:     string(gn.ParentID),
+			RootID:       string(gs.Root.Session),
+			Edge:         gn.Edge,
+			Depth:        gn.Depth,
+			Name:         gn.Name,
+			Title:        gn.Title,
+			Role:         gn.Role,
+			TypeName:     gn.TypeName,
+			Status:       gn.Status,
+			StatusDetail: gn.StatusDetail,
+			SpawnCallID:  gn.SpawnCallID,
+			Workspace:    gn.Workspace,
+			Segment:      seg,
+		})
+	}
+
+	notesRoot := sharedNotesDir(h, in, root.Key.Session)
+	var notes []ir.SharedArtifact
+	maxRead := ir.LimitsFrom(ctx).NativeFileBytes
+	for _, np := range gs.NotePaths {
+		b, err := h.FS().ReadFile(np, maxRead)
+		if err != nil {
+			continue
+		}
+		rel := strings.TrimPrefix(strings.TrimPrefix(np, notesRoot), h.Path().Sep())
+		rel = strings.ReplaceAll(rel, `\`, "/")
+		if rel == "" {
+			rel = path.Base(strings.ReplaceAll(np, `\`, "/"))
+		}
+		notes = append(notes, ir.SharedArtifact{
+			Name:    path.Base(rel),
+			RelPath: rel,
+			Content: b,
+		})
+	}
+
+	g := ir.SessionGraph{
+		RootID: string(gs.Root.Session),
+		Nodes:  nodes,
+		Notes:  notes,
+	}
+	if err := g.Validate(); err != nil {
+		return ir.SessionGraph{}, err
+	}
+	return g, nil
 }
 
 // WriteChild writes a child subagent or fork conversation into agy's store.
@@ -108,6 +446,156 @@ func (m *Module) FinalizeGraph(ctx context.Context, h agent.Host, in agent.Insta
 	return nil
 }
 
+func singleGraphSummary(root agent.Summary) agent.GraphSummary {
+	return agent.GraphSummary{
+		Root: root.Key,
+		Nodes: []agent.GraphNodeSummary{{
+			Key:       root.Key,
+			RootID:    root.Key.Session,
+			Title:     root.Title,
+			Workspace: ir.WorkspaceRef{CWD: root.CWD, GitBranch: root.GitBranch},
+			Summary:   root,
+		}},
+	}
+}
+
+func workspaceFromTrajectory(h agent.Host, c conv, fallbackCWD string, sc subagentSidecarJSON) ir.WorkspaceRef {
+	var ws ir.WorkspaceRef
+	ws.GitBranch = c.Trajectory.Branch
+	seen := map[string]bool{}
+	add := func(u string) {
+		p := uriPath(h, u)
+		if p == "" || seen[p] {
+			return
+		}
+		seen[p] = true
+		if ws.CWD == "" {
+			ws.CWD = p
+		} else {
+			ws.AddedDirs = append(ws.AddedDirs, p)
+		}
+	}
+	for _, u := range c.Trajectory.Workspaces {
+		add(u)
+	}
+	for _, u := range sc.WorkspaceUris {
+		add(u)
+	}
+	if ws.CWD == "" {
+		ws.CWD = fallbackCWD
+	}
+	return ws
+}
+
+func sharedNotesDir(h agent.Host, in agent.Install, rootID agent.SessionID) string {
+	return h.Path().Join(in.Root(rootGemini), "hopsesh", string(id), "trees", string(rootID), "notes")
+}
+
+func discoverSharedNotePaths(h agent.Host, in agent.Install, rootID agent.SessionID) []string {
+	rootDir := sharedNotesDir(h, in, rootID)
+	var out []string
+	var walk func(dir string)
+	walk = func(dir string) {
+		entries, err := h.FS().ReadDir(dir)
+		if err != nil {
+			return
+		}
+		slices.SortFunc(entries, func(a, b fs.FileInfo) int { return cmp.Compare(a.Name(), b.Name()) })
+		for _, e := range entries {
+			p := h.Path().Join(dir, e.Name())
+			if e.IsDir() {
+				walk(p)
+			} else if e.Mode().IsRegular() {
+				out = append(out, p)
+			}
+		}
+	}
+	walk(rootDir)
+	return out
+}
+
+func readTreeForkIDs(h agent.Host, in agent.Install, rootID agent.SessionID) []string {
+	b, err := h.FS().ReadFile(anchorOf(h, in, rootID)+".hopsesh-tree.json", 4<<20)
+	if err != nil {
+		return nil
+	}
+	var tm struct {
+		Nodes []struct {
+			Edge     ir.EdgeKind `json:"edge"`
+			Replicas []struct {
+				Key        agent.SessionKey  `json:"key"`
+				ReplacedBy *agent.SessionKey `json:"replacedBy"`
+			} `json:"replicas"`
+		} `json:"nodes"`
+	}
+	if json.Unmarshal(b, &tm) != nil {
+		return nil
+	}
+	var out []string
+	for _, n := range tm.Nodes {
+		if n.Edge != ir.EdgeFork {
+			continue
+		}
+		for _, r := range n.Replicas {
+			if r.ReplacedBy == nil && r.Key.Agent == id && r.Key.Profile == in.ProfileID() && r.Key.Session != "" {
+				out = append(out, string(r.Key.Session))
+			}
+		}
+	}
+	return out
+}
+
+func filterGraphNodes(nodes []agent.GraphNodeSummary, selectors []string) []agent.GraphNodeSummary {
+	if len(nodes) == 0 {
+		return nil
+	}
+	byID := make(map[agent.SessionID]agent.GraphNodeSummary, len(nodes))
+	for _, n := range nodes {
+		byID[n.Key.Session] = n
+	}
+	keep := map[agent.SessionID]bool{nodes[0].Key.Session: true}
+	matches := func(n agent.GraphNodeSummary) bool {
+		sid := string(n.Key.Session)
+		for _, sel := range selectors {
+			sel = strings.TrimSpace(sel)
+			if sel == "" {
+				continue
+			}
+			if sid == sel || strings.EqualFold(n.Name, sel) || strings.EqualFold(n.Title, sel) ||
+				strings.EqualFold(n.Role, sel) || (len(sel) >= 4 && strings.HasPrefix(sid, sel)) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, n := range nodes[1:] {
+		if matches(n) {
+			cur := n.Key.Session
+			for cur != "" && !keep[cur] {
+				keep[cur] = true
+				cur = byID[cur].ParentID
+			}
+		}
+	}
+	out := make([]agent.GraphNodeSummary, 0, len(nodes))
+	for _, n := range nodes {
+		if keep[n.Key.Session] {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+func sidecarRunStatus(state string) string {
+	switch state {
+	case "SUBAGENT_STATE_ALIVE":
+		return "idle"
+	case "SUBAGENT_STATE_RUNNING":
+		return "busy"
+	}
+	return ""
+}
+
 func firstNonEmptyStr(vals ...string) string {
 	for _, v := range vals {
 		if v != "" {
@@ -115,4 +603,11 @@ func firstNonEmptyStr(vals ...string) string {
 		}
 	}
 	return ""
+}
+
+func nonEmptyStr(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
 }

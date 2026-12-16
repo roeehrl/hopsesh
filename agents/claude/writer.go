@@ -148,10 +148,13 @@ func (m *Module) Write(ctx context.Context, h agent.Host, in agent.Install, req 
 }
 
 type writer struct {
-	session, version, cwd, branch, model string
-	operation                            string
-	parent                               string // uuid the next record chains to
-	provenance                           map[string]ir.Item
+	session, recordID, version, cwd, branch, model string
+	operation                                      string
+	parent                                         string // uuid the next record chains to
+	sidechain                                      bool
+	agentID                                        string
+	derivedFrom                                    string
+	provenance                                     map[string]ir.Item
 }
 
 // records renders items as transcript lines (each ending in a newline).
@@ -162,6 +165,22 @@ func (w *writer) records(req ir.WriteRequest) []byte {
 		w.operation = string(req.Expect.Head)
 	}
 	w.provenance = map[string]ir.Item{}
+	if w.derivedFrom != "" && req.Mode == ir.WriteNew {
+		started := req.Header.Created
+		if started.IsZero() {
+			started = time.Now()
+		}
+		b.Write(encodeRecord(map[string]any{
+			"type": "derived-from",
+			"sessions": []map[string]any{{
+				"type":    "claude_code_session",
+				"id":      w.derivedFrom,
+				"via":     "fork",
+				"started": started.UTC().Format("2006-01-02T15:04:05.000Z"),
+			}},
+		}))
+		b.WriteByte('\n')
+	}
 	lastPrompt := ""
 	for _, it := range req.Items {
 		switch {
@@ -179,16 +198,18 @@ func (w *writer) records(req ir.WriteRequest) []byte {
 			w.line(&b, it, "assistant", []any{map[string]any{"type": "text", "text": it.Text}}, "end_turn")
 		}
 	}
-	if req.Header.Title != "" { // on an append, this also clears a legacy title label
-		b.Write(encodeRecord(map[string]any{"type": "custom-title", "customTitle": req.Header.Title, "sessionId": w.session}))
+	if !w.sidechain {
+		if req.Header.Title != "" { // on an append, this also clears a legacy title label
+			b.Write(encodeRecord(map[string]any{"type": "custom-title", "customTitle": req.Header.Title, "sessionId": w.session}))
+			b.WriteByte('\n')
+		}
+		lp := map[string]any{"type": "last-prompt", "leafUuid": w.parent, "sessionId": w.session}
+		if lastPrompt != "" {
+			lp["lastPrompt"] = lastPrompt
+		}
+		b.Write(encodeRecord(lp))
 		b.WriteByte('\n')
 	}
-	lp := map[string]any{"type": "last-prompt", "leafUuid": w.parent, "sessionId": w.session}
-	if lastPrompt != "" {
-		lp["lastPrompt"] = lastPrompt
-	}
-	b.Write(encodeRecord(lp))
-	b.WriteByte('\n')
 	return []byte(b.String())
 }
 
@@ -211,10 +232,16 @@ func (w *writer) line(b *strings.Builder, it ir.Item, typ string, content any, s
 	}
 	// Field order follows Claude Code's own records.
 	rec := []kv{
-		{"parentUuid", parent}, {"isSidechain", false}, {"userType", "external"}, {"cwd", w.cwd},
-		{"sessionId", w.session}, {"version", w.version}, {"gitBranch", w.branch}, {"type", typ},
-		{"message", msg}, {"uuid", u}, {"timestamp", ts.UTC().Format("2006-01-02T15:04:05.000Z")}, {"entrypoint", "cli"},
+		{"parentUuid", parent}, {"isSidechain", w.sidechain}, {"userType", "external"}, {"cwd", w.cwd},
+		{"sessionId", w.session},
 	}
+	if w.sidechain && w.agentID != "" {
+		rec = append(rec, kv{"agentId", w.agentID})
+	}
+	rec = append(rec,
+		kv{"version", w.version}, kv{"gitBranch", w.branch}, kv{"type", typ},
+		kv{"message", msg}, kv{"uuid", u}, kv{"timestamp", ts.UTC().Format("2006-01-02T15:04:05.000Z")}, kv{"entrypoint", "cli"},
+	)
 	b.Write(encodeOrdered(rec))
 	b.WriteByte('\n')
 	w.parent = u
@@ -223,7 +250,11 @@ func (w *writer) line(b *strings.Builder, it ir.Item, typ string, content any, s
 // uuid is deterministic per session and node, so writing the same conversion twice gives
 // the same records (a name-based UUID, version 5 layout).
 func (w *writer) uuid(it ir.Item, salt string) string {
-	sum := sha1.Sum([]byte("hopsesh:" + w.session + ":" + w.operation + ":" + string(it.Node) + ":" + salt))
+	scope := w.recordID
+	if scope == "" {
+		scope = w.session
+	}
+	sum := sha1.Sum([]byte("hopsesh:" + scope + ":" + w.operation + ":" + string(it.Node) + ":" + salt))
 	sum[6] = (sum[6] & 0x0f) | 0x50
 	sum[8] = (sum[8] & 0x3f) | 0x80
 	return fmt.Sprintf("%x-%x-%x-%x-%x", sum[0:4], sum[4:6], sum[6:8], sum[8:10], sum[10:16])

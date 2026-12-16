@@ -629,6 +629,7 @@ func applyGraphContinue(
 		} else {
 			req.ParentID = actualIDs[gn.ParentID]
 			req.RootID = actualIDs[gp.graph.RootID]
+			req.RootCWD = p.Target.CWD
 			req.Depth = gn.Depth
 			req.Edge = gn.Edge
 			req.Name = gn.Name
@@ -792,6 +793,9 @@ func resolveChildCWD(p *Plan, in Input, n ir.SessionNode, _ agent.Host, _ agent.
 	}
 	// Same machine: preserve existing local child worktrees and added directories directly.
 	if in.Source.Machine.Name == in.Target.Machine.Name {
+		if in.Target.Machine.Local && realIntended(cwd) == realIntended(p.Target.CWD) {
+			return p.Target.CWD
+		}
 		return cwd
 	}
 	if cwd == in.Session.CWD {

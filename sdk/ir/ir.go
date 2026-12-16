@@ -254,6 +254,7 @@ type WriteRequest struct {
 	// Optional graph fields for writing child sub-sessions, forks, or roots with rosters.
 	ParentID      string         `json:"parentId,omitempty"`
 	RootID        string         `json:"rootId,omitempty"`
+	RootCWD       string         `json:"rootCwd,omitempty"`
 	Depth         int            `json:"depth,omitempty"`
 	Edge          EdgeKind       `json:"edge,omitempty"`
 	Name          string         `json:"name,omitempty"`

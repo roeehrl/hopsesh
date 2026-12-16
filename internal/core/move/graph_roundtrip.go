@@ -282,10 +282,12 @@ func prepareGraphRoundTrip(
 			snapshotFork:  snapshotFork,
 		}
 
+		crossAccountSameAgent := opt.OtherAccount && src.Module.Spec().ID == spec.ID
+
 		// Try matching an existing destination replica in TreeManifest when staying on the same line.
 		var dstRep lineage.TreeReplica
 		var hasDst bool
-		if hasTgtReader && !opt.Fork && !snapshotFork && !opt.NewReplica && !opt.OtherAccount {
+		if hasTgtReader && !opt.Fork && !snapshotFork && !opt.NewReplica && !crossAccountSameAgent {
 			dstRep, hasDst = baseTree.FindActiveReplica(cm.Family, p.Target.ID, tgt.Install.BindingID(), spec.ID, tgt.Install.ProfileID(), childTgtLine)
 		}
 
@@ -351,7 +353,7 @@ func prepareGraphRoundTrip(
 
 					case lineage.Subset(dstCov, srcCov):
 						childCap, capErr := agent.CapacityFor(ctx, tgt.Module, targetHost, tgt.Install, &dstSum)
-						canAppend := gprof.PerChildAppend && writerProf.PortableAppend && !opt.Bounded && capErr == nil && !childCap.Unknown && childCap.Allowance() >= 4096
+						canAppend := gprof.PerChildAppend && writerProf.PortableAppend && !opt.Bounded && !crossAccountSameAgent && capErr == nil && !childCap.Unknown && childCap.Allowance() >= 4096
 						deltaNodes := missingNodes(gn.Segment.Nodes, dstCov)
 						if canAppend && len(deltaNodes) == 0 {
 							pc.relation = graphActionSame
@@ -405,13 +407,17 @@ func prepareGraphRoundTrip(
 		}
 
 		if pc.targetID == "" {
+			tcwd := resolveChildCWD(p, in, *gn, srcHost, targetHost)
 			tid := allocateChildID(tgt.Module, tgt.Install, p.OperationID, gn.ID, idx+1)
 			for usedIDs[tid] {
 				tid = allocateChildID(tgt.Module, tgt.Install, p.OperationID, fmt.Sprintf("%s:%d", gn.ID, len(usedIDs)), len(usedIDs)+1)
 			}
+			if spec.ID == "claude" && gn.Edge != ir.EdgeFork && tcwd == p.Target.CWD && !strings.HasPrefix(string(tid), "agent-") {
+				tid = agent.SessionID("agent-" + string(tid))
+			}
 			usedIDs[tid] = true
 			pc.targetID = tid
-			pc.targetCWD = resolveChildCWD(p, in, *gn, srcHost, targetHost)
+			pc.targetCWD = tcwd
 		}
 
 		state.children[gn.ID] = pc
