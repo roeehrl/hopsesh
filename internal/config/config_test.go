@@ -241,30 +241,35 @@ func TestWindowLayout(t *testing.T) {
 func TestList(t *testing.T) {
 	t.Setenv("HOPSESH_CONFIG_DIR", t.TempDir())
 	c := Defaults()
+	if !c.List.HideMovedOn() || c.List.HideStaleDaysValue() != DefaultHideStaleDays {
+		t.Fatalf("expected default hide_moved=true and hide_stale_days=%d, got %v %d", DefaultHideStaleDays, c.List.HideMovedOn(), c.List.HideStaleDaysValue())
+	}
 	if err := Save(c); err != nil {
 		t.Fatal(err)
 	}
 	if b, _ := os.ReadFile(Path()); strings.Contains(string(b), "[list") {
 		t.Fatalf("an unset list is written:\n%s", b)
 	}
+	off := false
+	zero := 0
 	c.List = List{GroupBy: "location", SortBy: "title", SortReverse: true, Density: "compact", CollapseInactive: true,
+		HideMoved: &off, HideStaleDays: &zero,
 		Collapsed: []string{"location:laptop"}, Expanded: []string{"location:here"},
 		Filter: ListFilter{Status: []string{"working", "idle", "needs"}, Location: []string{"clouds"}, LocationNot: true, Agent: []string{"codex"},
 			Repository: []string{"github.com/o/r"}, LastActive: "7d", Has: []string{"tab"}}}
 	c.Agents = map[string]Agent{"claude": {Place: PlaceTerminal}, "codex": {Place: PlaceHere}}
-	off := false
 	c.Previews = &off
 	if err := Save(c); err != nil {
 		t.Fatal(err)
 	}
 	b, _ := os.ReadFile(Path())
-	for _, want := range []string{"[list]", "[list.filter]", "group_by = \"location\"", "status = [\"working\", \"idle\", \"needs\"]", "[agents.claude]", "place = \"terminal\"", "previews = false"} {
+	for _, want := range []string{"[list]", "[list.filter]", "group_by = \"location\"", "hide_moved = false", "hide_stale_days = 0", "status = [\"working\", \"idle\", \"needs\"]", "[agents.claude]", "place = \"terminal\"", "previews = false"} {
 		if !strings.Contains(string(b), want) {
 			t.Errorf("the file lacks %s:\n%s", want, b)
 		}
 	}
 	back, err := Load()
-	if err != nil || !reflect.DeepEqual(back.List, c.List) || !reflect.DeepEqual(back.Agents, c.Agents) || back.PreviewsOn() {
+	if err != nil || !reflect.DeepEqual(back.List, c.List) || !reflect.DeepEqual(back.Agents, c.Agents) || back.PreviewsOn() || back.List.HideMovedOn() || back.List.HideStaleDaysValue() != 0 {
 		t.Fatalf("%+v %+v %v", back.List, back.Agents, err)
 	}
 	for _, bad := range []List{{GroupBy: "folder"}, {SortBy: "size-desc"}, {Density: "dense"}, {Filter: ListFilter{Status: []string{"running"}}},

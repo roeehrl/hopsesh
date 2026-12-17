@@ -11,7 +11,7 @@ import { statusKey, placesOf, key as entryKey } from "./actions.js";
 import { isOldCopy } from "./guard.js";
 
 const emptyFilter = () => ({ account:[],accountNot:false,tag:[],tagNot:false,status: [], statusNot: false, location: [], locationNot: false, agent: [], agentNot: false, repository: [], repositoryNot: false, lastActive: "", has: [], hasNot: false });
-export const DEFAULTS = { groupBy: "repository", sortBy: "last-active", sortReverse: false, density: "comfortable", collapseInactive: false, hideMoved: false, hideStaleDays: 0 };
+export const DEFAULTS = { groupBy: "repository", sortBy: "last-active", sortReverse: false, density: "comfortable", collapseInactive: false, hideMoved: true, hideStaleDays: 30 };
 
 let lastStaleDays = 30;
 
@@ -24,11 +24,13 @@ let loaded = false;
 export function load(l) {
   if (!l || loaded) return;
   loaded = true;
-  const staleDays = Math.max(0, Math.min(3650, parseInt(l.hideStaleDays, 10) || 0));
+  const rawStale = l.hideStaleDays === undefined ? DEFAULTS.hideStaleDays : parseInt(l.hideStaleDays, 10);
+  const staleDays = Number.isNaN(rawStale) ? DEFAULTS.hideStaleDays : Math.max(0, Math.min(3650, rawStale));
   if (staleDays > 0) lastStaleDays = staleDays;
   Object.assign(list, {
     decided: !!l.decided, groupBy: l.groupBy || DEFAULTS.groupBy, sortBy: l.sortBy || DEFAULTS.sortBy, sortReverse: !!l.sortReverse,
-    density: l.density || DEFAULTS.density, collapseInactive: !!l.collapseInactive, hideMoved: !!l.hideMoved, hideStaleDays: staleDays,
+    density: l.density || DEFAULTS.density, collapseInactive: !!l.collapseInactive,
+    hideMoved: l.hideMoved === undefined ? DEFAULTS.hideMoved : !!l.hideMoved, hideStaleDays: staleDays,
     collapsed: [...(l.collapsed || [])], expanded: [...(l.expanded || [])],
     filter: Object.assign(emptyFilter(), l.filter || {}),
   });

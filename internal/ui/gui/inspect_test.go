@@ -116,7 +116,7 @@ func TestSaveList(t *testing.T) {
 	t.Cleanup(func() { _ = a.core.Catalog.Close() })
 	a.core.Cfg.List.TerminalCollapsed = []string{"family-one"}
 	defer a.Shutdown()
-	if l := a.Info().List; l.Decided || l.GroupBy != "repository" || l.SortBy != "last-active" || l.Density != "comfortable" {
+	if l := a.Info().List; l.Decided || l.GroupBy != "repository" || l.SortBy != "last-active" || l.Density != "comfortable" || !l.HideMoved || l.HideStaleDays != config.DefaultHideStaleDays {
 		t.Fatalf("defaults: %+v", l)
 	}
 	many := make([]string, config.ListKeysMax+20)
@@ -135,6 +135,12 @@ func TestSaveList(t *testing.T) {
 	if !l.Decided || l.GroupBy != "status" || !l.SortReverse || l.Density != "compact" || !l.CollapseInactive || !l.HideMoved || l.HideStaleDays != 14 || len(l.Collapsed) != config.ListKeysMax ||
 		l.Collapsed[0] != many[20] || !slices.Equal(l.Filter.Status, []string{"working", "idle"}) || !l.Filter.LocationNot || l.Filter.LastActive != "7d" {
 		t.Fatalf("saved: %+v", l)
+	}
+	if err := a.SaveList(ListDTO{GroupBy: "repository", SortBy: "last-active", Density: "comfortable", HideMoved: false, HideStaleDays: 0}); err != nil {
+		t.Fatal(err)
+	}
+	if l := a.Info().List; l.HideMoved || l.HideStaleDays != 0 {
+		t.Fatalf("expected explicit off values to persist, got %+v", l)
 	}
 	if err := a.SaveList(ListDTO{HideStaleDays: -1}); err == nil {
 		t.Fatal("negative hide_stale_days was saved")

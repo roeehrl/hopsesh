@@ -629,6 +629,30 @@ func TestLiveDeduplicatesInheritedAppOpeners(t *testing.T) {
 	}
 }
 
+func TestLiveIgnoresHopseshProcessOnLock(t *testing.T) {
+	fh, m, in := fixture(t)
+	h := confined(fh, m, in)
+	ctx := context.Background()
+
+	cliLock := cliDir + "/presence/" + convMain + ".lock"
+	fh.Put(cliLock, nil, time.Now())
+	fh.LocksHeld[cliLock] = true
+	fh.LockHolders[cliLock] = []int{84016}
+	fh.PIDs[84016] = true
+	fh.PIDNames[84016] = "hopsesh"
+	fh.PIDCommands = map[int]string{
+		84016: "/Applications/hopsesh.app/Contents/MacOS/hopsesh",
+	}
+
+	got, err := m.Live(ctx, h, in, []agent.SessionID{convMain})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g := got[convMain]; g.State != agent.Ended || len(g.Procs) != 0 {
+		t.Fatalf("expected hopsesh-only lock to report Ended, got %+v", g)
+	}
+}
+
 func TestAppProcess(t *testing.T) {
 	for _, c := range []struct {
 		name, command string

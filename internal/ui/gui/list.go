@@ -48,12 +48,8 @@ type FilterDTO struct {
 
 func listOf(l config.List) ListDTO {
 	f := l.Filter
-	staleDays := 0
-	if l.HideStaleDays != nil {
-		staleDays = *l.HideStaleDays
-	}
 	return ListDTO{Decided: l.Density != "", GroupBy: nonEmpty(l.GroupBy, "repository"), SortBy: nonEmpty(l.SortBy, "last-active"), SortReverse: l.SortReverse,
-		Density: nonEmpty(l.Density, "comfortable"), CollapseInactive: l.CollapseInactive, HideMoved: l.HideMoved, HideStaleDays: staleDays, Collapsed: nonNil(l.Collapsed), Expanded: nonNil(l.Expanded),
+		Density: nonEmpty(l.Density, "comfortable"), CollapseInactive: l.CollapseInactive, HideMoved: l.HideMovedOn(), HideStaleDays: l.HideStaleDaysValue(), Collapsed: nonNil(l.Collapsed), Expanded: nonNil(l.Expanded),
 		Filter: FilterDTO{Account: nonNil(f.Account), AccountNot: f.AccountNot, Tag: nonNil(f.Tag), TagNot: f.TagNot, Status: nonNil(f.Status), StatusNot: f.StatusNot, Location: nonNil(f.Location), LocationNot: f.LocationNot,
 			Agent: nonNil(f.Agent), AgentNot: f.AgentNot, Repository: nonNil(f.Repository), RepositoryNot: f.RepositoryNot,
 			LastActive: f.LastActive, Has: nonNil(f.Has), HasNot: f.HasNot}}
@@ -70,13 +66,18 @@ func (a *App) SaveList(d ListDTO) error {
 		return empty(s)
 	}
 	f := d.Filter
+	var hideMoved *bool
+	if !d.HideMoved {
+		off := false
+		hideMoved = &off
+	}
 	var staleDays *int
-	if d.HideStaleDays != 0 {
+	if d.HideStaleDays != config.DefaultHideStaleDays {
 		v := d.HideStaleDays
 		staleDays = &v
 	}
 	l := config.List{GroupBy: d.GroupBy, SortBy: d.SortBy, SortReverse: d.SortReverse, Density: d.Density, CollapseInactive: d.CollapseInactive,
-		HideMoved: d.HideMoved, HideStaleDays: staleDays,
+		HideMoved: hideMoved, HideStaleDays: staleDays,
 		Collapsed: newest(d.Collapsed), Expanded: newest(d.Expanded),
 		Filter: config.ListFilter{Account: empty(f.Account), AccountNot: f.AccountNot, Tag: empty(f.Tag), TagNot: f.TagNot, Status: empty(f.Status), StatusNot: f.StatusNot, Location: empty(f.Location), LocationNot: f.LocationNot,
 			Agent: empty(f.Agent), AgentNot: f.AgentNot, Repository: empty(f.Repository), RepositoryNot: f.RepositoryNot,

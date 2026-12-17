@@ -68,9 +68,13 @@ func (m *Module) Live(ctx context.Context, h agent.Host, in agent.Install, ids [
 		// process that is the app's (by its name or its arguments) is the app's whatever
 		// the store. Deduplicate inherited FDs of the same kind within a single lock file
 		// so Electron helper/child processes do not count as independent open copies.
+		// Never treat hopsesh's own file-watcher descriptors as an open conversation.
 		info := agent.LiveInfo{State: agent.Live, App: l.st.Kind != ""}
 		var seenApp, seenCLI bool
 		for _, pid := range pids {
+			if isHopseshProcess(names[pid], commands[pid]) {
+				continue
+			}
 			app := l.st.Kind != "" || appProcess(names[pid], commands[pid])
 			info.App = info.App || app
 			if app {
@@ -86,8 +90,11 @@ func (m *Module) Live(ctx context.Context, h agent.Host, in agent.Install, ids [
 			}
 			info.Procs = append(info.Procs, agent.LiveProc{PID: pid, App: app})
 		}
-		if len(pids) > 0 {
-			info.PID = pids[0]
+		if len(pids) > 0 && len(info.Procs) == 0 {
+			continue
+		}
+		if len(info.Procs) > 0 {
+			info.PID = info.Procs[0].PID
 		}
 		if statuses[l.st.Dir] == nil {
 			statuses[l.st.Dir] = summaries(ctx, h, l.st)
@@ -208,4 +215,28 @@ func appProcess(name, command string) bool {
 		}
 	}
 	return false
+}
+
+// isHopseshProcess reports whether a process holding a descriptor on a lock file is
+// hopsesh itself (for example, macOS fsnotify kqueue watchers).
+func isHopseshProcess(name, command string) bool {
+	base := name
+	if idx := strings.LastIndexAny(base, `/\`); idx >= 0 {
+		base = base[idx+1:]
+	}
+	if base == "hopsesh" || base == "hopsesh-app" {
+		return true
+	}
+	if command == "" {
+		return false
+	}
+	fields := strings.Fields(command)
+	if len(fields) == 0 {
+		return false
+	}
+	prog := fields[0]
+	if idx := strings.LastIndexAny(prog, `/\`); idx >= 0 {
+		prog = prog[idx+1:]
+	}
+	return prog == "hopsesh" || prog == "hopsesh-app"
 }

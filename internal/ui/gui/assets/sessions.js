@@ -5,6 +5,7 @@
 import { isAppPlace, hopMark, accountLabel, accountShown, accountTitle, loadError, api, on, h, fill, icon, ICONS, view, state, screen, go, current, loading, toast, fail, cap, ago, agentBadge, machineStatus, sys, keys,
   entries, selected, copyEntry, scanEntry, here, agentInfo, $, count, clouds, cloudOf, cloudState, cloudChip, dialog, errText, rich, cloudTitle, sizeOf } from "./core.js";
 import { planPicked } from "./plan.js";
+import { onDeletedOldCopy } from "./returns.js";
 import { healthNotice, loadHookHealth, hookHealth, withCLI, chip as roleChip, isOldCopy, movedTo, oldCopyMarks, oldCopySummary, markChip } from "./guard.js";
 import { dividers, apply as applyLayout, statusHeader, statusRowHandle } from "./layout.js";
 import { exitOf, exitWords, waiting, strayWaiting, showTerminal, tabs, onTabs } from "./term.js";
@@ -921,6 +922,16 @@ screen("sessions", async (rescan = false) => {
 
 onRenamed(async () => { await refreshHere(); render(); });
 onChangedDir(async () => { await refreshHere(); render(); });
+onDeletedOldCopy(async (old, res) => {
+  const wasSelected = state.sel?.machine === old.machine && state.sel?.key === old.key;
+  if (old.machine === here()) await refreshHere();
+  else await scan();
+  if (wasSelected && res?.activeMachine && res?.activeKey) {
+    const active = scanEntry(res.activeMachine, res.activeKey);
+    if (active) { select(active); return; }
+  }
+  render();
+});
 
 // inView scrolls the list (never the window) to a row: to its middle, or just enough
 // (below the toolbar and its group's sticky header).

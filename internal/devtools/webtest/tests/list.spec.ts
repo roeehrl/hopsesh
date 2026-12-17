@@ -129,6 +129,9 @@ test("Display: group by each property, sort, rows, and reset", async ({ page }) 
   await expect(d2.getByLabel("Group by")).toHaveValue("none");
   await d2.getByRole("button", { name: "Reset to defaults" }).click();
   await expect(d2.getByLabel("Group by")).toHaveValue("repository");
+  await expect(d2.locator("#dp-hide-moved")).toBeChecked();
+  await expect(d2.locator("#dp-hide-stale")).toBeChecked();
+  await expect(d2.locator("#dp-stale-days")).toHaveValue("30");
   await expect(page.locator(".tree.compact")).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(d2).toBeHidden();
@@ -211,4 +214,26 @@ test('conversation families keep separate identities, rename and collapse across
  await page.waitForTimeout(600);await page.reload();
  await expect(page.locator('.grp[role=treeitem]').filter({hasText:'My conversation family'})).toHaveAttribute('aria-expanded','false');
  await expect(page.locator('#btn-terminal')).not.toContainText('1');
+});
+
+test("hide moved and hide stale sessions default on, and persist when turned off", async ({ page }) => {
+  await page.goto("about:blank");
+  expect((await page.request.post("/reset?display_defaults=1")).ok()).toBeTruthy();
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "All sessions" })).toBeVisible({ timeout: 30_000 });
+  const d = await display(page);
+  await expect(d.locator("#dp-hide-moved")).toBeChecked();
+  await expect(d.locator("#dp-hide-stale")).toBeChecked();
+  await expect(d.locator("#dp-stale-days")).toHaveValue("30");
+  await d.locator("#dp-hide-moved").uncheck();
+  await d.locator("#dp-hide-stale").uncheck();
+  await page.keyboard.press("Escape");
+  await expect(count(page)).toHaveText("10 sessions");
+  await page.waitForTimeout(600);
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "All sessions" })).toBeVisible({ timeout: 30_000 });
+  await expect(count(page)).toHaveText("10 sessions");
+  const d2 = await display(page);
+  await expect(d2.locator("#dp-hide-moved")).not.toBeChecked();
+  await expect(d2.locator("#dp-hide-stale")).not.toBeChecked();
 });

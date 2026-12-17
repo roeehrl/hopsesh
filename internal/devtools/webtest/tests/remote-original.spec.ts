@@ -154,9 +154,11 @@ test("the old copy's panel says where the session went, that it isn't blocked an
   await expect(d.locator("#act-move")).toHaveCount(0);
   await d.locator("#act-chevron").click();
   const items = await page.getByRole("menuitem").allTextContents();
-  expect(items).toHaveLength(1);
+  expect(items).toHaveLength(2);
   expect(items[0]).toMatch(/^Continue this old copy anyway…/);
+  expect(items[1]).toMatch(/^Delete old copy…/);
   await expect(page.getByRole("menuitem").first()).toHaveClass(/danger/);
+  await expect(page.getByRole("menuitem").nth(1)).toHaveClass(/danger/);
   await page.keyboard.press("Escape");
   await d.getByRole("button", { name: "More actions" }).click();
   await expect(page.getByRole("menuitem", { name: /^Change folder…/ })).toHaveAttribute("aria-disabled", "true");

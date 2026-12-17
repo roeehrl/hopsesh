@@ -156,6 +156,21 @@ func (m *Module) Delete(ctx context.Context, h agent.Host, in agent.Install, sid
 	return fmt.Errorf("OpenCode did not delete the session %s: %w", sid, commandError("session delete", res))
 }
 
+// CleanupTargets enumerates child session IDs and virtual anchor/sidecar paths belonging
+// to sid so deleting an old copy clears hopsesh's sidecars after OpenCode deletes the rows.
+func (m *Module) CleanupTargets(ctx context.Context, h agent.Host, in agent.Install, sid agent.SessionID) (children []agent.SessionID, paths []string, err error) {
+	kids, _ := m.children(ctx, h, in, sid)
+	all := append([]agent.SessionID{sid}, kids...)
+	for i, cid := range all {
+		if i > 0 {
+			children = append(children, cid)
+		}
+		anchor := anchorOf(h, in, cid)
+		paths = append(paths, anchor, anchor+".hopsesh.json", anchor+".hopsesh-tree.json")
+	}
+	return children, paths, nil
+}
+
 // Restore imports a Backup again, the session first and each child after its parent, each
 // in the folder it was in. A session already there with the backup's messages is left
 // (a restore that stopped halfway is finished); with others, it is newer work, and

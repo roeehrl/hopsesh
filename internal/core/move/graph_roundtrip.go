@@ -231,6 +231,7 @@ func prepareGraphRoundTrip(
 			Key:          srcSum.Key,
 			Location:     p.Source.Location,
 			AgentVersion: nonEmpty(srcSum.AgentVersion, p.Source.Version),
+			Store:        summaryStore(src.Module, srcSum),
 			Time:         gn.Segment.Header.Created,
 		}
 		childSrcRep, childSrcState, err := cm.ObserveBinding(srcRepTemplate, &srcSegCopy)
@@ -723,6 +724,7 @@ func recordGraphLineageAndTree(
 			Line:         pc.targetLine,
 			Location:     p.Target.Location,
 			AgentVersion: p.Target.Version,
+			Store:        placementStore(in.Target.Module, in.Target.Install, p.Placement),
 			Time:         now,
 		})
 
@@ -879,6 +881,7 @@ func syncNoWorkTree(ctx context.Context, p *Plan, in Input, j *journal.Journal, 
 			Line:         pc.targetLine,
 			Location:     p.Target.Location,
 			AgentVersion: p.Target.Version,
+			Store:        placementStore(in.Target.Module, in.Target.Install, p.Placement),
 			Time:         now,
 		})
 		if pc.needsReturnHop {
@@ -1176,6 +1179,7 @@ func recordNativeGraphLineage(
 			Key:          srcSum.Key,
 			Location:     p.Source.Location,
 			AgentVersion: nonEmpty(srcSum.AgentVersion, p.Source.Version),
+			Store:        summaryStore(in.Source.Module, srcSum),
 			Time:         srcSeg.Header.Created,
 		}
 		srcRep, srcState, obsErr := srcM.ObserveBinding(srcRepTemplate, &srcSeg)
@@ -1236,6 +1240,7 @@ func recordNativeGraphLineage(
 			Line:         tgtLine,
 			Location:     p.Target.Location,
 			AgentVersion: p.Target.Version,
+			Store:        placementStore(in.Target.Module, in.Target.Install, p.Placement),
 			Time:         now,
 		})
 		st := cm.ReplaceProjection(to, tgtSeg.Cursor, projection, srcState.Heads, loss)

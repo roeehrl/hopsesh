@@ -151,6 +151,10 @@ type Journal struct {
 	// is the composite operation a leg belongs to.
 	Parts  []string `json:"parts,omitempty"`
 	PartOf string   `json:"partOf,omitempty"`
+	// SourceCleaned is set when the user intentionally deletes the original copy left
+	// behind by a move; undoing without --force refuses so the only remaining copy is kept.
+	SourceCleaned    bool   `json:"sourceCleaned,omitempty"`
+	SourceCleanedKey string `json:"sourceCleanedKey,omitempty"`
 
 	dir string
 	mu  sync.Mutex
@@ -351,6 +355,13 @@ func (j *Journal) ChangedBesides(ctx context.Context, r Reach, later []*Journal)
 }
 
 func (j *Journal) changed(ctx context.Context, r Reach, skip func(machine, p string) bool) error {
+	if j.SourceCleaned {
+		who := j.SourceCleanedKey
+		if who == "" {
+			who = "original"
+		}
+		return fmt.Errorf("%w: the original copy (%s) was cleaned up; undoing this move would delete the only remaining copy (use --force to undo anyway)", ErrChanged, who)
+	}
 	if skip == nil {
 		skip = func(string, string) bool { return false }
 	}

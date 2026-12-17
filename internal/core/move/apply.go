@@ -656,7 +656,7 @@ func recordLineage(ctx context.Context, p *Plan, in Input, j *journal.Journal, m
 		return err
 	}
 	now := j.Time.UTC()
-	to := m.Upsert(lineage.Replica{Endpoint: in.Target.Machine.Facts.Endpoint, Binding: in.Target.Install.BindingID(), Key: p.Placement.Key, Line: p.targetLine, Location: p.Target.Location, AgentVersion: p.Target.Version, Time: now})
+	to := m.Upsert(lineage.Replica{Endpoint: in.Target.Machine.Facts.Endpoint, Binding: in.Target.Install.BindingID(), Key: p.Placement.Key, Line: p.targetLine, Location: p.Target.Location, AgentVersion: p.Target.Version, Store: placementStore(in.Target.Module, in.Target.Install, p.Placement), Time: now})
 	loss := append([]string(nil), p.sourceState.Loss...)
 	if p.Options.OtherAccount {
 		loss = append(loss, "native reasoning omitted for another account")
