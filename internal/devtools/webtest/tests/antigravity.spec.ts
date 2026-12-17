@@ -156,9 +156,9 @@ test("the desktop app's conversations: shown by default, hideable, with their ki
   await menu(page, "refresh");
   const r = agentRow(page, "Release plan", "Antigravity");
   await expect(r).toBeVisible({ timeout: 30_000 });
-  const chip = r.locator(".kind-chip");
-  await expect(chip).toHaveText("app");
-  await expect(chip).toHaveAttribute("title", "Antigravity app conversation");
+  const chip = r.locator(".store-chip");
+  await expect(chip).toHaveText("Antigravity app");
+  await expect(chip).toHaveAttribute("title", "Stored in Antigravity app");
   // agy's own conversations carry no kind.
   await expect(row(page, "Speed up the search index").locator(".kind-chip")).toHaveCount(0);
 
