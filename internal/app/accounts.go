@@ -257,6 +257,14 @@ func (a *App) profileInstalls(ctx context.Context, m *host.Machine, mod agent.Mo
 			}
 		}
 	}
+	if added, err := a.discoverManagedAccountFolders(ctx, m, fsys, endpoint, mod, base, ps); err != nil {
+		return nil, err
+	} else if added {
+		ps, err = a.Accounts()
+		if err != nil {
+			return nil, err
+		}
+	}
 
 	defaultID := ""
 	if base.Present {

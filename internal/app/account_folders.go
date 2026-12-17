@@ -533,3 +533,108 @@ func (a *App) MoveFolders() ([]FolderMove, error) {
 	}
 	return done, nil
 }
+
+// discoverManagedAccountFolders auto-registers existing directories under
+// ~/.hopsesh/accounts/<agent>/<name> for the current endpoint unless explicitly forgotten.
+func (a *App) discoverManagedAccountFolders(ctx context.Context, m *host.Machine, fsys host.FS, endpoint string, mod agent.Module, base agent.Install, ps []agent.RuntimeProfile) (bool, error) {
+	if m.Facts.Home == "" || mod.Spec().Accounts == nil {
+		return false, nil
+	}
+	dir := m.Path().Join(m.Facts.Home, ".hopsesh", "accounts", string(base.Agent))
+	entries, err := fsys.ReadDir(dir)
+	if err != nil {
+		return false, nil
+	}
+	forgotten, _ := a.accountStore().Forgotten()
+	takenNames := map[string]bool{}
+	takenPorts := map[int]bool{}
+	for _, p := range ps {
+		if p.Endpoint != endpoint {
+			continue
+		}
+		if p.Port != 0 {
+			takenPorts[p.Port] = true
+		}
+		if p.Agent == base.Agent {
+			takenNames[p.Name] = true
+		}
+	}
+	added := false
+	for _, ent := range entries {
+		if !ent.IsDir() || strings.HasPrefix(ent.Name(), ".") {
+			continue
+		}
+		cand, err := fsys.RealPath(m.Path().Join(dir, ent.Name()))
+		if err != nil {
+			continue
+		}
+		cand = m.Path().Clean(cand)
+		if base.Main() != "" && rootsEqual(m, fsys, base.Main(), cand) {
+			continue
+		}
+		already := false
+		for _, p := range ps {
+			if p.Endpoint == endpoint && p.Agent == base.Agent && rootsEqual(m, fsys, p.Root, cand) {
+				already = true
+				break
+			}
+		}
+		if already {
+			continue
+		}
+		rid := profiles.RootID(endpoint, base.Agent, cand)
+		if forgotten[rid] {
+			continue
+		}
+		name := ent.Name()
+		var tags []string
+		var port int
+		for _, p := range ps {
+			if p.Endpoint != endpoint && p.Agent == base.Agent && p.Root == cand {
+				name = p.Name
+				tags = slices.Clone(p.Tags)
+				if p.Port != 0 && !takenPorts[p.Port] {
+					port = p.Port
+				}
+				break
+			}
+		}
+		if takenNames[name] {
+			baseName := name
+			for n := 2; ; n++ {
+				if alt := fmt.Sprintf("%s %d", baseName, n); !takenNames[alt] {
+					name = alt
+					break
+				}
+			}
+		}
+		takenNames[name] = true
+		if port != 0 {
+			takenPorts[port] = true
+		}
+		cmd := ""
+		if m.Facts.OS != "windows" {
+			if slug := folderName(ent.Name()); slug != "" {
+				cmdName := string(base.Agent) + "-" + slug
+				if b, err := fsys.ReadFile(m.Path().Join(m.Facts.Home, ".local", "bin", cmdName), 16<<10); err == nil && bytes.Contains(b, []byte(commandMark)) {
+					cmd = cmdName
+				}
+			}
+		}
+		if _, err := a.accountStore().Register(agent.RuntimeProfile{
+			Machine:  m.Name,
+			ID:       rid,
+			Endpoint: endpoint,
+			Agent:    base.Agent,
+			Name:     name,
+			Tags:     tags,
+			Root:     cand,
+			Managed:  true,
+			Command:  cmd,
+			Port:     port,
+		}); err == nil {
+			added = true
+		}
+	}
+	return added, nil
+}

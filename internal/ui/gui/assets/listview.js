@@ -4,7 +4,7 @@
 // chips, and the text filter. It is saved in the config ([list], SaveList); the text
 // filter is not. The list is one tree: group headers, then their sessions, with the
 // keyboard of the WAI-ARIA tree pattern.
-import { accountGroupLabel, accountKey, accountKeyLegacy, api, h, fill, icon, ICONS, state, sys, keys, here, cloudOf, cloudTitle, agentInfo, isAppPlace, machineStatus, count, ago, toast, dialog, fail, bytes } from "./core.js";
+import { accountGroupLabel, accountKey, accountKeyRaw, accountKeyLegacy, api, h, fill, icon, ICONS, state, sys, keys, here, cloudOf, cloudTitle, agentInfo, isAppPlace, machineStatus, count, ago, toast, dialog, fail, bytes } from "./core.js";
 import { openMenu, openPopover, update, closeAll, isOpen, openEl, refill } from "./menu.js";
 import { tabs as terminalTabs } from "./term.js";
 import { statusKey, placesOf, key as entryKey } from "./actions.js";
@@ -83,9 +83,23 @@ const LAST = [["today", "Today"], ["7d", "Previous 7 days"], ["30d", "Previous 3
 const HAS = () => [["tab", "Open in a terminal tab"], ["mirror", "Mirrored on claude.ai"], ["unpushed", "Unpushed or uncommitted work"], ["subsessions", "Sub-sessions"], ["forks", "Branches / forks"]];
 const LOCATION = () => [["here", sys.Here], ["machines", "Other machines"], ["clouds", "Clouds"]];
 
+function accountFacetEntry(e) {
+  if (e.owner?.email) return ["email:" + e.owner.email.toLowerCase(), e.owner.email];
+  if (e.owner?.recorded && !e.owner.current && !e.owner.pending) return ["other", "Another account"];
+  if (!e.profile) return ["none", "No account profile"];
+  return ["unrecorded", "Account not recorded"];
+}
+function accountFacetValues() {
+  const seen = new Map();
+  for (const e of pool) { const [k, n] = accountFacetEntry(e); if (!seen.has(k)) seen.set(k, n); }
+  for (const v of list.filter.account) if (!seen.has(v)) seen.set(v, v.startsWith("email:") ? v.slice(6) : v === "other" ? "Another account" : v === "none" ? "No account profile" : v === "unrecorded" ? "Account not recorded" : v);
+  const rank = (k) => (k.startsWith("email:") ? 0 : k === "other" ? 1 : k === "unrecorded" ? 2 : 3);
+  return [...seen].sort((a, b) => rank(a[0]) - rank(b[0]) || a[1].localeCompare(b[1]));
+}
+
 // FACETS are the filters: their words, values (with their names) and each session's.
 const FACETS = {
- account:{name:"Account",values:()=>[...new Map(pool.map(e=>[accountKey(e),accountGroupLabel(e)]))],of:e=>[accountKey(e),accountKeyLegacy(e),e.profile?.id||""]},
+  account: { name: "Account", values: accountFacetValues, of: (e) => [accountFacetEntry(e)[0], accountKey(e), accountKeyRaw(e), accountKeyLegacy(e), e.profile?.id || ""] },
  tag:{name:"Account tag",values:()=>[...new Map(pool.flatMap(e=>e.profile?.tags?.length?e.profile.tags:["Untagged"]).map(t=>[t.toLowerCase(),t]))].sort((a,b)=>a[0].localeCompare(b[0])),of:e=>(e.profile?.tags?.length?e.profile.tags:["Untagged"]).map(t=>t.toLowerCase())},
   status: { name: "Status", values: () => STATUS.map(([v, n]) => [v, n]), of: (e) => [statusKey(e)] },
   location: { name: "Location", values: LOCATION, of: (e) => [locationOf(e)] },
