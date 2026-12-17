@@ -50,14 +50,15 @@ func TestRollbackFailedCleansPlacedFilesAndOperationRecord(t *testing.T) {
 	if _, err := os.Stat(dstFile); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("expected placed dstFile removed after rollback, stat err = %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(stateDir, "journal", j.ID)); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("expected journal dir removed after rollback, stat err = %v", err)
+	loaded, err := journal.Load(stateDir, j.ID)
+	if err != nil {
+		t.Fatalf("expected rolled-back journal readable: %v", err)
+	}
+	if !loaded.Undone {
+		t.Fatalf("expected rolled-back journal marked undone")
 	}
 	if _, err := os.Stat(operationPath(env, opID)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("expected operation record removed after rollback, stat err = %v", err)
-	}
-	if res.Journal != "" {
-		t.Fatalf("expected res.Journal cleared after rollback, got %q", res.Journal)
 	}
 }
 

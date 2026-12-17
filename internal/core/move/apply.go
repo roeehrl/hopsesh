@@ -235,7 +235,10 @@ func applyPlan(ctx context.Context, p *Plan, in Input, env Env) (*Result, error)
 		// An agent that installs its own sessions imports the placed copy now: lineage is
 		// recorded only for a session that is there.
 		if err := vendorInstall(ctx, tgt, tgtHost, j, p.Placement); err != nil {
-			return fail(err)
+			if e := j.SealWith(ctx, reachOf(ctx, p, in)); e != nil {
+				res.Warnings = append(res.Warnings, "could not record what this changed, for a safe undo: "+e.Error())
+			}
+			return res, err
 		}
 		if env.Failpoint != nil {
 			if err := env.Failpoint("vendor-imported"); err != nil {

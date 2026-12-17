@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"time"
 
 	"github.com/roeehrl/hopsesh/internal/core/journal"
@@ -110,14 +109,8 @@ func rollbackFailed(ctx context.Context, p *Plan, in Input, env Env, j *journal.
 			return fmt.Errorf("%w (automatic cleanup incomplete: %v; run hopsesh undo %s)", cause, undoErr, j.ID)
 		}
 	}
-	if env.StateDir != "" && j.ID != "" {
-		_ = os.RemoveAll(filepath.Join(env.StateDir, "journal", j.ID))
-	}
 	if p != nil && p.OperationID != "" && env.StateDir != "" {
 		_ = os.Remove(operationPath(env, p.OperationID))
-	}
-	if res != nil {
-		res.Journal = ""
 	}
 	return cause
 }
