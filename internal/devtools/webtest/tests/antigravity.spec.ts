@@ -27,8 +27,8 @@ test("Antigravity conversations are listed with their sizes in messages and prev
   }
   // The subagent's conversation is counted on its parent, never a row of its own.
   await expect(row(page, "Time the search handler.")).toHaveCount(0);
-  // The desktop app's conversation is a kind hidden by default.
-  await expect(row(page, "Release plan")).toHaveCount(0);
+  // The desktop app's conversation is shown by default.
+  await expect(row(page, "Release plan")).toBeVisible();
 
   await row(page, "Speed up the search index").click();
   const d = details(page);
@@ -81,11 +81,11 @@ test("the Agent filter counts Antigravity's conversations and shows only them", 
   await fresh(page);
   await page.locator("#btn-filter").click();
   await page.getByRole("menuitem", { name: /^Agent/ }).click();
-  await expect(page.getByRole("menu", { name: "Agent" }).getByRole("menuitemcheckbox", { name: /^Antigravity/ })).toContainText("2");
+  await expect(page.getByRole("menu", { name: "Agent" }).getByRole("menuitemcheckbox", { name: /^Antigravity/ })).toContainText("3");
   await page.keyboard.press("Escape");
   await page.keyboard.press("Escape");
   await filter(page, /^Antigravity/, "Agent");
-  await expect(page.locator("#list-count")).toHaveText("2 of 9");
+  await expect(page.locator("#list-count")).toHaveText("3 of 10");
   await expect(agentRow(page, "Parser notes", "Antigravity")).toBeVisible();
   await expect(row(page, "Find the codeword")).toHaveCount(0);
 });
@@ -138,14 +138,20 @@ test("continue a Claude Code session in Antigravity, an Antigravity conversation
   await expect(agentRow(page, "Find the codeword", "Antigravity")).toHaveCount(0, { timeout: 30_000 });
 });
 
-test("the desktop app's conversations: shown once turned on, with their kind, and opened only in the app", async ({ page }) => {
+test("the desktop app's conversations: shown by default, hideable, with their kind, and opened only in the app", async ({ page }) => {
   await fresh(page);
   await menu(page, "settings");
   await page.getByRole("tab", { name: "Agents" }).click();
   const app = page.getByRole("checkbox", { name: /Show Antigravity app conversations/ });
-  await expect(app).not.toBeChecked();
+  await expect(app).toBeChecked();
   await expect(page.getByRole("checkbox", { name: /Show Antigravity IDE conversations/ })).not.toBeChecked();
-  await app.check();
+  await app.uncheck();
+  await expect(page.getByRole("checkbox", { name: /Show Antigravity app conversations/ })).not.toBeChecked();
+  await menu(page, "refresh");
+  await expect(agentRow(page, "Release plan", "Antigravity")).toHaveCount(0, { timeout: 30_000 });
+  await menu(page, "settings");
+  await page.getByRole("tab", { name: "Agents" }).click();
+  await page.getByRole("checkbox", { name: /Show Antigravity app conversations/ }).check();
   await expect(page.getByRole("checkbox", { name: /Show Antigravity app conversations/ })).toBeChecked();
   await menu(page, "refresh");
   const r = agentRow(page, "Release plan", "Antigravity");

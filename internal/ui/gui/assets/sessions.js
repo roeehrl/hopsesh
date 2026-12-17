@@ -600,7 +600,7 @@ function row(e, level) {
 if(accountShown(e)) chips.push(h("span", {class:"chip account-chip"+(e.owner?.recorded?"":" unrecorded"),title:accountTitle(e)},h("span",{class:"chip-t"},accountShown(e))));
   if (e.cloud) chips.push(cloudChip(e.machine));
   for (const k of e.kinds || []) if (!e.storeLabel || k.id !== "app") chips.push(h("span", { class: "chip kind-chip", title: k.name.replace(/s$/, "") }, k.id));
-  if (e.storeLabel) chips.push(h("span", { class: "chip store-chip keep", title: `Stored in ${e.storeLabel}` }, e.storeLabel));
+  if (e.storeLabel) chips.push(h("span", { class: "chip store-chip keep", title: `Stored in ${e.storeLabel}` }, h("span", { class: "chip-t" }, e.storeLabel)));
   const pc = parentChip(e);
   if (pc) chips.push(pc);
   const tc = treeChip(e);
