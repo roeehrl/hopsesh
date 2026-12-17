@@ -252,14 +252,14 @@ const (
 // InspectorSections are the inspector's sections that open and close.
 var InspectorSections = []string{"conversation", "repository", "copies", "subsessions", "details"}
 
+// DefaultHideStaleDays is the default threshold for hiding inactive stale sessions in the GUI.
+const DefaultHideStaleDays = 30
+
 // List is how the app's session list shows sessions: grouped by one property, sorted
 // within the groups, comfortable or compact rows, the groups the user collapsed or
 // expanded (by "grouping:name", explicit choices only), and the filters. An empty List
 // means the app has not chosen yet (it picks once, by how many sessions the first scan
 // finds).
-// DefaultHideStaleDays is the default threshold for hiding inactive stale sessions in the GUI.
-const DefaultHideStaleDays = 30
-
 type List struct {
 	TerminalCollapsed []string `toml:"terminal_collapsed,omitempty"`
 	GroupBy           string   `toml:"group_by,omitempty"`     // ListGroups ("": repository)

@@ -158,16 +158,6 @@ func parseProcLocks(sc *bufio.Scanner, ino uint64) []int {
 	return pids
 }
 
-func pidList(s string) []int {
-	var pids []int
-	for _, f := range strings.Fields(s) {
-		if n, err := strconv.Atoi(f); err == nil {
-			pids = append(pids, n)
-		}
-	}
-	return pids
-}
-
 // processNames asks ps for each process's program name.
 func processNames(ctx context.Context, pids []int) (map[int]string, error) {
 	out := map[int]string{}
