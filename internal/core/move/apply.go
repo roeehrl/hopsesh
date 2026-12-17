@@ -29,10 +29,11 @@ var ErrBlocked = errors.New("the move cannot go ahead")
 // Env is where apply keeps its state and logs.
 type Env struct {
 	// Failpoint injects interrupted-transfer failures in scenario tests.
-	Failpoint func(string) error
-	StateDir  string
-	Audit     *audit.Log
-	Progress  func(step string)
+	Failpoint      func(string) error
+	StateDir       string
+	Audit          *audit.Log
+	Progress       func(step string)
+	ProgressDetail func(ProgressUpdate)
 	// Step runs a driver's terminal step (a hand-off's Sent.Run) where the user sees and
 	// answers it, and returns the session it started, as the module read it from what the
 	// step printed (or as the user pasted its link). nil: this front end has no terminal for
@@ -167,9 +168,12 @@ func applyPlan(ctx context.Context, p *Plan, in Input, env Env) (*Result, error)
 	}
 	j.AddKey(p.Placement.Key)
 	res := &Result{Journal: j.ID, Key: p.Placement.Key}
+	fail := func(err error) (*Result, error) {
+		return res, rollbackFailed(ctx, p, in, env, j, res, err)
+	}
 	tgtHost, err := tgt.Machine.For(ctx, tgt.Module.Spec(), tgt.Install, j)
 	if err != nil {
-		return nil, err
+		return fail(err)
 	}
 
 	// 0. Round trip: quit the copy open here, push on the source.
@@ -205,23 +209,23 @@ func applyPlan(ctx context.Context, p *Plan, in Input, env Env) (*Result, error)
 
 	// 1. Repository and code.
 	if err := applyRepo(ctx, p, in, env, j, res, step); err != nil {
-		return res, err
+		return fail(err)
 	}
 
 	if p.SyncTo != nil {
 		if err := recordSync(ctx, p, in, j, res); err != nil {
-			return res, err
+			return fail(err)
 		}
 	} else {
 		mainDst, srcHead, tgtHead, err := install(ctx, p, in, env, j, res, step)
 		if err != nil {
-			return res, err
+			return fail(err)
 		}
 		env.Audit.Write(audit.Entry{Action: "move.install", Host: p.Source.Location, Session: p.Placement.Key.String(),
 			Detail: map[string]any{"target": mainDst, "files": res.Files, "bytes": res.Bytes, "journal": j.ID, "secrets": res.Secrets.Total}})
 
 		if err := operationNative(env, p, mainDst, tgtHead, res); err != nil {
-			return res, err
+			return fail(err)
 		}
 		if env.Failpoint != nil {
 			if err := env.Failpoint("native-written"); err != nil {
@@ -231,10 +235,7 @@ func applyPlan(ctx context.Context, p *Plan, in Input, env Env) (*Result, error)
 		// An agent that installs its own sessions imports the placed copy now: lineage is
 		// recorded only for a session that is there.
 		if err := vendorInstall(ctx, tgt, tgtHost, j, p.Placement); err != nil {
-			if e := j.SealWith(ctx, reachOf(ctx, p, in)); e != nil {
-				res.Warnings = append(res.Warnings, "could not record what this changed, for a safe undo: "+e.Error())
-			}
-			return res, err
+			return fail(err)
 		}
 		if env.Failpoint != nil {
 			if err := env.Failpoint("vendor-imported"); err != nil {
@@ -242,8 +243,9 @@ func applyPlan(ctx context.Context, p *Plan, in Input, env Env) (*Result, error)
 			}
 		}
 		// 5. Lineage beside both copies.
+		emitProgress(ctx, env, ProgressUpdate{Label: "recording lineage receipts", Phase: "lineage", Percent: 82})
 		if err := recordLineage(ctx, p, in, j, mainDst, srcHead, tgtHead, res); err != nil {
-			return res, err
+			return fail(err)
 		}
 		if pi, ok := tgt.Module.(agent.PostInstaller); ok && !agent.InstallsViaVendor(tgt.Module) {
 			if err := pi.AfterInstall(ctx, tgtHost, tgt.Install, p.Placement.Key, p.Placement); err != nil {
@@ -252,7 +254,7 @@ func applyPlan(ctx context.Context, p *Plan, in Input, env Env) (*Result, error)
 		}
 	}
 	if err := applyNativeForks(ctx, p, in, env, j, tgtHost, res, step); err != nil {
-		return res, err
+		return fail(err)
 	}
 
 	// 6. Save the start prompt.
@@ -266,6 +268,7 @@ func applyPlan(ctx context.Context, p *Plan, in Input, env Env) (*Result, error)
 	if err := j.SealWith(ctx, reachOf(ctx, p, in)); err != nil {
 		res.Warnings = append(res.Warnings, "could not record what this changed, for a safe undo: "+err.Error())
 	}
+	emitProgress(ctx, env, ProgressUpdate{Label: "done", Phase: "done", Percent: 100})
 	step("done")
 	return res, nil
 }
@@ -424,8 +427,12 @@ func install(ctx context.Context, p *Plan, in Input, env Env, j *journal.Journal
 	if err != nil {
 		return "", none, none, err
 	}
+	totalFiles := len(p.Files.Files)
+	totalBytes := p.Bytes
+	var th progressThrottle
 	step(fmt.Sprintf("copying %d file(s), %s", len(p.bundle.Files), Human(p.Bytes)))
-	for _, f := range p.Files.Files {
+	emitProgress(ctx, env, ProgressUpdate{Label: fmt.Sprintf("copying %d file(s), %s", totalFiles, Human(totalBytes)), Phase: "copy", Done: 0, Total: totalFiles, BytesTotal: totalBytes, Percent: 2})
+	for i, f := range p.Files.Files {
 		from := src.Machine.Path().Join(src.Install.Root(f.From.Root), fromSlash(src.Machine.Path(), f.From.Rel))
 		to := filepath.Join(raw, f.From.Root, filepath.FromSlash(f.From.Rel))
 		var n int64
@@ -442,6 +449,23 @@ func install(ctx context.Context, p *Plan, in Input, env Env, j *journal.Journal
 		}
 		res.Files++
 		res.Bytes += n
+		if th.allow(i+1, totalFiles) {
+			pct := 2
+			if totalBytes > 0 {
+				pct = 2 + int(min(res.Bytes, totalBytes)*33/totalBytes)
+			} else if totalFiles > 0 {
+				pct = 2 + (i+1)*33/totalFiles
+			}
+			emitProgress(ctx, env, ProgressUpdate{
+				Label:      fmt.Sprintf("copying files (%d / %d · %s / %s)", i+1, totalFiles, Human(res.Bytes), Human(totalBytes)),
+				Phase:      "copy",
+				Done:       i + 1,
+				Total:      totalFiles,
+				BytesDone:  res.Bytes,
+				BytesTotal: totalBytes,
+				Percent:    pct,
+			})
+		}
 		env.Audit.Write(audit.Entry{Action: "copy", Host: p.Source.Location, Session: p.Key.String(), Detail: map[string]any{"src": from, "bytes": n, "sha256": sum}})
 	}
 
@@ -458,8 +482,10 @@ func install(ctx context.Context, p *Plan, in Input, env Env, j *journal.Journal
 		redact = scan.Redact
 	}
 	step("rewriting paths")
+	emitProgress(ctx, env, ProgressUpdate{Label: fmt.Sprintf("rewriting paths (0 / %d)", totalFiles), Phase: "rewrite", Done: 0, Total: totalFiles, Percent: 35})
 	staged := map[string]string{}
-	for _, f := range p.Files.Files {
+	th = progressThrottle{}
+	for i, f := range p.Files.Files {
 		in := filepath.Join(raw, f.From.Root, filepath.FromSlash(f.From.Rel))
 		dst := filepath.Join(out, f.ToRoot, filepath.FromSlash(f.ToRel))
 		staged[agent.StagedKey(f)] = dst
@@ -484,7 +510,17 @@ func install(ctx context.Context, p *Plan, in Input, env Env, j *journal.Journal
 		if f.From.Role == agent.RoleMain {
 			res.Rewrite = st
 		}
+		if th.allow(i+1, totalFiles) && totalFiles > 0 {
+			emitProgress(ctx, env, ProgressUpdate{
+				Label:   fmt.Sprintf("rewriting and checking files (%d / %d)", i+1, totalFiles),
+				Phase:   "rewrite",
+				Done:    i + 1,
+				Total:   totalFiles,
+				Percent: 35 + (i+1)*25/totalFiles,
+			})
+		}
 	}
+	emitProgress(ctx, env, ProgressUpdate{Label: "verifying session bundle", Phase: "verify", Percent: 62})
 	stagedHost, err := tgt.Machine.For(ctx, tgt.Module.Spec(), agent.Install{}, nil)
 	if err != nil {
 		return "", none, none, err
@@ -553,7 +589,9 @@ func install(ctx context.Context, p *Plan, in Input, env Env, j *journal.Journal
 		_ = j.SetAside(tgt.Machine.Name, lineage.PathFor(c.Path))
 	}
 	var mainDst string
-	for _, f := range p.Files.Files {
+	th = progressThrottle{}
+	emitProgress(ctx, env, ProgressUpdate{Label: fmt.Sprintf("installing files (0 / %d)", totalFiles), Phase: "install", Done: 0, Total: totalFiles, Percent: 70})
+	for i, f := range p.Files.Files {
 		dst := filepath.Join(tgt.Install.Root(f.ToRoot), filepath.FromSlash(f.ToRel))
 		if err := j.Place(tgt.Machine.Name, staged[agent.StagedKey(f)], dst, 0o600); err != nil {
 			return "", none, none, err
@@ -562,6 +600,15 @@ func install(ctx context.Context, p *Plan, in Input, env Env, j *journal.Journal
 			mainDst = dst
 			now := time.Now()
 			_ = os.Chtimes(dst, now, now) // fresh: agents clean up old sessions by date
+		}
+		if th.allow(i+1, totalFiles) && totalFiles > 0 {
+			emitProgress(ctx, env, ProgressUpdate{
+				Label:   fmt.Sprintf("installing files (%d / %d)", i+1, totalFiles),
+				Phase:   "install",
+				Done:    i + 1,
+				Total:   totalFiles,
+				Percent: 70 + (i+1)*10/totalFiles,
+			})
 		}
 	}
 	return mainDst, srcHead, tgtHead, nil

@@ -1057,3 +1057,16 @@ body.terminal-right .divider[data-pane="inspector"]{display:none}
 .action-pill { flex: 0 0 auto; font-size: 10.5px; font-weight: 500; padding: 1px 6px; border-radius: 999px; background: var(--ok-soft); color: var(--ok); }
 .action-pill.skip { background: var(--warn-soft); color: var(--warn); }
 .action-pill.same { background: var(--hover); color: var(--muted); }
+
+/* Move / continuation progress bar with ETA. */
+.move-progress-box { display: flex; flex-direction: column; gap: 6px; flex: 1; min-width: 0; }
+.move-progress-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.move-progress-meta { font-size: 11.5px; white-space: nowrap; }
+.move-progress-step { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.move-progress { position: relative; height: 6px; width: 100%; border-radius: 999px; background: var(--line2); overflow: hidden; }
+.move-progress-bar { height: 100%; width: 0%; border-radius: 999px; background: var(--accent); transition: width 180ms ease-out; }
+.move-progress-bar.is-indeterminate { width: 32%; animation: move-progress-slide 1.15s ease-in-out infinite; }
+@keyframes move-progress-slide {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(340%); }
+}

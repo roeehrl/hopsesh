@@ -31,6 +31,9 @@ import (
 // ProgressEvent carries the steps of a move or continuation to the window.
 const ProgressEvent = "hopsesh:progress"
 
+// ProgressDetailEvent carries structured progress updates (percent, counts, bytes) for progress bars and ETA.
+const ProgressDetailEvent = "hopsesh:progress-detail"
+
 // MachineDTO summarises one scanned machine.
 type MachineDTO struct {
 	Phase                string    `json:"phase,omitempty"`
@@ -1377,6 +1380,7 @@ func (a *App) Apply() (*DoneDTO, error) {
 	defer release()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
+	ctx = move.WithProgressDetail(ctx, func(u move.ProgressUpdate) { a.emit(ProgressDetailEvent, u) })
 	res, err := core.Apply(ctx, p, in, func(step string) { a.emit(ProgressEvent, step) })
 	if err != nil {
 		var ge *repos.GitError

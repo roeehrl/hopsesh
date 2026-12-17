@@ -678,21 +678,29 @@ func applyContinue(ctx context.Context, p *Plan, in Input, env Env) (*Result, er
 	}
 	j.AddKey(p.Placement.Key)
 	res := &Result{Journal: j.ID}
+	fail := func(err error) (*Result, error) {
+		return res, rollbackFailed(ctx, p, in, env, j, res, err)
+	}
 	if err := applyRepo(ctx, p, in, env, j, res, step); err != nil {
-		return res, err
+		return fail(err)
 	}
 	h, err := tgt.Machine.For(ctx, tgt.Module.Spec(), tgt.Install, j)
 	if err != nil {
-		return res, err
+		return fail(err)
 	}
 	if p.Graph != nil {
-		return applyGraphContinue(ctx, p, in, env, j, h, res, step)
+		out, err := applyGraphContinue(ctx, p, in, env, j, h, res, step)
+		if err != nil {
+			return out, rollbackFailed(ctx, p, in, env, j, out, err)
+		}
+		return out, nil
 	}
+	emitProgress(ctx, env, ProgressUpdate{Label: "preserving portable archive", Phase: "archive", Percent: 15})
 	if err := agent.CheckSpace(h.FS(), cp.Report.Archive, int64(len(cp.archive))); err != nil {
-		return nil, err
+		return fail(err)
 	}
 	if err := h.FS().WriteFile(cp.Report.Archive, cp.archive, 0o600); err != nil {
-		return res, fmt.Errorf("preserving portable archive: %w", err)
+		return fail(fmt.Errorf("preserving portable archive: %w", err))
 	}
 	// The source agent's own copy here too (planNative).
 	var nativeDst string
@@ -721,25 +729,26 @@ func applyContinue(ctx context.Context, p *Plan, in Input, env Env) (*Result, er
 			req.Mode, req.Expect = ir.WriteAppend, cp.expect
 		}
 		if err := operationRequest(env, p, req, nativeDst, nativeHead); err != nil {
-			return res, err
+			return fail(err)
 		}
 		// A session the agent's own program makes is journaled before it is made.
 		if err := recordVendorWrite(j, tgt.Module, tgt.Machine.Name, p.Placement.Key, req); err != nil {
-			return res, err
+			return fail(err)
 		}
 		step(fmt.Sprintf("writing the session for %s", tgt.Module.Spec().Name))
+		emitProgress(ctx, env, ProgressUpdate{Label: fmt.Sprintf("writing the session for %s", tgt.Module.Spec().Name), Phase: "write", Percent: 45})
 		w, err = tgt.Module.(agent.Writer).Write(ctx, h, tgt.Install, req)
 		if err == nil {
 			err = recordVendorWritten(ctx, j, tgt, h, p.Placement.Key, req, w)
 		}
 	}
 	if err != nil {
-		return res, err
+		return fail(err)
 	}
 	adoptWritten(p, in, j, w)
 	res.Files, res.Bytes = 1, w.To-w.From
 	if err := operationNative(env, p, w.Path, w.Cursor, res); err != nil {
-		return res, err
+		return fail(err)
 	}
 	if env.Failpoint != nil {
 		if err := env.Failpoint("native-written"); err != nil {
@@ -749,8 +758,9 @@ func applyContinue(ctx context.Context, p *Plan, in Input, env Env) (*Result, er
 	env.Audit.Write(audit.Entry{Action: "continue.write", Host: p.Source.Location, Session: p.Placement.Key.String(),
 		Detail: map[string]any{"from": p.Key.String(), "path": w.Path, "bytes": res.Bytes, "relation": cp.Relation, "via": cp.Via, "journal": j.ID}})
 
+	emitProgress(ctx, env, ProgressUpdate{Label: "recording lineage receipts", Phase: "lineage", Percent: 85})
 	if err := recordContinuation(ctx, p, in, j, w, nativeDst, nativeHead, res); err != nil {
-		return res, err
+		return fail(err)
 	}
 	pl := p.Placement
 	pl.Name = cp.header.Title
@@ -766,6 +776,7 @@ func applyContinue(ctx context.Context, p *Plan, in Input, env Env) (*Result, er
 	if err := j.SealWith(ctx, reachOf(ctx, p, in)); err != nil {
 		res.Warnings = append(res.Warnings, "could not record what this changed, for a safe undo: "+err.Error())
 	}
+	emitProgress(ctx, env, ProgressUpdate{Label: "done", Phase: "done", Percent: 100})
 	step("done")
 	return res, nil
 }

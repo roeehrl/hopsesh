@@ -308,6 +308,9 @@ func Apply(ctx context.Context, p *Plan, in Input, env Env) (result *Result, fai
 	res, err := applyPlan(ctx, p, in, env)
 	latest, e := operationLoad(env, p.OperationID)
 	if e != nil {
+		if err != nil && errors.Is(e, fs.ErrNotExist) {
+			return res, err
+		}
 		return res, e
 	}
 	latest.Result = res

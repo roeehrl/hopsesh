@@ -70,7 +70,7 @@ func (l *Login) List() []peer.Terminal {
 // (hopsesh peer hands its conversation over) and the terminals it runs, until ctx ends.
 func (a *App) RunServe(ctx context.Context) error {
 	if os.Getenv("GOMEMLIMIT") == "" {
-		debug.SetMemoryLimit(768 << 20)
+		debug.SetMemoryLimit(480 << 20)
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {

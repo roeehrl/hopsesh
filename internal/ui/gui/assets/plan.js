@@ -601,17 +601,82 @@ function render() {
         : endOriginalFirst ? h("button",{id:"end-original",class:"btn primary big",disabled:cur.busy,onclick:endOriginal},"End original session and check again") : launchControl(p,blocked))));
 }
 
+function fmtDuration(sec) {
+  const s = Math.max(0, Math.round(sec));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60), r = s % 60;
+  return r ? `${m}m ${r}s` : `${m}m`;
+}
+
+function startMoveProgress(heading) {
+  const startedAt = Date.now();
+  let pct = 0, hasPct = false;
+  const meta = h("span", { class: "move-progress-meta mono muted" }, "0s elapsed");
+  const fillBar = h("div", { class: "move-progress-bar is-indeterminate" });
+  const track = h("div", { class: "move-progress", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100", "aria-label": heading }, fillBar);
+  const steps = h("span", { class: "mono muted move-progress-step" }, "starting…");
+  const box = h("div", { role: "status", class: "move-progress-box" },
+    h("div", { class: "move-progress-head" }, h("b", {}, heading), meta),
+    track,
+    steps);
+  const refreshMeta = () => {
+    const elapsedSec = (Date.now() - startedAt) / 1000;
+    if (!hasPct) {
+      meta.textContent = elapsedSec >= 1 ? `${fmtDuration(elapsedSec)} elapsed` : "starting…";
+      return;
+    }
+    if (pct >= 100) {
+      meta.textContent = `100% · ${fmtDuration(elapsedSec)}`;
+      return;
+    }
+    if (pct >= 98) {
+      meta.textContent = `${pct}% · finishing up…`;
+      return;
+    }
+    if (pct >= 5 && elapsedSec >= 2) {
+      const remSec = elapsedSec * ((100 - pct) / pct);
+      meta.textContent = `${pct}% · ~${fmtDuration(remSec)} remaining`;
+    } else {
+      meta.textContent = `${pct}% · ${fmtDuration(elapsedSec)} elapsed`;
+    }
+  };
+  const timer = setInterval(refreshMeta, 1000);
+  const offText = on("hopsesh:progress", (s) => {
+    steps.textContent = String(s);
+    if (String(s) === "done") {
+      hasPct = true;
+      pct = 100;
+      fillBar.classList.remove("is-indeterminate");
+      fillBar.style.width = "100%";
+      track.setAttribute("aria-valuenow", "100");
+      refreshMeta();
+    }
+  });
+  const offDetail = on("hopsesh:progress-detail", (u) => {
+    if (!u || typeof u !== "object") return;
+    if (u.label) steps.textContent = String(u.label);
+    if (typeof u.percent === "number") {
+      hasPct = true;
+      pct = Math.max(pct, Math.min(100, Math.round(u.percent)));
+      fillBar.classList.remove("is-indeterminate");
+      fillBar.style.width = `${pct}%`;
+      track.setAttribute("aria-valuenow", String(pct));
+      refreshMeta();
+    }
+  });
+  return { box, stop: () => { clearInterval(timer); offText(); offDetail(); } };
+}
+
 async function apply() {
   closeAll(false);
   const c = cur;
   if (!c?.plan || c.busy || c.applying || (c.plan.blockers || []).length) return;
   if (c.plan.kind === "fetch") return applyFetch(c);
   c.applying = true;
-  const steps = h("span", { class: "mono muted", style: "font-size:12px" }, "starting");
   sheet.querySelector(".sheet-body").inert = true;
-  fill(sheet.querySelector(".sheet-foot"), h("div", { role: "status", style: "display:flex;flex-direction:column;gap:2px;flex:1" },
-    h("b", {}, c.sendTo ? `Sending to ${c.sendTo}…` : c.plan.continue ? `Continuing in ${c.plan.agent}…` : "Copying, rewriting and checking…"), steps));
-  const off = on("hopsesh:progress", (s) => { steps.textContent = String(s); });
+  const heading = c.sendTo ? `Sending to ${c.sendTo}…` : c.plan.continue ? `Continuing in ${c.plan.agent}…` : "Copying, rewriting and checking…";
+  const prog = startMoveProgress(heading);
+  fill(sheet.querySelector(".sheet-foot"), prog.box);
   try {
     const d = await api(c.sendTo ? "PushApply" : "Apply");
     cur = null; // the plan stays for OpenResult
@@ -625,7 +690,7 @@ async function apply() {
     c.applying = false;
     problem(errText(err), { label: "Back to the plan", run: () => replan() });
   } finally {
-    off();
+    prog.stop();
   }
 }
 
@@ -734,10 +799,9 @@ async function chooseCheckout() {
 
 async function applyFetch(c) {
   c.applying = true;
-  const steps = h("span", { class: "mono muted", style: "font-size:12px" }, "starting");
   sheet.querySelector(".sheet-body").inert = true;
-  fill(sheet.querySelector(".sheet-foot"), h("div", { role: "status", style: "display:flex;flex-direction:column;gap:2px;flex:1" }, h("b", {}, "Preparing the worktree…"), steps));
-  const off = on("hopsesh:progress", (s) => { steps.textContent = String(s); });
+  const prog = startMoveProgress("Preparing the worktree…");
+  fill(sheet.querySelector(".sheet-foot"), prog.box);
   try {
     const d = await api("Apply");
     cur = null;
@@ -749,7 +813,7 @@ async function applyFetch(c) {
     c.applying = false;
     problem(errText(err), { label: "Back to the plan", run: () => replan() });
   } finally {
-    off();
+    prog.stop();
   }
 }
 

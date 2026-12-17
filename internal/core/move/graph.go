@@ -547,7 +547,18 @@ func applyGraphContinue(
 	)
 
 	step(fmt.Sprintf("writing %d session(s) for %s", len(ordered), spec.Name))
-	for _, gn := range ordered {
+	emitProgress(ctx, env, ProgressUpdate{Label: fmt.Sprintf("writing sessions (0 / %d)", len(ordered)), Phase: "write", Done: 0, Total: len(ordered), Percent: 5})
+	for nodeIdx, gn := range ordered {
+		if len(ordered) > 0 {
+			pct := 5 + nodeIdx*85/len(ordered)
+			emitProgress(ctx, env, ProgressUpdate{
+				Label:   fmt.Sprintf("writing sessions (%d / %d) for %s", nodeIdx+1, len(ordered), spec.Name),
+				Phase:   "write",
+				Done:    nodeIdx + 1,
+				Total:   len(ordered),
+				Percent: pct,
+			})
+		}
 		conv := gp.converted.Nodes[gn.ID]
 		tid := actualIDs[gn.ID]
 		tcwd := gp.targetCWDs[gn.ID]
@@ -749,13 +760,14 @@ func applyGraphContinue(
 		NotePaths: gp.SharedNotes,
 	}
 
+	emitProgress(ctx, env, ProgressUpdate{Label: "recording session tree lineage", Phase: "lineage", Percent: 94})
 	if gp.rt == nil || gp.rt.rootAction != graphActionSame {
 		if err := operationNative(env, p, rootWrite.Path, rootWrite.Cursor, res); err != nil {
 			return res, err
 		}
 		if env.Failpoint != nil {
 			if err := env.Failpoint("native-written"); err != nil {
-				return res, err
+				return res, errFailpoint{err: err}
 			}
 		}
 	}
@@ -772,6 +784,7 @@ func applyGraphContinue(
 		},
 	})
 
+	emitProgress(ctx, env, ProgressUpdate{Label: "recording session tree lineage", Phase: "lineage", Percent: 94})
 	if gp.rt == nil || gp.rt.rootAction != graphActionSame {
 		if err := recordContinuation(ctx, p, in, j, rootWrite, nativeDst, nativeHead, res); err != nil {
 			return res, err
@@ -782,6 +795,7 @@ func applyGraphContinue(
 	}
 	pl := p.Placement
 	pl.Name = cp.header.Title
+	emitProgress(ctx, env, ProgressUpdate{Label: "recording session tree lineage", Phase: "lineage", Percent: 94})
 	if gp.rt == nil || gp.rt.rootAction != graphActionSame {
 		if pi, ok := tgt.Module.(agent.PostInstaller); ok && !agent.InstallsViaVendor(tgt.Module) {
 			if err := pi.AfterInstall(ctx, h, tgt.Install, pl.Key, pl); err != nil {
@@ -793,6 +807,7 @@ func applyGraphContinue(
 	if err := j.SealWith(ctx, reachOf(ctx, p, in)); err != nil {
 		res.Warnings = append(res.Warnings, "could not record what this changed, for a safe undo: "+err.Error())
 	}
+	emitProgress(ctx, env, ProgressUpdate{Label: "done", Phase: "done", Percent: 100})
 	step("done")
 	return res, nil
 }

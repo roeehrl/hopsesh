@@ -1699,8 +1699,24 @@ func applyNativeForks(ctx context.Context, p *Plan, in Input, env Env, j *journa
 	forkManifests := make([]*lineage.Manifest, len(p.nativeForks))
 	for i, fp := range p.nativeForks {
 		fin := p.nativeForkInputs[i]
+		forkStart := 85 + i*12/len(p.nativeForks)
+		forkEnd := 85 + (i+1)*12/len(p.nativeForks)
+		forkEnv := env
+		forkEnv.ProgressDetail = nil
+		forkCtx := WithProgressDetail(ctx, func(u ProgressUpdate) {
+			u.Percent = forkStart + u.Percent*(forkEnd-forkStart)/100
+			u.Label = fmt.Sprintf("fork %d / %d: %s", i+1, len(p.nativeForks), u.Label)
+			emitProgress(ctx, env, u)
+		})
+		emitProgress(ctx, env, ProgressUpdate{
+			Label:   fmt.Sprintf("transferring fork %d / %d (%s)", i+1, len(p.nativeForks), fp.Title),
+			Phase:   "forks",
+			Done:    i + 1,
+			Total:   len(p.nativeForks),
+			Percent: forkStart,
+		})
 		j.AddKey(fp.Placement.Key)
-		if err := applyRepo(ctx, fp, fin, env, j, res, step); err != nil {
+		if err := applyRepo(forkCtx, fp, fin, forkEnv, j, res, step); err != nil {
 			return err
 		}
 		if fp.NoWork && fp.SyncTo != nil {
@@ -1714,7 +1730,7 @@ func applyNativeForks(ctx context.Context, p *Plan, in Input, env Env, j *journa
 			continue
 		}
 		fres := &Result{}
-		forkDst, forkSrcHead, forkTgtHead, err := install(ctx, fp, fin, env, j, fres, step)
+		forkDst, forkSrcHead, forkTgtHead, err := install(forkCtx, fp, fin, forkEnv, j, fres, step)
 		if err != nil {
 			return err
 		}
