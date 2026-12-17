@@ -152,6 +152,54 @@ type Inventory struct {
 	Waiting []*move.Fetch `json:"waiting,omitempty"`
 }
 
+// DetachedCopy returns a snapshot of inv with top-level slices cloned and unexported
+// scan-owned transport fields on each Machine cleared.
+func (inv *Inventory) DetachedCopy() *Inventory {
+	if inv == nil {
+		return nil
+	}
+	machines := make([]*Machine, len(inv.Machines))
+	for i, m := range inv.Machines {
+		if m == nil {
+			continue
+		}
+		cp := Machine{
+			Kind:        m.Kind,
+			Name:        m.Name,
+			Destination: m.Destination,
+			Local:       m.Local,
+			Status:      m.Status,
+			Error:       m.Error,
+			Hint:        m.Hint,
+			OS:          m.OS,
+			Phase:       m.Phase,
+			CheckedAt:   m.CheckedAt,
+			Agents:      slices.Clone(m.Agents),
+			Hopsesh:     m.Hopsesh,
+			Presence:    m.Presence,
+			PresenceWhy: m.PresenceWhy,
+		}
+		machines[i] = &cp
+	}
+	clouds := make([]*Cloud, len(inv.Clouds))
+	for i, c := range inv.Clouds {
+		if c == nil {
+			continue
+		}
+		cp := *c
+		cp.Limits = slices.Clone(c.Limits)
+		clouds[i] = &cp
+	}
+	return &Inventory{
+		Discovering: inv.Discovering,
+		Machines:    machines,
+		Clouds:      clouds,
+		Entries:     slices.Clone(inv.Entries),
+		Adopted:     slices.Clone(inv.Adopted),
+		Waiting:     slices.Clone(inv.Waiting),
+	}
+}
+
 // Close ends every connection the scan opened.
 func (inv *Inventory) Close() {
 	for _, m := range inv.Machines {
@@ -510,7 +558,8 @@ func (a *App) scanMachine(ctx context.Context, hm *host.Machine, dest string, o 
 				var batchMu sync.Mutex
 				var batch []Entry
 				firstBatch := true
-				shows := a.Cfg.Agents[string(spec.ID)].Shows
+				ac := a.Cfg.Agents[string(spec.ID)]
+				shows := func(kinds []string) bool { return ac.ShowsWith(kinds, spec.KindDefaultOn) }
 				found := func(sum agent.Summary) {
 					if o.Progress == nil || !shows(sum.Kinds) {
 						return

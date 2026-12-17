@@ -30,6 +30,15 @@ func applyNoWork(ctx context.Context, p *Plan, in Input, env Env) (*Result, erro
 	if err = recordSync(ctx, p, in, j, res); err != nil {
 		return res, err
 	}
+	if len(p.nativeForks) > 0 {
+		if h, herr := in.Target.Machine.For(ctx, in.Target.Module.Spec(), in.Target.Install, j); herr == nil {
+			if err := applyNativeForks(ctx, p, in, env, j, h, res, func(string) {}); err != nil {
+				return res, err
+			}
+		} else {
+			return res, herr
+		}
+	}
 	res.Command, res.Run = launch.Shell(p.Resume, "", launch.DefaultShell()), p.Resume
 	if h, err := in.Target.Machine.For(ctx, in.Target.Module.Spec(), in.Target.Install, nil); err == nil {
 		finishResume(ctx, p, in.Target, h, res) // the command checked there, where it can be

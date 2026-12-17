@@ -50,19 +50,26 @@ func declaredForkParent(ctx context.Context, fsys agent.FS, file, childID string
 	}
 }
 
-// VerifyNativeFork checks Claude's derived-from (via == "fork") declaration plus exact
-// shared IR node prefix between parent and child.
-func (m *Module) VerifyNativeFork(ctx context.Context, h agent.Host, in agent.Install, parent, child agent.Summary) ([]agent.NativeInheritance, error) {
+func checkDeclaredForkParent(ctx context.Context, h agent.Host, parent, child agent.Summary) error {
 	if child.NativeParent == "" || child.NativeParent != parent.Key.Session || child.Key.Session == parent.Key.Session ||
 		child.Key.Agent != parent.Key.Agent || child.Key.Profile != parent.Key.Profile {
-		return nil, fmt.Errorf("%w: native fork parent is not declared", agent.ErrDiverged)
+		return fmt.Errorf("%w: native fork parent is not declared", agent.ErrDiverged)
 	}
 	declared, err := declaredForkParent(ctx, h.FS(), child.Path, string(child.Key.Session))
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if declared != string(parent.Key.Session) {
-		return nil, fmt.Errorf("%w: derived-from fork parent mismatch (%q vs %q)", agent.ErrDiverged, declared, parent.Key.Session)
+		return fmt.Errorf("%w: derived-from fork parent mismatch (%q vs %q)", agent.ErrDiverged, declared, parent.Key.Session)
+	}
+	return nil
+}
+
+// VerifyNativeFork checks Claude's derived-from (via == "fork") declaration plus exact
+// shared IR node prefix between parent and child.
+func (m *Module) VerifyNativeFork(ctx context.Context, h agent.Host, in agent.Install, parent, child agent.Summary) ([]agent.NativeInheritance, error) {
+	if err := checkDeclaredForkParent(ctx, h, parent, child); err != nil {
+		return nil, err
 	}
 	ps, err := m.Read(ctx, h, in, parent, ir.Cursor{})
 	if err != nil {
@@ -72,6 +79,19 @@ func (m *Module) VerifyNativeFork(ctx context.Context, h agent.Host, in agent.In
 	if err != nil {
 		return nil, err
 	}
+	return compareClaudeForkSegments(ps, cs)
+}
+
+// VerifyNativeForkSegments checks Claude's derived-from declaration and compares
+// already-read parent and child IR segments.
+func (m *Module) VerifyNativeForkSegments(ctx context.Context, h agent.Host, _ agent.Install, parent, child agent.Summary, parentSeg, childSeg ir.Segment) ([]agent.NativeInheritance, error) {
+	if err := checkDeclaredForkParent(ctx, h, parent, child); err != nil {
+		return nil, err
+	}
+	return compareClaudeForkSegments(parentSeg, childSeg)
+}
+
+func compareClaudeForkSegments(ps, cs ir.Segment) ([]agent.NativeInheritance, error) {
 	var out []agent.NativeInheritance
 	for i := 0; i < len(ps.Nodes) && i < len(cs.Nodes); i++ {
 		pn, cn := ps.Nodes[i], cs.Nodes[i]

@@ -37,12 +37,13 @@ type Module struct{}
 func New() *Module { return &Module{} }
 
 var (
-	_ agent.Module          = (*Module)(nil)
-	_ agent.LiveDetector    = (*Module)(nil)
-	_ agent.Integrator      = (*Module)(nil)
-	_ agent.GraphDiscoverer = (*Module)(nil)
-	_ agent.GraphReader     = (*Module)(nil)
-	_ agent.GraphWriter     = (*Module)(nil)
+	_ agent.Module                    = (*Module)(nil)
+	_ agent.LiveDetector              = (*Module)(nil)
+	_ agent.Integrator                = (*Module)(nil)
+	_ agent.GraphDiscoverer           = (*Module)(nil)
+	_ agent.GraphReader               = (*Module)(nil)
+	_ agent.GraphWriter               = (*Module)(nil)
+	_ agent.NativeForkSegmentVerifier = (*Module)(nil)
 )
 
 // iconSVG is the module's own mark for the window (drawn for hopsesh, not the vendor's

@@ -34,19 +34,20 @@ type Module struct {
 func New() *Module { return &Module{desk: newDesktopFileCache()} }
 
 var (
-	_ agent.Module           = (*Module)(nil)
-	_ agent.LiveDetector     = (*Module)(nil)
-	_ agent.Stopper          = (*Module)(nil)
-	_ agent.AccountProber    = (*Module)(nil)
-	_ agent.Sanitizer        = (*Module)(nil)
-	_ agent.Integrator       = (*Module)(nil)
-	_ agent.AppChecker       = (*Module)(nil)
-	_ agent.AppFocusVerifier = (*Module)(nil)
-	_ agent.NativeForkVerifier = (*Module)(nil)
-	_ agent.NativeForkOrphans  = (*Module)(nil)
-	_ agent.GraphDiscoverer    = (*Module)(nil)
-	_ agent.GraphReader        = (*Module)(nil)
-	_ agent.GraphWriter        = (*Module)(nil)
+	_ agent.Module                    = (*Module)(nil)
+	_ agent.LiveDetector              = (*Module)(nil)
+	_ agent.Stopper                   = (*Module)(nil)
+	_ agent.AccountProber             = (*Module)(nil)
+	_ agent.Sanitizer                 = (*Module)(nil)
+	_ agent.Integrator                = (*Module)(nil)
+	_ agent.AppChecker                = (*Module)(nil)
+	_ agent.AppFocusVerifier          = (*Module)(nil)
+	_ agent.NativeForkVerifier        = (*Module)(nil)
+	_ agent.NativeForkSegmentVerifier = (*Module)(nil)
+	_ agent.NativeForkOrphans         = (*Module)(nil)
+	_ agent.GraphDiscoverer           = (*Module)(nil)
+	_ agent.GraphReader               = (*Module)(nil)
+	_ agent.GraphWriter               = (*Module)(nil)
 )
 
 // iconSVG is the module's own mark for the window (drawn for hopsesh, not the vendor's
@@ -217,6 +218,40 @@ func (m *Module) List(ctx context.Context, h agent.Host, in agent.Install) (agen
 		out.Sessions = append(out.Sessions, *s)
 	}
 	sort.Slice(out.Sessions, func(i, j int) bool { return out.Sessions[i].LastActivity.After(out.Sessions[j].LastActivity) })
+	desk := m.loadDesktopIndex(ctx, h, in)
+	if len(desk.byCLIID) > 0 {
+		sideKids := map[agent.SessionID]map[agent.SessionID]bool{}
+		for i := range out.Sessions {
+			s := &out.Sessions[i]
+			dm, ok := desk.byCLIID[string(s.Key.Session)]
+			if !ok || dm.SpawnedFrom == nil || dm.SpawnedFrom.SessionID == "" {
+				continue
+			}
+			var parentCLI agent.SessionID
+			if pm, pok := desk.byDesktopID[dm.SpawnedFrom.SessionID]; pok && pm.CLISessionID != "" {
+				parentCLI = agent.SessionID(pm.CLISessionID)
+			} else if pm, pok := desk.byCLIID[dm.SpawnedFrom.SessionID]; pok && pm.CLISessionID != "" {
+				parentCLI = agent.SessionID(pm.CLISessionID)
+			}
+			if parentCLI == "" || parentCLI == s.Key.Session {
+				continue
+			}
+			if s.NativeParent == "" {
+				s.ParentSession = parentCLI
+			}
+			if !dm.SpawnedFrom.UserFork {
+				if sideKids[parentCLI] == nil {
+					sideKids[parentCLI] = map[agent.SessionID]bool{}
+				}
+				sideKids[parentCLI][s.Key.Session] = true
+			}
+		}
+		for i := range out.Sessions {
+			if kids := sideKids[out.Sessions[i].Key.Session]; len(kids) > 0 {
+				out.Sessions[i].Subagents += len(kids)
+			}
+		}
+	}
 	for i := range out.Sessions {
 		out.Sessions[i].Key.Profile = in.ProfileID()
 	}
@@ -283,6 +318,9 @@ func (m *Module) Bundle(_ context.Context, h agent.Host, in agent.Install, s age
 
 	sid := string(s.Key.Session)
 	walk(fsys, pa, pa.Join(pa.Dir(s.Path), sid), path.Join(path.Dir(rel), sid), func(r string, size int64) {
+		if strings.HasSuffix(r, ".hopsesh.json") || strings.HasSuffix(r, ".hopsesh-tree.json") || strings.HasSuffix(r, ".receipt-lock") {
+			return
+		}
 		f := agent.BundleFile{Root: home, Rel: r, Size: size, Role: agent.RoleSide}
 		switch {
 		case strings.Contains(r, "/subagents/") && strings.HasSuffix(r, ".jsonl"):

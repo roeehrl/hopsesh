@@ -170,11 +170,22 @@ func (s Spec) Short() string {
 	return string(s.ID)
 }
 
-// SessionKind is a kind of session hidden by default (Spec.Kinds).
+// SessionKind is a kind of session (Spec.Kinds), hidden by default unless DefaultOn is true.
 type SessionKind struct {
-	ID   string // "voice"
-	Name string // "Voice conversations"
-	Note string // what they are, for the setting
+	ID        string // "voice"
+	Name      string // "Voice conversations"
+	Note      string // what they are, for the setting
+	DefaultOn bool   // shown by default unless explicitly hidden by user configuration
+}
+
+// KindDefaultOn reports whether kind in Spec.Kinds is shown by default.
+func (s Spec) KindDefaultOn(kind string) bool {
+	for _, k := range s.Kinds {
+		if k.ID == kind {
+			return k.DefaultOn
+		}
+	}
+	return false
 }
 
 // Icon pictures an agent. The installed desktop app's own icon comes first (unless the

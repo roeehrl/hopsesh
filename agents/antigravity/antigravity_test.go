@@ -706,3 +706,49 @@ func TestToolKinds(t *testing.T) {
 		}
 	}
 }
+
+func TestStoreSelectorAndDesktopKind(t *testing.T) {
+	src, m, in := fixture(t)
+	opts := m.StoreOptions(in)
+	seen := map[string]bool{}
+	for _, o := range opts {
+		seen[o.ID] = true
+	}
+	if !seen[storeCLI] || !seen[storeApp] {
+		t.Fatalf("StoreOptions = %+v, want %q and %q", opts, storeCLI, storeApp)
+	}
+	if got := m.TargetStoreFor(in, true, ""); got != storeApp {
+		t.Fatalf("TargetStoreFor(app=true) = %q, want %q", got, storeApp)
+	}
+	if got := m.TargetStoreFor(in, false, storeApp); got != storeApp {
+		t.Fatalf("TargetStoreFor(targetStore=app) = %q, want %q", got, storeApp)
+	}
+	kinds := map[string]bool{}
+	for _, k := range m.Spec().Kinds {
+		kinds[k.ID] = true
+	}
+	if !kinds[kindApp] || !kinds[kindIDE] {
+		t.Fatalf("Spec().Kinds = %+v, want %q and %q", m.Spec().Kinds, kindApp, kindIDE)
+	}
+
+	listed, err := m.List(context.Background(), confined(src, m, in), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sApp, ok := byID(listed)[convApp]
+	if !ok {
+		t.Fatalf("convApp missing from list")
+	}
+	if got := m.SessionStoreOf(sApp); got != storeApp {
+		t.Fatalf("SessionStoreOf(convApp) = %q, want %q", got, storeApp)
+	}
+	if len(sApp.Kinds) != 1 || sApp.Kinds[0] != kindApp {
+		t.Fatalf("convApp.Kinds = %v, want [%q]", sApp.Kinds, kindApp)
+	}
+	if cmd := m.Resume(in, sApp.Key, agent.Placement{CWD: demoDir, TargetStore: storeApp}, agent.ResumeOptions{}); len(cmd.Argv) != 0 {
+		t.Fatalf("Resume for desktop store returned command %+v, want empty", cmd)
+	}
+	if _, err := m.ResumeOn(context.Background(), confined(src, m, in), in, sApp.Key, agent.Placement{CWD: demoDir}, agent.ResumeOptions{}); !errors.Is(err, agent.ErrUnsupported) {
+		t.Fatalf("ResumeOn(convApp) err = %v, want ErrUnsupported", err)
+	}
+}

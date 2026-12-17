@@ -124,3 +124,39 @@ func TestExactFileWatchIgnoresSiblingQueuesAndObservesAtomicReplacement(t *testi
 		t.Fatal("atomic replacement was not observed")
 	}
 }
+
+func TestFilesSkipArtifactSubdirs(t *testing.T) {
+	root := t.TempDir()
+	keepDir := filepath.Join(root, "sessions")
+	for _, d := range []string{
+		keepDir,
+		filepath.Join(keepDir, "tool-results", "step1"),
+		filepath.Join(keepDir, "model-calls", "req1"),
+		filepath.Join(keepDir, "workflows", "run1"),
+	} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f, err := NewFiles(50, func() {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := f.SetRoots([]string{root}); err != nil {
+		t.Fatal(err)
+	}
+	var hasSessions bool
+	for _, w := range f.w.WatchList() {
+		base := filepath.Base(w)
+		if base == "tool-results" || base == "model-calls" || base == "workflows" || base == "step1" || base == "req1" || base == "run1" {
+			t.Fatalf("unexpected artifact dir watched: %s", w)
+		}
+		if w == keepDir || filepath.Base(w) == "sessions" {
+			hasSessions = true
+		}
+	}
+	if !hasSessions {
+		t.Fatalf("expected %s to be watched, got %v", keepDir, f.w.WatchList())
+	}
+}

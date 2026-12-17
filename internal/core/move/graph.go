@@ -456,6 +456,9 @@ func buildGraphContinue(
 		}
 	}
 	p.Resume = tgt.Module.Resume(tgt.Install, p.Placement.Key, p.Placement, p.resumeOpts)
+	if p.Placement.TargetStore != "" && len(p.Resume.Argv) == 0 {
+		appendUniqueWarning(p, storeLandingWarning(tgt.Module, tgt.Install, p.Placement.TargetStore))
+	}
 	planNative(ctx, p, in, opt)
 	return p, nil
 }
@@ -624,6 +627,7 @@ func applyGraphContinue(
 			OperationID: p.OperationID + ":" + gn.ID,
 			Mode:        ir.WriteNew,
 			SessionID:   tid,
+			TargetStore: p.Placement.TargetStore,
 			AddedDirs:   gn.Workspace.AddedDirs,
 			Header:      hdr,
 			Items:       conv.Result.Items,

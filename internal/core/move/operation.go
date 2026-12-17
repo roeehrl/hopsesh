@@ -44,12 +44,12 @@ func operationIntent(p *Plan) string {
 	opt := p.Options
 	opt.OperationID = ""
 	body, _ := json.Marshal(struct {
-		Source                                        agent.SessionKey
-		Head                                          ir.NodeID
-		Target, Endpoint, CWD, SourceEndpoint, Branch string
-		TargetProfile, SourceBinding, TargetBinding   string
-		Options                                       Options
-	}{p.Key, p.sourceState.Head, string(p.Placement.Key.Agent), p.Target.ID, p.Target.CWD, p.Source.ID, p.sourceLine, p.Target.Profile, p.Source.Binding, p.Target.Binding, opt})
+		Source                                                   agent.SessionKey
+		Head                                                     ir.NodeID
+		Target, Endpoint, CWD, SourceEndpoint, Branch            string
+		TargetProfile, TargetStore, SourceBinding, TargetBinding string
+		Options                                                  Options
+	}{p.Key, p.sourceState.Head, string(p.Placement.Key.Agent), p.Target.ID, p.Target.CWD, p.Source.ID, p.sourceLine, p.Target.Profile, p.Placement.TargetStore, p.Source.Binding, p.Target.Binding, opt})
 	sum := sha256.Sum256(body)
 	return hex.EncodeToString(sum[:])
 }

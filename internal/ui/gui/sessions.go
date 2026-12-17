@@ -143,12 +143,34 @@ type EntryDTO struct {
 	Cloud    *CloudEntryDTO `json:"cloud,omitempty"`
 	Mirror   *MirrorDTO     `json:"mirror,omitempty"`
 	// Subagents is the count of discovered child sub-sessions/subagents under this root.
-	Subagents int `json:"subagents,omitempty"`
+	Subagents        int                 `json:"subagents,omitempty"`
+	NativeParent     string              `json:"nativeParent,omitempty"`
+	ParentSession    string              `json:"parentSession,omitempty"`
+	ParentTitle      string              `json:"parentTitle,omitempty"`
+	ParentKey        string              `json:"parentKey,omitempty"`
+	TreeID           string              `json:"treeId,omitempty"`
+	Forks            int                 `json:"forks,omitempty"`
+	ForkDestinations []ForkDestDTO       `json:"forkDestinations,omitempty"`
+	Store            string              `json:"store,omitempty"`
+	StoreLabel       string              `json:"storeLabel,omitempty"`
+	Stores           []agent.StoreOption `json:"stores,omitempty"`
 	// Handoff are the clouds it can be handed off to (every cloud; a disabled one with its
 	// reason); Hop, for a cloud session, the other clouds it can be handed on to through
 	// this machine.
 	Handoff []app.HandoffTarget `json:"handoff"`
 	Hop     []app.HandoffTarget `json:"hop"`
+}
+
+// ForkDestDTO describes a child branch, fork, or side-session linked to a parent entry.
+type ForkDestDTO struct {
+	Machine    string   `json:"machine"`
+	Key        string   `json:"key"`
+	Title      string   `json:"title"`
+	Agent      agent.ID `json:"agent"`
+	AgentName  string   `json:"agentName"`
+	Store      string   `json:"store,omitempty"`
+	StoreLabel string   `json:"storeLabel,omitempty"`
+	Kind       string   `json:"kind"` // fork | side-session
 }
 
 // EntryKindDTO is a kind of session (agent.SessionKind) a session is: its id ("app") and
@@ -281,10 +303,7 @@ func (a *App) scanAccounts(forceAccounts bool) (*ScanDTO, error) {
 			u.Machine = &m
 		}
 		partial = app.MergeDiscovery(partial, u)
-		// Copy through JSON to strip unexported, scan-owned transports.
-		b, _ := json.Marshal(partial)
-		display := &app.Inventory{}
-		_ = json.Unmarshal(b, display)
+		display := partial.DetachedCopy()
 		a.mu.Lock()
 		if !configCurrent() || a.inv != owned || a.selectionReads > 0 || a.reviewBusyLocked() {
 			a.mu.Unlock()
@@ -532,7 +551,140 @@ func scanDTO(core *app.App, inv *app.Inventory, updated, elsewhere time.Time, ta
 		}
 		out.Groups = append(out.Groups, gd)
 	}
+	linkEntryTrees(inv, out.Groups, out.ProfileCopies)
 	return out
+}
+
+func linkEntryTrees(inv *app.Inventory, groups []GroupDTO, profileCopies []GroupDTO) {
+	var all []*EntryDTO
+	for gi := range groups {
+		for ei := range groups[gi].Entries {
+			all = append(all, &groups[gi].Entries[ei])
+		}
+	}
+	for gi := range profileCopies {
+		for ei := range profileCopies[gi].Entries {
+			all = append(all, &profileCopies[gi].Entries[ei])
+		}
+	}
+	if len(all) == 0 {
+		return
+	}
+	byFull := make(map[string]*EntryDTO, len(all))
+	byTriple := make(map[string]*EntryDTO, len(all))
+	byPair := make(map[string]*EntryDTO, len(all))
+	for _, d := range all {
+		full := d.Machine + "\x00" + d.Key
+		if _, exists := byFull[full]; !exists {
+			byFull[full] = d
+		}
+		prof := ""
+		if d.Profile != nil {
+			prof = d.Profile.ID
+		}
+		triple := d.Machine + "\x00" + string(d.Agent) + "\x00" + prof + "\x00" + d.Session
+		if _, exists := byTriple[triple]; !exists {
+			byTriple[triple] = d
+		}
+		pair := d.Machine + "\x00" + string(d.Agent) + "\x00" + d.Session
+		if _, exists := byPair[pair]; !exists {
+			byPair[pair] = d
+		}
+	}
+
+	// Map (lineage family, branch ID) -> primary active DTO on that branch so hopsesh
+	// forks (including cross-store / cross-agent branches) link into parent ForkDestinations.
+	type branchKey struct{ family, branch string }
+	byBranch := map[branchKey]*EntryDTO{}
+	parentBranchByKey := map[string]branchKey{}
+	if inv != nil {
+		for _, e := range inv.Entries {
+			if e.Lineage == nil || e.Lineage.Family == "" || e.Lineage.Branch == "" {
+				continue
+			}
+			d := byFull[e.Machine+"\x00"+e.Session.Key.String()]
+			if d == nil {
+				continue
+			}
+			bk := branchKey{e.Lineage.Family, e.Lineage.Branch}
+			if _, exists := byBranch[bk]; !exists {
+				byBranch[bk] = d
+			}
+			for _, br := range e.Lineage.Branches {
+				if br.ID == e.Lineage.Branch && br.Parent != "" {
+					parentBranchByKey[e.Machine+"\x00"+e.Session.Key.String()] = branchKey{e.Lineage.Family, br.Parent}
+					break
+				}
+			}
+		}
+	}
+
+	parentOf := make(map[*EntryDTO]*EntryDTO, len(all))
+	seenDest := map[string]bool{}
+	for _, d := range all {
+		rawParentID := d.NativeParent
+		kind := "fork"
+		if rawParentID == "" {
+			rawParentID = d.ParentSession
+			kind = "side-session"
+		}
+		var parent *EntryDTO
+		if rawParentID != "" {
+			prof := ""
+			if d.Profile != nil {
+				prof = d.Profile.ID
+			}
+			parent = byTriple[d.Machine+"\x00"+string(d.Agent)+"\x00"+prof+"\x00"+rawParentID]
+			if parent == nil {
+				parent = byPair[d.Machine+"\x00"+string(d.Agent)+"\x00"+rawParentID]
+			}
+		}
+		if parent == nil {
+			if pb, ok := parentBranchByKey[d.Machine+"\x00"+d.Key]; ok {
+				parent = byBranch[pb]
+				kind = "fork"
+			}
+		}
+		if parent == nil || parent == d {
+			continue
+		}
+		parentOf[d] = parent
+		d.ParentKey = parent.Key
+		d.ParentTitle = parent.Title
+		edgeKey := parent.Machine + "\x00" + parent.Key + "\x00" + d.Machine + "\x00" + d.Key
+		if !seenDest[edgeKey] {
+			seenDest[edgeKey] = true
+			if kind == "fork" {
+				parent.Forks++
+			}
+			parent.ForkDestinations = append(parent.ForkDestinations, ForkDestDTO{
+				Machine:    d.Machine,
+				Key:        d.Key,
+				Title:      d.Title,
+				Agent:      d.Agent,
+				AgentName:  d.AgentName,
+				Store:      d.Store,
+				StoreLabel: d.StoreLabel,
+				Kind:       kind,
+			})
+		}
+	}
+	for _, d := range all {
+		if d.Subagents == 0 && d.Forks == 0 && len(d.ForkDestinations) == 0 && d.ParentKey == "" {
+			continue
+		}
+		cur := d
+		seen := map[*EntryDTO]bool{cur: true}
+		for parentOf[cur] != nil {
+			next := parentOf[cur]
+			if seen[next] {
+				break
+			}
+			seen[next] = true
+			cur = next
+		}
+		d.TreeID = app.EntryIdentity(cur.Machine, cur.Key)
+	}
 }
 
 // continueTargets are the agents on this machine that can take a converted session.
@@ -615,7 +767,10 @@ func entryDTO(core *app.App, inv *app.Inventory, it app.Item, targets []AgentOpt
 		Status: statusWords(core, e), Live: e.Live.State == agent.Live, LastActive: s.LastActivity.Format(time.RFC3339),
 		ContextOverflow: s.ContextOverflow, LastPrompt: s.LastPrompt, CWD: s.CWD, ContinueIn: []AgentOpt{},
 		Needs:   e.Live.State == agent.Live && strings.HasPrefix(e.Live.Status, "waiting"),
-		Journey: journey(e.Lineage), LineageError: e.LineageError, CanArchiveLineage: e.CanArchiveLineage, History: history(core, e.Lineage), Location: string(e.Location.Kind), Cloud: cloudEntryDTO(core, e), Mirror: mirrorDTO(s.Mirror), Subagents: s.Subagents, Owner: inv.Logins().OwnerOf(e)}
+		Journey: journey(e.Lineage), LineageError: e.LineageError, CanArchiveLineage: e.CanArchiveLineage, History: history(core, e.Lineage), Location: string(e.Location.Kind), Cloud: cloudEntryDTO(core, e), Mirror: mirrorDTO(s.Mirror), Subagents: s.Subagents, NativeParent: string(s.NativeParent), ParentSession: string(s.ParentSession), Owner: inv.Logins().OwnerOf(e)}
+	if mod, ok := core.Module(e.Agent); ok {
+		d.Store, d.StoreLabel, d.Stores = storeInfo(inv, e.Machine, mod, s)
+	}
 	if e.SizeUnit == app.SizeMessages {
 		d.Messages = s.Size
 	} else {
@@ -819,6 +974,7 @@ type OptsDTO struct {
 	Bounded       bool   `json:"bounded"`
 	NewReplica    bool   `json:"newReplica"`
 	TargetProfile string `json:"targetProfile"`
+	TargetStore   string `json:"targetStore,omitempty"`
 	OperationID   string `json:"operationId"`
 	TargetSession string `json:"targetSession"`
 	TargetDir     string `json:"targetDir"`
@@ -867,6 +1023,7 @@ func (o OptsDTO) options(d move.Options) move.Options {
 	d.Fork, d.RemoteControl, d.Notify, d.Redact, d.App = o.Fork, o.RemoteControl, o.Notify, o.Redact, o.App
 	d.OperationID, d.TargetSession = o.OperationID, o.TargetSession
 	d.TargetProfile = o.TargetProfile
+	d.TargetStore = o.TargetStore
 	d.SyncCode, d.Push, d.StopLocal, d.Conflict = o.SyncCode, o.Push, o.StopLocal, o.Conflict
 	d.Fidelity, d.Native, d.Note, d.Go = convert.Fidelity(nonEmpty(o.Fidelity, string(convert.History))), o.Native, strings.TrimSpace(o.Note), o.Go
 	d.RuleFiles = o.RuleFiles
@@ -913,30 +1070,36 @@ type PlanDTO struct {
 	EndDestinationToken string `json:"endDestinationToken,omitempty"`
 	ReviewNewSession    bool   `json:"reviewNewSession,omitempty"`
 
-	SourceEntry   *EntryDTO       `json:"sourceEntry,omitempty"`
-	SourceProfile string          `json:"sourceProfile,omitempty"`
-	TargetProfile string          `json:"targetProfile,omitempty"`
-	ResumeHere    bool            `json:"resumeHere,omitempty"` // already here: continue it where it is
-	NoWork        bool            `json:"noWork"`
-	Destinations  []agent.Summary `json:"destinations,omitempty"`
-	Kind          string          `json:"kind"` // move | continue
-	Title         string          `json:"title"`
-	Agent         string          `json:"agent"`     // the agent it lands in
-	FromAgent     string          `json:"fromAgent"` // the agent it comes from
-	SourceHost    string          `json:"sourceHost"`
-	SourceOS      string          `json:"sourceOs"`
-	SourceCWD     string          `json:"sourceCwd"`
-	TargetCWD     string          `json:"targetCwd"`
-	Live          bool            `json:"live"`
-	Repo          move.RepoPlan   `json:"repo"`
-	Mappings      []agent.Mapping `json:"mappings"`
-	Files         int             `json:"files"`
-	Bytes         int64           `json:"bytes"`
-	Sync          string          `json:"sync"`
-	FromSource    bool            `json:"syncFromSource"`
-	Push          bool            `json:"push"`
-	StopHere      bool            `json:"stopHere"`
-	Conflict      string          `json:"conflict"`
+	SourceEntry      *EntryDTO           `json:"sourceEntry,omitempty"`
+	SourceProfile    string              `json:"sourceProfile,omitempty"`
+	TargetProfile    string              `json:"targetProfile,omitempty"`
+	SourceStore      string              `json:"sourceStore,omitempty"`
+	SourceStoreLabel string              `json:"sourceStoreLabel,omitempty"`
+	TargetStore      string              `json:"targetStore,omitempty"`
+	TargetStoreLabel string              `json:"targetStoreLabel,omitempty"`
+	TargetStores     []agent.StoreOption `json:"targetStores,omitempty"`
+	CanLaunch        bool                `json:"canLaunch"`
+	ResumeHere       bool                `json:"resumeHere,omitempty"` // already here: continue it where it is
+	NoWork           bool                `json:"noWork"`
+	Destinations     []agent.Summary     `json:"destinations,omitempty"`
+	Kind             string              `json:"kind"` // move | continue
+	Title            string              `json:"title"`
+	Agent            string              `json:"agent"`     // the agent it lands in
+	FromAgent        string              `json:"fromAgent"` // the agent it comes from
+	SourceHost       string              `json:"sourceHost"`
+	SourceOS         string              `json:"sourceOs"`
+	SourceCWD        string              `json:"sourceCwd"`
+	TargetCWD        string              `json:"targetCwd"`
+	Live             bool                `json:"live"`
+	Repo             move.RepoPlan       `json:"repo"`
+	Mappings         []agent.Mapping     `json:"mappings"`
+	Files            int                 `json:"files"`
+	Bytes            int64               `json:"bytes"`
+	Sync             string              `json:"sync"`
+	FromSource       bool                `json:"syncFromSource"`
+	Push             bool                `json:"push"`
+	StopHere         bool                `json:"stopHere"`
+	Conflict         string              `json:"conflict"`
 	// HistoryChanged: the session's own history no longer matches what hopsesh recorded
 	// (the reason); the sheet offers to continue it as a separate conversation.
 	HistoryChanged string   `json:"historyChanged,omitempty"`
@@ -1020,6 +1183,7 @@ func (a *App) planEntry(core *app.App, generation uint64, inv *app.Inventory, e 
 		return d, nil
 	}
 	d := planDTO(p, e, in.Target.Module)
+	fillPlanStoreDetails(core, d, in.Source.Module, in.Target.Module, in.Source.Install, in.Target.Install, e.Session)
 	d.EndDestinationToken = endToken
 	freshEntry := entryDTO(core, inv, app.Item{Entry: e}, continueTargets(core, inv))
 	d.SourceEntry = &freshEntry
@@ -1079,7 +1243,7 @@ func (a *App) invalidateReturnSelection(p *move.Plan) {
 }
 
 func planDTO(p *move.Plan, e app.Entry, tm agent.Module) *PlanDTO {
-	d := &PlanDTO{CannotProtect: p.CannotProtect, SourceProfile: p.Source.ProfileName, TargetProfile: p.Target.ProfileName, NoWork: p.NoWork, ResumeHere: p.ResumeHere, Destinations: p.Destinations, Kind: p.Kind, Title: p.Title, Agent: p.Agent, FromAgent: e.AgentName, SourceHost: p.Source.Location,
+	d := &PlanDTO{CannotProtect: p.CannotProtect, SourceProfile: p.Source.ProfileName, TargetProfile: p.Target.ProfileName, TargetStore: p.Placement.TargetStore, CanLaunch: len(p.Resume.Argv) > 0, NoWork: p.NoWork, ResumeHere: p.ResumeHere, Destinations: p.Destinations, Kind: p.Kind, Title: p.Title, Agent: p.Agent, FromAgent: e.AgentName, SourceHost: p.Source.Location,
 		SourceOS: p.Source.OS, SourceCWD: p.Source.CWD, TargetCWD: p.Target.CWD, Live: p.Live, Repo: p.Repo,
 		Mappings: p.Placement.Mappings, Files: len(p.Files.Files), Bytes: p.Bytes, Sync: p.Sync,
 		FromSource: p.SyncFromSource, Push: p.Push, StopHere: p.StopHere, Conflict: p.Conflict, HistoryChanged: p.HistoryChanged,
@@ -1097,7 +1261,59 @@ func planDTO(p *move.Plan, e app.Entry, tm agent.Module) *PlanDTO {
 	if d.Mappings == nil {
 		d.Mappings = []agent.Mapping{}
 	}
+	if sel, ok := tm.(agent.StoreSelector); ok {
+		d.TargetStores = sel.StoreOptions(agent.Install{})
+		if d.TargetStore == "" {
+			d.TargetStore = sel.TargetStoreFor(agent.Install{}, p.Options.App, p.Options.TargetStore)
+		}
+		d.TargetStoreLabel = storeOptionName(d.TargetStores, d.TargetStore)
+	}
 	return d
+}
+
+func storeInfo(inv *app.Inventory, machine string, mod agent.Module, s agent.Summary) (string, string, []agent.StoreOption) {
+	sel, ok := mod.(agent.StoreSelector)
+	if !ok {
+		return "", "", nil
+	}
+	var in agent.Install
+	if inv != nil {
+		if m := inv.Machine(machine); m != nil {
+			in, _ = m.InstallProfile(s.Key.Agent, s.Key.Profile)
+		}
+	}
+	opts := sel.StoreOptions(in)
+	id := sel.SessionStoreOf(s)
+	return id, storeOptionName(opts, id), opts
+}
+
+func storeOptionName(opts []agent.StoreOption, id string) string {
+	for _, opt := range opts {
+		if opt.ID == id {
+			return opt.Name
+		}
+	}
+	return id
+}
+
+func fillPlanStoreDetails(core *app.App, d *PlanDTO, sm, tm agent.Module, sin, tin agent.Install, s agent.Summary) {
+	if d == nil {
+		return
+	}
+	if sm == nil && core != nil {
+		sm, _ = core.Module(s.Key.Agent)
+	}
+	if sel, ok := sm.(agent.StoreSelector); ok {
+		d.SourceStore = sel.SessionStoreOf(s)
+		d.SourceStoreLabel = storeOptionName(sel.StoreOptions(sin), d.SourceStore)
+	}
+	if sel, ok := tm.(agent.StoreSelector); ok {
+		d.TargetStores = sel.StoreOptions(tin)
+		if d.TargetStore == "" {
+			d.TargetStore = sel.TargetStoreFor(tin, d.Options.App, d.Options.TargetStore)
+		}
+		d.TargetStoreLabel = storeOptionName(d.TargetStores, d.TargetStore)
+	}
 }
 
 // importsFrom reports whether a module's own importer reads the source agent's sessions.
@@ -1146,8 +1362,10 @@ type DoneDTO struct {
 	AuditDir    string `json:"auditDir"`
 	// Fetch is a session brought from a cloud: waiting for the user's terminal, or the
 	// code only.
-	Fetch *BroughtDTO       `json:"fetch,omitempty"`
-	Graph *move.GraphResult `json:"graph,omitempty"`
+	Fetch            *BroughtDTO       `json:"fetch,omitempty"`
+	Graph            *move.GraphResult `json:"graph,omitempty"`
+	TargetStore      string            `json:"targetStore,omitempty"`
+	TargetStoreLabel string            `json:"targetStoreLabel,omitempty"`
 }
 
 // Apply carries out the last plan, sending each step to the window.
@@ -1174,7 +1392,10 @@ func (a *App) Apply() (*DoneDTO, error) {
 		Secrets: res.Secrets.Total, Redacted: p.Options.Redact, Cloned: res.Cloned, Worktree: res.Worktree, Journal: res.Journal,
 		SourceHost: p.Source.Location, Stopped: res.Stopped, Pushed: res.Pushed, PushError: res.PushError, SyncNote: res.SyncNote,
 		Notice: res.Notice, Warnings: res.Warnings, InApp: p.Options.App, RestartsService: res.RestartsService, RemoteControlInApp: p.RemoteControlInApp, Key: p.Placement.Key.String(),
-		AuditDir: filepath.Join(config.StateDir(), "log"), ContinuationHint: p.ContinuationHint(), Graph: res.Graph}
+		AuditDir: filepath.Join(config.StateDir(), "log"), ContinuationHint: p.ContinuationHint(), Graph: res.Graph, TargetStore: p.Placement.TargetStore}
+	if sel, ok := in.Target.Module.(agent.StoreSelector); ok {
+		d.TargetStoreLabel = storeOptionName(sel.StoreOptions(in.Target.Install), p.Placement.TargetStore)
+	}
 	if p.NoWork && p.SyncTo != nil && p.SyncTo.Title != "" {
 		d.Title = p.SyncTo.Title
 	}

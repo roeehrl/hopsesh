@@ -171,8 +171,13 @@ func render(h agent.Host, req ir.WriteRequest, sid agent.SessionID, base time.Ti
 		created = base
 	}
 	created = created.UTC()
+	storeName := storeCLI
+	if slicesHasStore(req.TargetStore) {
+		storeName = req.TargetStore
+	}
+	defProj := defaultProjectFor(storeName)
 	w := &written{sid: sid, provenance: map[string]ir.Item{}}
-	conv := convFile{Header: convHeader{ID: string(sid), Store: storeDirs[0].name, UserVersion: convUserVersion}, Rows: map[string][][]any{}}
+	conv := convFile{Header: convHeader{ID: string(sid), Store: storeName, UserVersion: convUserVersion}, Rows: map[string][][]any{}}
 	uri := fileURI(h, req.Header.CWD)
 	trajB := new(pb.Builder)
 	ws := new(pb.Builder).String(1, uri)
@@ -196,7 +201,7 @@ func render(h agent.Host, req ir.WriteRequest, sid agent.SessionID, base time.Ti
 	trajB.Message(2, timestamp(created))
 	isChild := req.ParentID != "" && req.Edge != ir.EdgeFork
 	rootID := string(sid)
-	source := writtenSource
+	source := rootSourceFor(storeName)
 	if isChild {
 		if req.RootID != "" {
 			rootID = req.RootID
@@ -224,13 +229,13 @@ func render(h agent.Host, req ir.WriteRequest, sid agent.SessionID, base time.Ti
 		for _, eu := range extraURIs {
 			trajB.String(7, eu)
 		}
-		trajB.Message(8, subSpec).Varint(17, uint64(depth)).String(18, defaultProject)
+		trajB.Message(8, subSpec).Varint(17, uint64(depth)).String(18, defProj)
 	} else {
 		trajB.String(6, rootID).String(7, uri)
 		for _, eu := range extraURIs {
 			trajB.String(7, eu)
 		}
-		trajB.String(18, defaultProject)
+		trajB.String(18, defProj)
 	}
 	traj := trajB.Encode()
 	conv.Rows["trajectory_meta"] = [][]any{{derivedID(string(sid), "trajectory"), string(sid), int64(pb.TrajectoryCascade), int64(source)}}

@@ -84,7 +84,9 @@ func (m *boundedMemo[V]) get(key string) (V, bool) {
 func (m *boundedMemo[V]) put(key string, v V) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.items == nil || len(m.items) >= m.limit {
+	if m.items == nil {
+		m.items = map[string]V{}
+	} else if _, ok := m.items[key]; !ok && len(m.items) >= m.limit {
 		m.items = map[string]V{}
 	}
 	m.items[key] = v
@@ -153,50 +155,62 @@ type forkMember struct {
 	manifest *lineage.Manifest
 	problem  string
 }
-type forkResult struct{ members map[string]forkMember }
+type forkFamilyEntry struct {
+	fingerprint string
+	members     map[string]forkMember
+}
 
-var forks = &boundedMemo[forkResult]{limit: 64}
+var forkFamilies = &boundedMemo[forkFamilyEntry]{limit: 256}
 
-// forkInputs fingerprints everything native fork verification reads: each fork and its
-// parent (listing, file version, sidecar) and the install. "" when there is nothing to
-// verify; cacheable is false when a file cannot be checked (verify without the memo).
-func forkInputs(ctx context.Context, hm *host.Machine, h agent.Host, in agent.Install, ss []agent.Summary, manifests []*lineage.Manifest, problems []string) (key string, cacheable bool) {
-	by := map[agent.SessionID]int{}
-	for i, s := range ss {
-		by[s.Key.Session] = i
+// forkFamilyInputs fingerprints one native-fork family component (each member's listing,
+// file version, sidecar, and install) and returns a stable family ID plus fingerprint.
+// cacheable is false when a member file cannot be stated.
+func forkFamilyInputs(ctx context.Context, hm *host.Machine, h agent.Host, in agent.Install, ss []agent.Summary, by map[agent.SessionID]int, indices []int, manifests []*lineage.Manifest, problems []string) (familyID, fingerprint string, cacheable bool) {
+	if len(indices) == 0 {
+		return "", "", true
 	}
 	type side struct {
 		Key, Path, Parent, Manifest, Problem, Version string
 		Stat                                          statKey
 		Listed                                        bool
 	}
-	var inputs []side
-	add := func(i int) bool {
-		st, err := statOf(h.FS(), ss[i].Path)
+	sides := make([]side, 0, len(indices))
+	for _, idx := range indices {
+		s := ss[idx]
+		st, err := statOf(h.FS(), s.Path)
 		if err != nil {
-			return false
+			return "", "", false
 		}
-		inputs = append(inputs, side{Key: ss[i].Key.String(), Path: ss[i].Path, Parent: string(ss[i].NativeParent), Manifest: manifestPrint(manifests[i]), Problem: problems[i], Version: ss[i].AgentVersion, Stat: st})
-		return true
+		_, listed := by[s.NativeParent]
+		sides = append(sides, side{
+			Key:      s.Key.String(),
+			Path:     s.Path,
+			Parent:   string(s.NativeParent),
+			Manifest: manifestPrint(manifests[idx]),
+			Problem:  problems[idx],
+			Version:  s.AgentVersion,
+			Stat:     st,
+			Listed:   listed,
+		})
 	}
-	for i, s := range ss {
-		if s.NativeParent == "" {
-			continue
+	slices.SortFunc(sides, func(a, b side) int {
+		if a.Key < b.Key {
+			return -1
 		}
-		if !add(i) {
-			return "", false
+		if a.Key > b.Key {
+			return 1
 		}
-		p, listed := by[s.NativeParent]
-		inputs[len(inputs)-1].Listed = listed
-		if listed && !add(p) {
-			return "", false
+		if a.Path < b.Path {
+			return -1
 		}
-	}
-	if len(inputs) == 0 {
-		return "", true
-	}
-	b, _ := json.Marshal([]any{hm.Name, in.BindingID(), in.Version, ir.LimitsFrom(ctx), inputs})
-	return fmt.Sprintf("%x", sha256.Sum256(b)), true
+		if a.Path > b.Path {
+			return 1
+		}
+		return 0
+	})
+	idPrefix := hm.Name + "\x00" + in.BindingID() + "\x00" + sides[0].Key
+	b, _ := json.Marshal([]any{hm.Name, in.BindingID(), in.Version, ir.LimitsFrom(ctx), sides})
+	return idPrefix, fmt.Sprintf("%x", sha256.Sum256(b)), true
 }
 
 // errRecalled marks a copy whose observation was replayed from copyObservations.
@@ -211,7 +225,7 @@ type copyObservation struct {
 	added        graphRecords
 }
 
-var copyObservations = &boundedMemo[copyObservation]{limit: 256}
+var copyObservations = &boundedMemo[copyObservation]{limit: 1024}
 
 func (c copyObservation) replay(g *lineage.Manifest) {
 	have := recordsOf(g)
@@ -309,7 +323,7 @@ func (r graphRecords) since(before graphRecords) graphRecords {
 
 type mergedGraph struct{ graph *lineage.Manifest } // nil: the receipts conflict
 
-var committedGraphs = &boundedMemo[mergedGraph]{limit: 8}
+var committedGraphs = &boundedMemo[mergedGraph]{limit: 256}
 
 // committedGraph merges a family's receipts once per version of them and returns a copy
 // observation may extend (its record lists are its own; records are never edited).

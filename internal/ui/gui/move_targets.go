@@ -14,6 +14,7 @@ type TargetDTO struct {
 	Profile    string `json:"profile"`
 	Folder     string `json:"folder"` // "default" or its name
 	Path       string `json:"path"`
+	Store      string `json:"store,omitempty"`
 	Tool       string `json:"tool"` // terminal | app
 	OpensIn    string `json:"opensIn"`
 	OpensNote  string `json:"opensNote,omitempty"`
@@ -67,9 +68,10 @@ func (a *App) MoveTargets(machine, key string) ([]TargetDTO, error) {
 		if !m.Local && m.Presence != app.PresenceLogin && m.Presence != app.PresenceInstalled && m.Presence != app.PresenceOlder && m.Presence != app.PresenceSSH {
 			continue
 		}
+		_, hasStore := mod.(agent.StoreSelector)
 		var ins []agent.Install
 		for _, st := range m.Agents {
-			if st.Agent == e.Agent && st.Install.Present && st.Install.Profile != nil {
+			if st.Agent == e.Agent && st.Install.Present && (st.Install.Profile != nil || hasStore) {
 				ins = append(ins, st.Install)
 			}
 		}
@@ -87,16 +89,24 @@ func (a *App) MoveTargets(machine, key string) ([]TargetDTO, error) {
 		}
 		for _, in := range ins {
 			p := in.Profile
-			folder := "default"
-			if !p.Default {
-				folder = p.Name
+			profileID, folder, root := "", "default", ""
+			isDefault := true
+			var acct *agent.Account
+			if p != nil {
+				profileID, root = p.ID, p.Root
+				isDefault = p.Default
+				if !p.Default {
+					folder = p.Name
+				}
+				acct = p.Account
+				if acct != nil && !acct.LoggedIn {
+					acct = nil
+				}
+			} else if len(spec.Roots) > 0 {
+				root = in.Root(spec.Roots[0].Name)
 			}
-			acct := p.Account
-			if acct != nil && !acct.LoggedIn {
-				acct = nil
-			}
-			t := TargetDTO{Machine: m.Name, Local: m.Local, Profile: p.ID, Folder: folder, Path: p.Root, Tool: "terminal", Left: left, LeftWhy: leftWhy, Disabled: disabled, Why: why}
-			t.Here = m.Name == e.Machine && p.ID == e.Session.Key.Profile
+			t := TargetDTO{Machine: m.Name, Local: m.Local, Profile: profileID, Folder: folder, Path: root, Tool: "terminal", Left: left, LeftWhy: leftWhy, Disabled: disabled, Why: why}
+			t.Here = m.Name == e.Machine && profileID == e.Session.Key.Profile
 			if m.Local {
 				t.OpensIn = "Terminal here"
 			} else {
@@ -106,10 +116,38 @@ func (a *App) MoveTargets(machine, key string) ([]TargetDTO, error) {
 				t.RunsAs = acct.Email
 			}
 			t.Carries, t.CarriesWhy = carries(spec, e.Session, acct, ran)
+			if sel, ok := mod.(agent.StoreSelector); ok {
+				if storeOpts := sel.StoreOptions(in); len(storeOpts) > 0 {
+					srcStore := sel.SessionStoreOf(e.Session)
+					for _, opt := range storeOpts {
+						st := t
+						st.Store = opt.ID
+						if opt.Note != "" {
+							st.Path = opt.Note
+						}
+						st.Here = m.Name == e.Machine && profileID == e.Session.Key.Profile && opt.ID == srcStore
+						cmd := mod.Resume(in, agent.SessionKey{Agent: e.Agent, Profile: profileID, Session: e.Session.Key.Session}, agent.Placement{TargetStore: opt.ID}, agent.ResumeOptions{})
+						if len(cmd.Argv) == 0 {
+							if m.Local {
+								st.OpensIn = opt.Name
+							} else {
+								st.OpensIn = opt.Name + " on " + m.Name
+							}
+							st.OpensNote = "Open it in " + opt.Name + " after transfer"
+						} else if m.Local {
+							st.OpensIn = "Terminal here · " + opt.Name
+						} else {
+							st.OpensIn = "Terminal on " + m.Name + " · " + opt.Name
+						}
+						out = append(out, st)
+					}
+					continue
+				}
+			}
 			out = append(out, t)
 			// The desktop app: its own sign-in, the default folder, this machine only (on
 			// another it opens when you are at it).
-			if m.Local && p.Default && in.Desktop != "" && agent.Has(mod, agent.CapApp) {
+			if m.Local && isDefault && in.Desktop != "" && agent.Has(mod, agent.CapApp) {
 				d := t
 				d.Tool = "app"
 				desk := spec.Desktop

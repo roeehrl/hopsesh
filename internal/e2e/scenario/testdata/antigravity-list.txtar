@@ -20,32 +20,42 @@ stdout '^33333333-3333-4333-8333-333333333333 .* - +\(untitled\)$'
 ! stdout '55555555'
 
 # hopsesh found the stand-in, never a real agy: it answered --version.
+# App conversations are shown by default so CLI and desktop app sessions appear together.
 exec hopsesh ls --host local --agent antigravity
 grep '^agy --version$' $WORK/agents.log
 stdout 'Antigravity 1.5.30'
 stdout 'Speed up the search index'
 stdout 'Explain how the query parser works\.'
 stdout 'From a newer agy'
+stdout 'Release plan'
 stdout '2 messages'
 ! stdout 'Time the search handler'
-! stdout 'Release plan'
 
 # agy, the command's name, is accepted for the agent.
 exec hopsesh ls --host local --agent agy
 stdout 'Speed up the search index'
 stdout 'From a newer agy'
+stdout 'Release plan'
 
-# The subagent is counted, the titles are Antigravity's or the first prompt's, and the
-# conversation in a newer format is listed from the summaries cache with a note.
+# The subagent is counted, the titles are Antigravity's or the first prompt's, the
+# conversation in a newer format is listed from the summaries cache with a note, and
+# app conversations carry their "app" kind.
 exec hopsesh ls --host local --agent antigravity --json
 stdout '"session": "11111111-1111-4111-8111-111111111111"'
 stdout '"title": "Speed up the search index",\s+"titleSource": "generated"'
 stdout '"subagents": 1'
 stdout '"title": "Explain how the query parser works\.",\s+"titleSource": "prompt"'
 stdout '"session": "44444444-4444-4444-8444-444444444444"'
+stdout '"session": "55555555-5555-4555-8555-555555555555"'
+stdout '"kinds": \[\s+"app"\s+\]'
 stdout '"error": "1 session files could not be read; first: .*44444444-4444-4444-8444-444444444444\.db: unsupported format; hopsesh only reads this conversation \(step format 1\)"'
 ! stdout '22222222-2222-4222-8222-222222222222'
-! stdout '55555555-5555-4555-8555-555555555555'
+
+exec hopsesh-preview antigravity/55555555-5555-4555-8555-555555555555
+stdout '^user: Plan the next release\.$'
+! exec hopsesh open antigravity/55555555-5555-4555-8555-555555555555 --here
+stderr 'this conversation is the Antigravity app.s: open it there'
+! grep '^agy -r 55555555' $WORK/agents.log
 
 exec hopsesh show antigravity/11111111-1111-4111-8111-111111111111
 stdout '^Speed up the search index$'
@@ -78,18 +88,11 @@ stdout 'resuming “Speed up the search index” in Antigravity'
 stdout '^stand-in agy 1\.5\.30: conversation 11111111-1111-4111-8111-111111111111 \(4 steps\)'
 grep '^agy -r 11111111-1111-4111-8111-111111111111$' $WORK/agents.log
 
-# The app's conversations are a kind hidden until it is turned on; then they are listed
-# and previewed, and opened only in the app.
+# Opting out hides the app's conversations again.
 mkdir home/hopsesh-config
 cp kinds.toml home/hopsesh-config/config.toml
 exec hopsesh ls --host local --agent antigravity --json
-stdout '"session": "55555555-5555-4555-8555-555555555555"'
-stdout '"kinds": \[\s+"app"\s+\]'
-exec hopsesh-preview antigravity/55555555-5555-4555-8555-555555555555
-stdout '^user: Plan the next release\.$'
-! exec hopsesh open antigravity/55555555-5555-4555-8555-555555555555 --here
-stderr 'this conversation is the Antigravity app.s: open it there'
-! grep '^agy -r 55555555' $WORK/agents.log
+! stdout '55555555-5555-4555-8555-555555555555'
 
 # hopsesh ran agy only for its version and the resume: no turn, no clean-up.
 ! grep '^agy (conversations clean|conversations compact|-p|--print)' $WORK/agents.log
@@ -98,4 +101,4 @@ stderr 'this conversation is the Antigravity app.s: open it there'
 schema = 4
 
 [agents.antigravity]
-kinds = { app = true }
+kinds = { app = false }

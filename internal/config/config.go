@@ -74,20 +74,39 @@ func (a *Agent) legacyKinds() map[string]*bool {
 
 // Shows reports whether sessions of these kinds (agent.Summary.Kinds) are listed.
 func (a Agent) Shows(kinds []string) bool {
+	return a.ShowsWith(kinds, nil)
+}
+
+// ShowsWith reports whether sessions of these kinds are listed, given whether each kind
+// is shown by default when no explicit user override is recorded.
+func (a Agent) ShowsWith(kinds []string, defaultOn func(string) bool) bool {
 	legacy := a.legacyKinds()
 	for _, k := range kinds {
 		if old, ok := legacy[k]; ok && *old {
 			continue
 		}
-		if !a.Kinds[k] {
-			return false
+		if v, set := a.Kinds[k]; set {
+			if !v {
+				return false
+			}
+			continue
 		}
+		if defaultOn != nil && defaultOn(k) {
+			continue
+		}
+		return false
 	}
 	return true
 }
 
 // SetShows turns a kind of session on or off; false for a kind with no name.
 func (a *Agent) SetShows(kind string, show bool) bool {
+	return a.SetShowsWith(kind, show, false)
+}
+
+// SetShowsWith sets whether kind is shown, deleting any explicit override when show
+// matches defaultOn.
+func (a *Agent) SetShowsWith(kind string, show, defaultOn bool) bool {
 	if kind == "" {
 		return false
 	}
@@ -96,13 +115,13 @@ func (a *Agent) SetShows(kind string, show bool) bool {
 		delete(a.Kinds, kind)
 		return true
 	}
-	if show {
+	if show == defaultOn {
+		delete(a.Kinds, kind)
+	} else {
 		if a.Kinds == nil {
 			a.Kinds = map[string]bool{}
 		}
-		a.Kinds[kind] = true
-	} else {
-		delete(a.Kinds, kind)
+		a.Kinds[kind] = show
 	}
 	if len(a.Kinds) == 0 {
 		a.Kinds = nil
@@ -231,7 +250,7 @@ const (
 )
 
 // InspectorSections are the inspector's sections that open and close.
-var InspectorSections = []string{"conversation", "repository", "copies", "details"}
+var InspectorSections = []string{"conversation", "repository", "copies", "subsessions", "details"}
 
 // List is how the app's session list shows sessions: grouped by one property, sorted
 // within the groups, comfortable or compact rows, the groups the user collapsed or
@@ -274,13 +293,13 @@ type ListFilter struct {
 
 // The list's choices.
 var (
-	ListGroups     = []string{"family", "repository", "location", "agent", "account", "tag", "status", "last-active", "none"}
+	ListGroups     = []string{"family", "tree", "repository", "location", "agent", "account", "tag", "status", "last-active", "none"}
 	ListSorts      = []string{"last-active", "title", "status", "size"}
 	ListDensities  = []string{"comfortable", "compact"}
 	ListStatuses   = []string{"needs", "working", "idle", "moved", "ended", "unknown"}
 	ListLocations  = []string{"here", "machines", "clouds"}
 	ListLastActive = []string{"today", "7d", "30d"}
-	ListHas        = []string{"tab", "mirror", "unpushed"}
+	ListHas        = []string{"tab", "mirror", "unpushed", "subsessions", "forks"}
 )
 
 // ListKeysMax is how many collapsed and expanded groups the list remembers (the oldest

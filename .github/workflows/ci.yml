@@ -307,7 +307,7 @@ jobs:
           - {family: macos, os: macos-15}
           - {family: windows, os: windows-2025}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 50 # Antigravity took the Linux and macOS pairwise rows from 98 to 126
+    timeout-minutes: 60 # Antigravity took the Linux and macOS pairwise rows from 98 to 126
     steps:
       - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         if: runner.os != 'Windows' # its Windows agent floods the log with PID-reuse warnings
@@ -370,7 +370,7 @@ jobs:
   os-pairs-windows-linux:
     name: os pairs (windows↔linux)
     runs-on: windows-2025
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         if: runner.os != 'Windows' # its Windows agent floods the log with PID-reuse warnings

@@ -13,6 +13,7 @@ import (
 // TreeNodeDTO describes one node inside a session tree for the desktop window.
 type TreeNodeDTO struct {
 	ID        string   `json:"id"`
+	Key       string   `json:"key,omitempty"`
 	ParentID  string   `json:"parentId,omitempty"`
 	Edge      string   `json:"edge,omitempty"`
 	Depth     int      `json:"depth,omitempty"`
@@ -70,8 +71,16 @@ func (a *App) SessionTree(machine, key string, includeForks bool) (*TreeDTO, err
 		if n.Summary.Title == "" && n.Summary.LastPrompt == "" {
 			title = nonEmptyStr(n.Title, nonEmptyStr(n.Name, string(n.Key.Session)))
 		}
+		nk := n.Key
+		if nk.Agent == "" {
+			nk.Agent = e.Agent
+		}
+		if nk.Profile == "" {
+			nk.Profile = e.Session.Key.Profile
+		}
 		out.Nodes = append(out.Nodes, TreeNodeDTO{
 			ID:        string(n.Key.Session),
+			Key:       nk.String(),
 			ParentID:  string(n.ParentID),
 			Edge:      string(n.Edge),
 			Depth:     depths[n.Key.Session],

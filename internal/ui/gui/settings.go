@@ -192,7 +192,7 @@ func (a *App) SetAgentKind(id, kind string, show bool) error {
 		a.core.Cfg.Agents = map[string]config.Agent{}
 	}
 	ac := a.core.Cfg.Agents[id]
-	if !ac.SetShows(kind, show) {
+	if !ac.SetShowsWith(kind, show, m.Spec().KindDefaultOn(kind)) {
 		return fmt.Errorf("hopsesh has no setting for %q sessions", kind)
 	}
 	if ac.IsZero() {

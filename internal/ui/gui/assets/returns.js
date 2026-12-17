@@ -6,7 +6,7 @@ import { removeBlock, restoreBlock, removeTreeBlock, restoreTreeBlock, withCLI, 
 import { planFor } from "./plan.js";
 import { sessionExitHelp } from "./session-exit.js";
 
-export const returnPlace = (r) => `${r.agentName || r.agent}${manyAccounts(r.agent) && r.profileLabel ? ` (${r.profileLabel})` : ""} on ${r.local ? sys.here : r.machine}`;
+export const returnPlace = (r) => `${r.agentName || r.agent}${r.storeLabel ? ` · ${r.storeLabel}` : ""}${manyAccounts(r.agent) && r.profileLabel ? ` (${r.profileLabel})` : ""} on ${r.local ? sys.here : r.machine}`;
 export const returnDestination = (r) => entries().find(e => e.machine === r.machine && e.key === r.key && (!r.profile || e.profile?.id === r.profile));
 
 export async function resolveDestination(r) {
@@ -23,7 +23,7 @@ export function returnActions(e, open) {
     const inspect = ["same", "behind"].includes(r.status);
     const label = inspect ? `${r.local ? "Open existing session" : "Show destination"} in ${place}` : r.status === "available" ? `Move back to ${place}…`
       : r.status === "live" ? `Move back to ${r.agentName || r.agent}…` : r.status === "verify" ? `Verify move back to ${place}…` : `Review move back to ${place}…`;
-    const plan = () => planFor(e, { target: r.agent, targetProfile: r.profile, targetSession: r.status === "missing" ? "" : r.key,
+    const plan = () => planFor(e, { target: r.agent, targetProfile: r.profile, targetStore: r.store || returnDestination(r)?.store || "", targetSession: r.status === "missing" ? "" : r.key,
       sendTo: r.local ? "" : r.machine, returnCandidate: r });
     const canPlan = r.local || e.machine === here();
     const showOriginal = async () => {

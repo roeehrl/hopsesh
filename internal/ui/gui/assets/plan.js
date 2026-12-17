@@ -15,17 +15,17 @@ let cur = null; // { e, target, sendTo, opts, plan, busy, applying }
 function defaults() {
   const d = state.info.defaults;
   return { worktree: "auto", remoteControl: false, notify: d.movementNotices !== false, fork: false, redact: false, clone: false, targetDir: "", reposDir: "",
-    syncCode: d.syncCode, push: d.pushSource, stopLocal: false, app: false, conflict: "",
+    syncCode: d.syncCode, push: d.pushSource, stopLocal: false, app: false, conflict: "", targetStore: "",
     withChildren: true, withForks: false, skipLive: false,
     fidelity: "history", native: false, note: "", go: false, carryRules: false, ruleFiles: [], via: "", codeOnly: false, append: false, contextBudget: 0, older: "" };
 }
 
 // planFor opens the sheet for a session: target "" keeps its agent, sendTo pushes it;
 // codeOnly brings a cloud session's branch alone.
-export async function planFor(e, { target = "", sendTo = "", codeOnly = false, targetProfile = "", targetSession = "", bounded = false, fork = false, returnCandidate = null, launch = "" }) {
+export async function planFor(e, { target = "", sendTo = "", codeOnly = false, targetProfile = "", targetStore = "", targetSession = "", bounded = false, fork = false, returnCandidate = null, launch = "" }) {
   // Nothing is planned from a copy a move left behind: that would make a third copy.
   if (heldBack(e)) return;
-  cur = { e, target, sendTo, opts: Object.assign(defaults(), { operationId: crypto.randomUUID() }, { codeOnly, targetProfile, targetSession, bounded, fork, newReplica: fork || returnCandidate?.status === "missing", conflict: "" }), returnCandidate, plan: null, busy: false, applying: false };
+  cur = { e, target, sendTo, opts: Object.assign(defaults(), { operationId: crypto.randomUUID() }, { codeOnly, targetProfile, targetStore, targetSession, bounded, fork, newReplica: fork || returnCandidate?.status === "missing", conflict: "" }), returnCandidate, plan: null, busy: false, applying: false };
   fill(sheet, h("div", { class: "sheet-in" }, h("div", { class: "loading", role: "status", style: "min-height:240px" },
     sendTo ? `Asking hopsesh on ${sendTo} to plan it…` : "Working out the plan…")));
   if (!sheet.open) sheet.showModal();
@@ -57,7 +57,7 @@ export async function chooseTarget(e) {
   const go = h("button", { class: "btn primary", id: "go-target" });
   const sync = () => {
     go.disabled = !pick;
-    go.textContent = !pick ? "Choose a place" : pick.here ? (pick.local ? "Continue it where it is" : `Continue it on ${pick.machine}`) : `Move to ${label(pick)}${pick.folder !== "default" ? " · " + pick.folder : ""}${pick.tool === "app" ? " in " + pick.opensIn : ""}`;
+    go.textContent = !pick ? "Choose a place" : pick.here ? (pick.local ? "Continue it where it is" : `Continue it on ${pick.machine}`) : `Move to ${label(pick)}${pick.folder !== "default" ? " · " + pick.folder : ""}${pick.store ? " (" + pick.opensIn + ")" : pick.tool === "app" ? " in " + pick.opensIn : ""}`;
     for (const r of sheet.querySelectorAll(".target")) r.classList.toggle("on", r.dataset.i === String(ts.indexOf(pick)));
   };
   const rows = ts.map((t, i) => h("label", { class: "target" + (t.disabled ? " off" : ""), "data-i": String(i), "aria-disabled": t.disabled ? "true" : null },
@@ -76,7 +76,7 @@ export async function chooseTarget(e) {
       if (t.local) return import("./actions.js").then((a) => a.resumeIn(e, t.tool === "app" ? "app" : a.defaultPlace(e)));
       return onMachine(e).catch(fail);
     }
-    await planFor(e, { target: "", sendTo: t.local ? "" : t.machine, targetProfile: t.profile, launch: t.tool === "app" ? "app" : "" });
+    await planFor(e, { target: "", sendTo: t.local ? "" : t.machine, targetProfile: t.profile, targetStore: t.store || "", launch: t.tool === "app" ? "app" : "" });
   };
   fill(sheet, h("div", { class: "sheet-in" },
     h("div", { class: "sheet-body" }, h("h2", {}, `Move “${e.title}”`),
@@ -147,7 +147,7 @@ async function replan() {
     if (cur !== c || c.revision !== revision || !p) return;
     const newConflict = !!p.conflict && !c.plan?.conflict;
     c.plan = p;
-    if (p.graph?.nodes?.length > 1 || p.graph?.sharedNotes?.length > 0 || p.subagents > 0) c.hadGraph = true;
+    if (p.graph?.nodes?.length > 1 || p.graph?.sharedNotes?.length > 0 || p.subagents > 0 || p.sourceEntry?.forks > 0) c.hadGraph = true;
     if(c.recoveryNotice && (p.blockers||[]).some(b=>/destination copy is open/.test(b))) c.recoveryNotice='The original session started running again. End it before adding the new work.';
 if(p.sourceEntry && c.e) c.e={...c.e,...p.sourceEntry};
     if(!c.sendTo && p.kind!=="fetch") {
@@ -349,14 +349,33 @@ function instructionPicker(p) {
 }
 const sourcePlace=p=>p.sourceHost===here()?`${p.sourceHost} (${sys.here})`:p.sourceHost;
 function launchControl(p,blocked) {
- const enabled=!p.machine&&(!p.noWork||p.resumeHere)&&p.kind!=="fetch", c=cur;
+ const canLaunch = p.canLaunch !== false;
+ const enabled=canLaunch&&!p.machine&&(!p.noWork||p.resumeHere)&&p.kind!=="fetch", c=cur;
  const label=place=>place==='app'?`${p.agent} app`:place==='here'?'Hopsesh Terminal':sys.terminal;
  const choices=[{id:'app',label:`Open in ${p.agent} app`,disabled:!p.can.app,why:p.can.appWhy||(!p.can.app?'Desktop opening is unavailable':null)},{id:'here',label:'Open in Hopsesh Terminal'},{id:'terminal',label:`Open in ${sys.terminal}`}];
  return h("div",{class:"launch-choice"},c.launchNotice?h("span",{class:"muted launch-notice"},c.launchNotice):null,
+  !canLaunch && p.targetStoreLabel && !p.machine && !p.resumeHere ? h("span", {class:"muted launch-notice"}, `Places the conversation in ${p.targetStoreLabel}; open it there after transfer.`) : null,
   enabled && p.continue && c.launch === "app" ? h("span", {class:"muted launch-notice"}, `Opens the conversation only. Send your next message in ${p.agent} to start a turn.`) : null,
   h("div",{class:"split transfer-launch"},
   h("button",{class:"btn primary big",id:"go",disabled:blocked,onclick:apply},h("span",{},h("span",{},verb(p)),enabled?h("small",{},`Open in ${label(c.launch||opensIn())}`):null),h("span",{class:"kbd"},keys("mod+enter"))),
   enabled?h("button",{class:"btn primary big split-chevron",disabled:!!c.busy||!!c.applying,'aria-label':'Choose where to open the continued session','aria-haspopup':'menu','aria-expanded':'false',onclick:ev=>openMenu(ev.currentTarget,choices.map(choice=>({...choice,radio:(c.launch||opensIn())===choice.id,run:async()=>{await api('SetPlace',c.target||c.e.agent,choice.id);state.info.places||={};state.info.places[c.target||c.e.agent]=choice.id;c.launch=choice.id;c.launchNotice='';await replan();sheet.querySelector('#go')?.focus()}})),{label:'Open continued session in',align:'end',width:300})},'▾'):null));
+}
+
+function storeChoice(p) {
+  const stores = p.targetStores || [];
+  if (stores.length < 2 || p.resumeHere) return null;
+  return h("section", { class: "sec", "aria-label": "Destination store", style: "gap:8px" },
+    h("div", { style: "display:flex;align-items:center;gap:10px;flex-wrap:wrap" },
+      h("span", { class: "sec-h" }, "Destination store"),
+      h("span", { class: "spacer" }),
+      h("div", { class: "seg", role: "radiogroup", "aria-label": "Destination store" },
+        stores.map((s) => h("button", {
+          type: "button",
+          role: "radio",
+          "aria-checked": (p.targetStore || "") === s.id ? "true" : "false",
+          title: s.note || s.name,
+          onclick: () => { cur.opts.targetSession = ""; return set("targetStore", s.id); },
+        }, s.name)))));
 }
 
 function planEdgeLabel(edge, isRoot) {
@@ -366,7 +385,7 @@ function planEdgeLabel(edge, isRoot) {
 
 function sessionTree(p) {
   const g = p.graph, o = cur.opts;
-  if (!p.continue || (!g && !(p.subagents > 0) && !cur.hadGraph && o.withChildren !== false && !o.withForks)) return null;
+  if (!g && !(p.subagents > 0) && !(cur.e?.forks > 0) && !cur.hadGraph && o.withChildren !== false && !o.withForks) return null;
   const nodes = g?.nodes || [];
   const hasLiveChild = nodes.some((n, i) => i > 0 && n.live) || (p.blockers || []).some((b) => /^sub-session .* is open on /.test(b));
   const opts = [
@@ -547,6 +566,7 @@ function verb(p) {
  if (p.continue && p.conflict && cur.opts.conflict === "keep-both") return `Create separate ${p.agent} session`;
   if (p.machine) return `Send to ${p.machine}`;
   if (p.continue) return `Continue in ${p.agent}`;
+  if (p.targetStoreLabel && p.targetStore && p.targetStore !== p.sourceStore) return `Move to ${p.targetStoreLabel}`;
   return p.repo.action === "clone" || (p.repo.members || []).some((m) => m.action === "clone") ? "Clone and hop here" : "Hop here";
 }
 
@@ -554,7 +574,7 @@ function render() {
   const p = cur.plan;
   if (p.kind === "fetch") return renderFetch(p);
   const there = p.machine ? `on ${p.machine}` : `on ${sys.here}`;
-  const title = p.machine ? `Send “${p.title}” to ${p.machine}` : p.continue ? `Continue “${p.title}” in ${p.agent}` : `Bring “${p.title}” here`;
+  const title = p.machine ? `Send “${p.title}” to ${p.machine}` : p.continue ? `Continue “${p.title}” in ${p.agent}` : (p.targetStoreLabel && p.targetStore !== p.sourceStore) ? `Move “${p.title}” to ${p.targetStoreLabel}` : `Bring “${p.title}” here`;
   const blocked = (p.blockers || []).length > 0;
   const endOriginalFirst = !!p.endDestinationToken;
   const conflict = !!p.continue && !!p.conflict;
@@ -563,13 +583,13 @@ function render() {
     h("header", { class: "sheet-head" },
       h("h2", { id: "sheet-title" }, title),
       h("div", { class: "fromto" },
-        agentChip(p.sourceAgent, p.fromAgent), h("span", {}, `on ${sourcePlace(p)}`), h("span", { class: "mono muted", style: "font-size:11.5px" }, p.sourceCwd),
+        agentChip(p.sourceAgent, p.fromAgent), p.sourceStoreLabel ? h("span", { class: "chip" }, p.sourceStoreLabel) : null, h("span", {}, `on ${sourcePlace(p)}`), h("span", { class: "mono muted", style: "font-size:11.5px" }, p.sourceCwd),
         h("span", { style: "color:var(--accent)", "aria-label": "to" }, "→"),
-        agentChip(p.continue ? cur.target : p.sourceAgent, p.agent), h("span", {}, there), h("span", { class: "mono muted", style: "font-size:11.5px" }, p.targetCwd)),
+        agentChip(p.continue ? cur.target : p.sourceAgent, p.agent), p.targetStoreLabel ? h("span", { class: "chip" }, p.targetStoreLabel) : null, h("span", {}, there), h("span", { class: "mono muted", style: "font-size:11.5px" }, p.targetCwd)),
       summary(p)),
     h("div", { class: "sheet-body" }, cur.recoveryNotice ? h("p",{role:"status",class:"notice"},cur.recoveryNotice) : null,
       conflict ? conflictReview(p, {separate: !reviewConflict}) : null,
-      endOriginalFirst ? checks(p) : null, p.continue ? conversation(p) : null, sessionTree(p), repository(p), !endOriginalFirst ? checks(p) : null, options(p), paths(p)),
+      endOriginalFirst ? checks(p) : null, storeChoice(p), p.continue ? conversation(p) : null, sessionTree(p), repository(p), !endOriginalFirst ? checks(p) : null, options(p), paths(p)),
     h("footer", { class: "sheet-foot" },
       h("span", { class: "muted", style: "font-size:12px;flex:1 1 260px" }, reviewConflict
         ? "Reviewing a separate session changes nothing. Both existing conversations stay intact."
@@ -600,7 +620,7 @@ async function apply() {
     if (c.plan.resumeHere) { await openResult((c.launch||opensIn())==='app'?'':(c.launch||opensIn()), d.agent || c.plan.agent); return; }
     c.opts.launch = c.launch;
     go("done", d, c.plan, c.opts);
-    if(!d.machine&&!d.noWork&&c.launch) await openResult(c.launch==='app'?'':c.launch, d.agent);
+    if(!d.machine&&!d.noWork&&c.launch&&c.plan.canLaunch!==false&&d.command) await openResult(c.launch==='app'?'':c.launch, d.agent);
   } catch (err) {
     c.applying = false;
     problem(errText(err), { label: "Back to the plan", run: () => replan() });
@@ -778,11 +798,15 @@ screen("done", (d, p, o) => {
       d.machine && d.remoteLogin && d.remoteKey ? h("div", { style: "display:flex;gap:8px;flex-wrap:wrap;align-items:center" },
         h("button", { class: "btn primary", onclick: async () => { try { if (await asking(d.agent, () => api("OpenOnMachine", d.machine, d.remoteKey), () => api("AllowServiceRestart", d.machine, d.remoteKey))) sheet.close(); } catch (e) { fail(e); } } }, `Open it on ${d.machine}, here`),
         h("span", { class: "muted", style: "font-size:12.5px" }, `It runs on ${d.machine}, in your login session there; you work in it here. Or run this there:`)) :
-      d.machine ? h("b", {}, `Start it on ${d.machine}`) : h("div", { style: "display:flex;gap:8px;flex-wrap:wrap" },
+      d.machine ? h("b", {}, `Start it on ${d.machine}`)
+      : (!d.inApp && !d.command) ? h("div", { style: "display:flex;gap:8px;flex-wrap:wrap;align-items:center" },
+        h("b", {}, d.targetStoreLabel ? `Open it in ${d.targetStoreLabel}.` : "Conversation prepared."),
+        h("button", { class: "btn big", onclick: async () => { const sid = (d.key || "").split("/").pop() || d.key; await api("CopyText", sid); toast("Copied the session ID"); } }, "Copy session ID"))
+      : h("div", { style: "display:flex;gap:8px;flex-wrap:wrap" },
         h("button", { class: "btn primary big", id: "open", onclick: open }, d.inApp ? `Open in the ${d.agent} app` : resultPlace === "terminal" ? `Resume in ${sys.terminal}` : "Resume in hopsesh Terminal", h("span", { class: "kbd" }, "↩")),
         d.inApp ? null : h("button", { class: "btn big", onclick: other }, resultPlace === "terminal" ? "Resume in hopsesh Terminal" : `Resume in ${sys.terminal}`),
         h("button", { class: "btn big", onclick: copy }, "Copy the command")),
-      h("div", { style: "display:flex;gap:8px;align-items:flex-start" }, h("div", { class: "term", style: "flex:1" }, d.command), d.machine ? h("button", { class: "btn", onclick: copy }, "Copy") : null),
+      d.command ? h("div", { style: "display:flex;gap:8px;align-items:flex-start" }, h("div", { class: "term", style: "flex:1" }, d.command), d.machine ? h("button", { class: "btn", onclick: copy }, "Copy") : null) : null,
       // Only hopsesh's own open asks; the command, run there by hand, doesn't.
       d.restartsService ? h("span", { class: "warn", style: "font-size:12px" }, d.machine && !(d.remoteLogin && d.remoteKey)
         ? `Running this command on ${d.machine} now restarts ${d.agent}'s background service there (see below), without asking.`

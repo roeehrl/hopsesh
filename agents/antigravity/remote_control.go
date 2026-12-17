@@ -18,20 +18,23 @@ const (
 // startup, so newly transferred conversations will not appear in Remote Control until the
 // daemon restarts.
 func (m *Module) PostTransferWarnings(ctx context.Context, h agent.Host, in agent.Install, key agent.SessionKey) []string {
-	if h == nil || h.Exec() == nil {
+	if h == nil {
 		return nil
 	}
 	root := in.Root(rootGemini)
 	if root == "" || root != in.NativeDefaultRoot {
 		return nil
 	}
-	if h.Facts().Binaries[binName].Path == "" {
-		return nil
-	}
 	if key.Session != "" {
 		if s, err := locate(h, in, key.Session); err == nil && s.Kind != "" {
+			if s.Kind == kindApp && appRunning(ctx, h, s) {
+				return []string{"Antigravity desktop app is currently running and caches its conversation list in memory; quit and reopen Antigravity to see newly transferred conversations."}
+			}
 			return nil
 		}
+	}
+	if h.Exec() == nil || h.Facts().Binaries[binName].Path == "" {
+		return nil
 	}
 	res, err := h.Exec().Run(ctx, []string{binName, "remote-control", "status"}, agent.RunOptions{Timeout: remoteControlStatusWait})
 	if err != nil || res.Code != 0 || !parseRemoteControlRunning(res.Stdout) {
@@ -65,4 +68,38 @@ func parseRemoteControlRunning(stdout []byte) bool {
 		}
 	}
 	return running
+}
+
+func appRunning(ctx context.Context, h agent.Host, st store) bool {
+	if h == nil || h.Locks() == nil || h.Procs() == nil {
+		return false
+	}
+	lo, ok := h.Locks().(agent.LockOpeners)
+	if !ok {
+		return false
+	}
+	paths := []string{
+		st.summariesDB(h),
+		h.Path().Join(st.Dir, "agyhub_summaries_proto.pb"),
+	}
+	if entries, err := h.FS().ReadDir(h.Path().Join(st.Dir, "presence")); err == nil {
+		for _, fi := range entries {
+			if strings.HasSuffix(fi.Name(), ".lock") {
+				paths = append(paths, h.Path().Join(st.Dir, "presence", fi.Name()))
+			}
+		}
+	}
+	held, err := lo.Openers(ctx, paths)
+	if err != nil || len(held) == 0 {
+		return false
+	}
+	names, commands := processInfo(ctx, h, held)
+	for _, pids := range held {
+		for _, pid := range pids {
+			if appProcess(names[pid], commands[pid]) {
+				return true
+			}
+		}
+	}
+	return false
 }

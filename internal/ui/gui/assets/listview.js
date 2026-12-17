@@ -67,12 +67,14 @@ function hasOf(e) {
   if (placesOf(e).some((p) => !isAppPlace(p.kind))) out.push("tab");
   if (e.mirror) out.push("mirror");
   if (e.unpushed || e.dirty) out.push("unpushed");
+  if (e.subagents > 0 || !!e.parentSession || (e.forkDestinations || []).some((f) => f.kind === "side-session")) out.push("subsessions");
+  if (e.forks > 0 || !!e.nativeParent || !!e.journey?.fork || (e.forkDestinations || []).some((f) => f.kind === "fork")) out.push("forks");
   return out;
 }
 
 export const STATUS = [["needs", "Needs you", "needs"], ["working", "Working", "working"], ["idle", "Idle", "idle"], ["moved", "Moved", "moved"], ["ended", "Ended", "ended"], ["unknown", "State not known", "unknown"]];
 const LAST = [["today", "Today"], ["7d", "Previous 7 days"], ["30d", "Previous 30 days"]];
-const HAS = () => [["tab", "Open in a terminal tab"], ["mirror", "Mirrored on claude.ai"], ["unpushed", "Unpushed or uncommitted work"]];
+const HAS = () => [["tab", "Open in a terminal tab"], ["mirror", "Mirrored on claude.ai"], ["unpushed", "Unpushed or uncommitted work"], ["subsessions", "Sub-sessions"], ["forks", "Branches / forks"]];
 const LOCATION = () => [["here", sys.Here], ["machines", "Other machines"], ["clouds", "Clouds"]];
 
 // FACETS are the filters: their words, values (with their names) and each session's.
@@ -202,7 +204,10 @@ export function groupsOf(rows) {
   for (const e of rows) {
     if (g === "family") {
  const r=e.relationship; add("family:"+(r?.family || entryKey(e)),()=>({name:r?.name||e.title, family:true, branches:r?.branches||1}),e);
- } else if (g === "repository") {
+ } else if (g === "tree") {
+      if (!e.treeId) add("tree:standalone", () => ({ name: "Standalone sessions", tree: true, last: true }), e);
+      else add("tree:" + e.treeId, () => ({ name: e.parentTitle || e.title, tree: true }), e);
+    } else if (g === "repository") {
       const rk = repoKey(e);
       add("repository:" + rk, () => ({ name: e.group.noRepo ? "Outside a git checkout" : e.group.name, repo: e.group, last: !rk }), e);
     } else if (g === "location") {
@@ -215,10 +220,31 @@ export function groupsOf(rows) {
     else if (g === "last-active") { const b = bucket(e); add("last-active:" + b, () => ({ name: BUCKETS.find(([v]) => v === b)[1], bucket: b }), e); }
   }
   const out = [...map.values()];
-  for (const x of out) { x.rows = afterHome(sortRows(x.rows)); if(g === "family") x.rows = afterHome(x.rows.sort((a,b)=>(a.relationship?.depth||0)-(b.relationship?.depth||0))); x.newest = Math.max(...x.rows.map(at)); }
+  for (const x of out) {
+    if (g === "tree" && !x.last) {
+      const rootRow = x.rows.find((r) => !r.parentKey);
+      if (rootRow) x.name = rootRow.title;
+      const depthOf = new Map();
+      const byKey = new Map(x.rows.map((r) => [r.key, r]));
+      const getDepth = (r, seen = new Set()) => {
+        if (depthOf.has(r)) return depthOf.get(r);
+        if (!r.parentKey || !byKey.has(r.parentKey) || seen.has(r)) return 0;
+        seen.add(r);
+        const d = 1 + getDepth(byKey.get(r.parentKey), seen);
+        depthOf.set(r, d);
+        return d;
+      };
+      x.rows = afterHome(x.rows.sort((a, b) => getDepth(a) - getDepth(b) || at(b) - at(a)));
+    } else if (g === "family") {
+      x.rows = afterHome(x.rows.sort((a, b) => (a.relationship?.depth || 0) - (b.relationship?.depth || 0)));
+    } else {
+      x.rows = afterHome(sortRows(x.rows));
+    }
+    x.newest = Math.max(...x.rows.map(at));
+  }
   const byActivity = (a, b) => (a.last ? 1 : 0) - (b.last ? 1 : 0) || b.newest - a.newest;
   const az = (a, b) => (a.last ? 1 : 0) - (b.last ? 1 : 0) || a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
-  if (g === "family" || g === "repository" || g === "agent" || g === "account" || g === "tag") out.sort(list.sortBy === "title" ? az : byActivity);
+  if (g === "family" || g === "tree" || g === "repository" || g === "agent" || g === "account" || g === "tag") out.sort(list.sortBy === "title" ? az : byActivity);
   else if (g === "status") out.sort((a, b) => STATUS_ORDER.indexOf(a.status) - STATUS_ORDER.indexOf(b.status));
   else if (g === "last-active") out.sort((a, b) => BUCKETS.findIndex(([v]) => v === a.bucket) - BUCKETS.findIndex(([v]) => v === b.bucket));
   else if (g === "location") {
@@ -441,7 +467,7 @@ function displayContent() {
   return [
     h("div", { class: "dp-head" }, h("span", { class: "dp-title" }, "Display"), h("span", { class: "spacer" }), h("span", { class: "kbd" }, keys("mod+J"))),
     h("div", { class: "dp-grid" },
-      sel("dp-group", "Group by", list.groupBy, [["family", "Conversation family"], ["repository", "Repository"], ["location", "Location"], ["agent", "Agent"], ["account", "Account"], ["tag", "Account tag"], ["status", "Status"], ["last-active", "Last active"], ["none", "None"]], (v) => setDisplay({ groupBy: v })),
+      sel("dp-group", "Group by", list.groupBy, [["family", "Conversation family"], ["tree", "Session tree"], ["repository", "Repository"], ["location", "Location"], ["agent", "Agent"], ["account", "Account"], ["tag", "Account tag"], ["status", "Status"], ["last-active", "Last active"], ["none", "None"]], (v) => setDisplay({ groupBy: v })),
       h("label", { class: "dp-l", for: "dp-sort" }, "Sort by"),
       h("div", { class: "dp-sort" },
         h("select", { id: "dp-sort", onchange: (ev) => setDisplay({ sortBy: ev.target.value, sortReverse: false }) },

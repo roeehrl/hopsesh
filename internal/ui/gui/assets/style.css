@@ -1041,6 +1041,11 @@ body.terminal-right .divider[data-pane="inspector"]{display:none}
 /* Session trees (sub-sessions, subagents, side-sessions, shared notes). */
 .tree-chip { border: 1px solid var(--line); cursor: pointer; background: var(--hover); color: var(--ink2); font: inherit; font-size: 11px; }
 .tree-chip:hover { border-color: var(--faint); background: var(--sel); }
+.parent-chip { border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--line)); cursor: pointer; background: var(--accent-soft); color: var(--accent); font: inherit; font-size: 11px; }
+.parent-chip:hover { border-color: var(--accent); }
+.store-chip { border: 1px solid var(--line); background: var(--hover); color: var(--ink2); font-size: 11px; }
+.mini-store { height: 17px; padding: 0 5px; font-size: 10px; background: var(--hover); color: var(--ink2); border: 1px solid var(--line2); }
+.tc-jump { border: 0; background: transparent; padding: 0; font: inherit; text-align: left; cursor: pointer; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; }
 .tree-children { display: flex; flex-direction: column; gap: 2px; padding: 6px 14px 8px 34px; border-top: 1px solid var(--line2); background: color-mix(in srgb, var(--bg) 55%, var(--panel)); }
 .tree-child, .plan-tree-node { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; padding: 3px 0; padding-left: calc((var(--depth, 1) - 1) * 14px); font-size: 12px; min-width: 0; }
 .plan-tree-node { padding-left: calc(var(--depth, 0) * 14px); }

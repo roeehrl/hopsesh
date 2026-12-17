@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"path"
+	"reflect"
 	"testing"
 
 	"github.com/roeehrl/hopsesh/sdk/agent"
+	"github.com/roeehrl/hopsesh/sdk/ir"
 )
 
 func TestVerifyNativeForkAndOrphans(t *testing.T) {
@@ -75,5 +77,29 @@ func TestVerifyNativeForkAndOrphans(t *testing.T) {
 	gone, err = m.NativeParentGone(ctx, fake, orphanIn, childSum)
 	if err != nil || !gone {
 		t.Fatalf("expected NativeParentGone=true when parent absent, got gone=%v err=%v", gone, err)
+	}
+
+	// VerifyNativeForkSegments reuses pre-read segments and matches VerifyNativeFork.
+	ps, err := m.Read(ctx, fake, in, parentSum, ir.Cursor{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs, err := m.Read(ctx, fake, in, childSum, ir.Cursor{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	segProof, err := m.VerifyNativeForkSegments(ctx, fake, in, parentSum, childSum, ps, cs)
+	if err != nil {
+		t.Fatalf("VerifyNativeForkSegments: %v", err)
+	}
+	if !reflect.DeepEqual(segProof, proof) {
+		t.Fatalf("segment proof mismatch: got %+v, want %+v", segProof, proof)
+	}
+	fs, err := m.Read(ctx, fake, in, forgedInfo.summary(), ir.Cursor{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.VerifyNativeForkSegments(ctx, fake, in, parentSum, forgedInfo.summary(), ps, fs); !errors.Is(err, agent.ErrDiverged) {
+		t.Fatalf("forged VerifyNativeForkSegments = %v, want ErrDiverged", err)
 	}
 }

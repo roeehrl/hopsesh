@@ -430,7 +430,7 @@ func (a *App) agentsLocked() []AgentDTO {
 		d := AgentDTO{ID: s.ID, Name: s.Name, Stability: s.Stability, Enabled: !ac.Disabled, RemoteControl: ac.RemoteControl,
 			Import: ac.Import, Tested: s.Tested, Capabilities: agent.Capabilities(m), Icon: a.iconLocked(s), Clouds: []AgentCloudDTO{}, Kinds: []AgentKindDTO{}, AgentFacts: agentFacts(m, runtime.GOOS)}
 		for _, k := range s.Kinds {
-			d.Kinds = append(d.Kinds, AgentKindDTO{ID: k.ID, Name: k.Name, Note: k.Note, Shown: ac.Shows([]string{k.ID})})
+			d.Kinds = append(d.Kinds, AgentKindDTO{ID: k.ID, Name: k.Name, Note: k.Note, Shown: ac.ShowsWith([]string{k.ID}, s.KindDefaultOn)})
 		}
 		for _, c := range s.Clouds {
 			ac := AgentCloudDTO{Name: c.Name, Title: c.Title, Capabilities: []agent.Capability{}, Fidelity: string(c.Down)}

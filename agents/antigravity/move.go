@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -119,7 +120,7 @@ func (m *Module) layout(ctx context.Context, h agent.Host, in agent.Install, s a
 					Rel:     strings.ReplaceAll(rel, `\`, "/"),
 					Size:    fi.Size(),
 					Role:    agent.RoleSide,
-					Rewrite: agent.RewriteText,
+					Rewrite: agent.RewriteModule,
 				})
 			}
 		}
@@ -197,25 +198,53 @@ func familyOf(ctx context.Context, h agent.Host, st store, root string) ([]strin
 	}
 	rows := summaries(ctx, h, st)
 	children := map[string][]string{}
+	addEdge := func(p, sid string) {
+		if p == "" || sid == "" || p == sid || convs[sid] == nil {
+			return
+		}
+		if !slices.Contains(children[p], sid) {
+			children[p] = append(children[p], sid)
+		}
+	}
 	for sid := range convs {
 		if sid == root {
 			continue
 		}
 		parent := ""
+		rootID := ""
 		if r, ok := rows[sid]; ok {
 			parent = r.Parent
 		} else if c, err := readConv(ctx, h, st.db(h, sid)); err == nil {
 			parent = c.Trajectory.ParentID
+			rootID = c.Trajectory.RootID
 		} else if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
 		if parent != "" {
-			children[parent] = append(children[parent], sid)
+			addEdge(parent, sid)
+		} else if rootID == root {
+			addEdge(root, sid)
 		}
 	}
 	out := []string{root}
 	seen := map[string]bool{root: true}
 	for i := 0; i < len(out); i++ {
+		dir := h.Path().Join(st.Dir, "brain", out[i], ".system_generated", "subagents")
+		if entries, rerr := h.FS().ReadDir(dir); rerr == nil {
+			for _, e := range entries {
+				if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+					continue
+				}
+				cid := strings.TrimSuffix(e.Name(), ".json")
+				if b, rerr := h.FS().ReadFile(h.Path().Join(dir, e.Name()), 256<<10); rerr == nil {
+					var sc subagentSidecarJSON
+					if json.Unmarshal(b, &sc) == nil && sc.ConversationID != "" {
+						cid = sc.ConversationID
+					}
+				}
+				addEdge(out[i], cid)
+			}
+		}
 		kids := children[out[i]]
 		sort.Strings(kids)
 		for _, k := range kids {
@@ -247,11 +276,8 @@ func (m *Module) Bundle(ctx context.Context, h agent.Host, in agent.Install, s a
 // copy does not carry, and where an app's conversation lands.
 func moveWarnings(ctx context.Context, h agent.Host, st store, s agent.Summary) []string {
 	out := []string{"agy's list cache, its prompt history and its last-conversation entry are not carried: agy rebuilds the cache when it next starts, and the title moves in the conversation's annotation"}
-	if c, err := readConv(ctx, h, st.db(h, string(s.Key.Session))); err == nil && c.Trajectory.ProjectID != "" && c.Trajectory.ProjectID != defaultProject {
+	if c, err := readConv(ctx, h, st.db(h, string(s.Key.Session))); err == nil && c.Trajectory.ProjectID != "" && c.Trajectory.ProjectID != defaultProject && c.Trajectory.ProjectID != defaultAppProject {
 		out = append(out, fmt.Sprintf("the conversation belongs to the Antigravity project %q; where that project is not set up, the copy moves to %s (hopsesh does not copy project settings)", c.Trajectory.ProjectID, defaultProject))
-	}
-	if st.Kind != "" {
-		out = append(out, fmt.Sprintf("this is the Antigravity %s's conversation: it lands in the %s's store, and hopsesh cannot open it there (the app has no link that opens a conversation)", st.Kind, st.Kind))
 	}
 	return out
 }
@@ -419,8 +445,9 @@ func (m *Module) PlanMove(_, _ agent.Install, s agent.Summary, b agent.Bundle, p
 		return 2
 	}
 	slices.SortStableFunc(files, func(a, b agent.BundleFile) int { return rank(a) - rank(b) })
+	toStore := p.TargetStore
 	for _, f := range files {
-		to := renameRel(f.Rel, ren)
+		to := rewriteStoreRel(renameRel(f.Rel, ren), toStore)
 		if !safeRel(to) {
 			return agent.MovePlan{}, fmt.Errorf("%s is not a file of the Antigravity conversation %s", f.Rel, s.Key.Session)
 		}

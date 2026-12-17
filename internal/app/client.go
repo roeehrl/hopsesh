@@ -329,8 +329,8 @@ func titleOrPrompt(s agent.Summary) string {
 // watchRemoteEvery.
 const (
 	watchLocalEvery  = 2 * time.Second
-	watchLocalPoll   = 3 * time.Second
-	watchRemoteEvery = time.Minute
+	watchLocalPoll   = 15 * time.Second
+	watchRemoteEvery = 5 * time.Minute
 )
 
 // watch answers with the catalog as it is now, then sends catalog.changed with the whole

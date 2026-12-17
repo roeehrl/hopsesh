@@ -276,9 +276,19 @@ func TestList(t *testing.T) {
 		}
 	}
 	c.List = List{GroupBy: "folder"}
-	if err := c.Check(); err == nil || !strings.Contains(err.Error(), `use "family", "repository", "location", "agent", "account", "tag", "status", "last-active", "none"`) {
+	if err := c.Check(); err == nil || !strings.Contains(err.Error(), `use "family", "tree", "repository", "location", "agent", "account", "tag", "status", "last-active", "none"`) {
 		t.Errorf("the error names the allowed values: %v", err)
 	}
+	c.List = List{GroupBy: "tree", Filter: ListFilter{Has: []string{"subsessions", "forks"}}}
+	if err := c.Check(); err != nil {
+		t.Errorf("tree/subsessions/forks rejected: %v", err)
+	}
+	c.Inspector = Inspector{Open: []string{"subsessions"}}
+	c.List = List{}
+	if err := c.Check(); err != nil {
+		t.Errorf("subsessions inspector section rejected: %v", err)
+	}
+	c.Inspector = Inspector{}
 	c.List = List{}
 	c.Agents = map[string]Agent{"claude": {Place: "browser"}}
 	if c.Check() == nil {

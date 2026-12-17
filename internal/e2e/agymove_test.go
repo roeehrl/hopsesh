@@ -21,6 +21,7 @@ import (
 	"github.com/roeehrl/hopsesh/internal/core/move"
 	"github.com/roeehrl/hopsesh/internal/testkit/fakeagy"
 	"github.com/roeehrl/hopsesh/sdk/agent"
+	"github.com/roeehrl/hopsesh/sdk/ir"
 
 	_ "modernc.org/sqlite"
 )
@@ -535,5 +536,182 @@ func TestAntigravitySecrets(t *testing.T) {
 				t.Fatalf("agy -r: %d %s", code, out)
 			}
 		})
+	}
+}
+
+func TestAntigravityCLIAppRoundTripWithSubagentsAndForks(t *testing.T) {
+	box, _ := agyWorld(t)
+	m := antigravity.New()
+	ctx := context.Background()
+	env := move.Env{StateDir: t.TempDir()}
+
+	cliRoot := filepath.Join(agyInstall(box).Root("gemini"), "antigravity-cli")
+	appRoot := filepath.Join(agyInstall(box).Root("gemini"), "antigravity")
+	if err := os.WriteFile(filepath.Join(cliRoot, "brain", agyConv, "plan.md"), []byte("See "+filepath.Join(cliRoot, "brain", agyConv, "out.txt")+" in "+box.repo+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	noteRel := filepath.Join("hopsesh", "antigravity", "trees", agyConv, "notes", "shared.md")
+	notePath := filepath.Join(agyInstall(box).Root("gemini"), noteRel)
+	if err := os.MkdirAll(filepath.Dir(notePath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(notePath, []byte("SHARED-CLI-APP-NOTE\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Create a native fork of agyConv on the CLI store first so --with-forks carries both branches.
+	forkDir := filepath.Join(t.TempDir(), "fork-repo")
+	if err := os.MkdirAll(forkDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	forkDir, _ = filepath.EvalSymlinks(forkDir)
+	forkIn := agyInput(t, m, box, box, agyConv)
+	forkPlan, err := move.Build(ctx, forkIn, move.Options{TargetDir: forkDir, Fork: true})
+	if err != nil || len(forkPlan.Blockers) > 0 {
+		t.Fatalf("fork plan: %v %v", err, forkPlan.Blockers)
+	}
+	if _, err := move.Apply(ctx, forkPlan, forkIn, env); err != nil {
+		t.Fatal(err)
+	}
+	cliForkID := string(forkPlan.Placement.Key.Session)
+
+	// 1. Move agyConv (with subagents, brain, annotation, shared note, and fork) from agy CLI -> Antigravity app.
+	toAppIn := agyInput(t, m, box, box, agyConv)
+	toAppPlan, err := move.Build(ctx, toAppIn, move.Options{TargetDir: box.repo, TargetStore: "antigravity", WithForks: true})
+	if err != nil || len(toAppPlan.Blockers) > 0 {
+		t.Fatalf("to-app plan: %v %v", err, toAppPlan.Blockers)
+	}
+	if len(toAppPlan.Resume.Argv) != 0 || toAppPlan.Graph == nil || len(toAppPlan.Graph.Nodes) < 3 {
+		t.Fatalf("unexpected to-app plan: resume=%v graph=%+v", toAppPlan.Resume.Argv, toAppPlan.Graph)
+	}
+	if len(toAppPlan.Warnings) == 0 {
+		t.Fatal("expected landing warning for desktop app store")
+	}
+	appRootID := string(toAppPlan.Placement.Key.Session)
+	if appRootID == "" || appRootID == agyConv {
+		t.Fatalf("same-machine store switch should mint a new UUID, got %q", appRootID)
+	}
+	if _, err := move.Apply(ctx, toAppPlan, toAppIn, env); err != nil {
+		t.Fatalf("to-app apply: %v", err)
+	}
+
+	listed := agySessions(t, box, m)
+	appSum, ok := listed[agent.SessionID(appRootID)]
+	if !ok || m.SessionStoreOf(appSum) != "antigravity" || appSum.Subagents != 1 {
+		t.Fatalf("desktop app session missing/bad: ok=%v sum=%+v", ok, appSum)
+	}
+	var appForkID string
+	for _, n := range toAppPlan.Graph.Nodes {
+		if n.Edge == ir.EdgeFork && n.SourceID == agent.SessionID(cliForkID) {
+			appForkID = string(n.TargetID)
+		}
+	}
+	if appForkID == "" || appForkID == cliForkID {
+		t.Fatalf("expected switched fork UUID, got %q in %+v", appForkID, toAppPlan.Graph.Nodes)
+	}
+	if fSum, ok := listed[agent.SessionID(appForkID)]; !ok || m.SessionStoreOf(fSum) != "antigravity" {
+		t.Fatalf("desktop app fork missing/bad: ok=%v sum=%+v", ok, fSum)
+	}
+	if b, err := os.ReadFile(filepath.Join(appRoot, "brain", appRootID, "plan.md")); err != nil || !strings.Contains(string(b), filepath.Join(appRoot, "brain", appRootID, "out.txt")) || strings.Contains(string(b), cliRoot) {
+		t.Fatalf("rewritten desktop brain plan.md = %q (%v)", string(b), err)
+	}
+	if b, err := os.ReadFile(filepath.Join(agyInstall(box).Root("gemini"), "hopsesh", "antigravity", "trees", appRootID, "notes", "shared.md")); err != nil || string(b) != "SHARED-CLI-APP-NOTE\n" {
+		t.Fatalf("copied shared note = %q (%v)", string(b), err)
+	}
+
+	// 2. Append work in the Desktop App DB, then return to agy CLI reusing the original CLI replica.
+	appDBFile := filepath.Join(appRoot, "conversations", appRootID+".db")
+	db, err := sql.Open("sqlite", "file:"+appDBFile+"?_pragma=busy_timeout(2000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nowTS := new(pb.Builder).Varint(1, uint64(time.Now().Unix()))
+	uMeta := new(pb.Builder).Message(1, nowTS).Varint(3, 4)
+	uPay := new(pb.Builder).Varint(1, pb.StepUserInput).Varint(4, 3).Message(5, uMeta).Message(19, new(pb.Builder).String(2, "Work added inside Antigravity app").Message(3, new(pb.Builder).String(1, "Work added inside Antigravity app")))
+	rMeta := new(pb.Builder).Message(1, nowTS).Varint(3, 2)
+	rPay := new(pb.Builder).Varint(1, pb.StepPlannerResponse).Varint(4, 3).Message(5, rMeta).Message(20, new(pb.Builder).String(1, "Done in desktop app.").String(8, "Done in desktop app."))
+	for _, st := range []struct {
+		typ       int
+		meta, pay []byte
+	}{
+		{pb.StepUserInput, uMeta.Encode(), uPay.Encode()},
+		{pb.StepPlannerResponse, rMeta.Encode(), rPay.Encode()},
+	} {
+		if _, err := db.Exec(`INSERT INTO steps (idx, step_type, status, has_subtrajectory, metadata, step_payload, step_format)
+			VALUES ((SELECT coalesce(max(idx), -1) + 1 FROM steps), ?, 3, 0, ?, ?, 0)`, st.typ, st.meta, st.pay); err != nil {
+			db.Close()
+			t.Fatal(err)
+		}
+	}
+	db.Close()
+	appEntryLin, _ := os.ReadFile(appSum.Path + ".hopsesh.json")
+	if len(appEntryLin) == 0 {
+		t.Fatal("missing lineage on desktop app session")
+	}
+	// Reload copies with parsed lineage manifests to plan the return move on the same machine.
+	cliSum := agySessions(t, box, m)[agyConv]
+	cliLinBytes, _ := os.ReadFile(cliSum.Path + ".hopsesh.json")
+	appLin, err := lineage.Parse(appEntryLin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cliLin, err := lineage.Parse(cliLinBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backIn := agyInput(t, m, box, box, agent.SessionID(appRootID))
+	backIn.Lineage = appLin
+	backIn.Copies = []move.Copy{{Summary: cliSum, Lineage: cliLin}}
+	backPlan, err := move.Build(ctx, backIn, move.Options{TargetDir: box.repo, TargetStore: "antigravity-cli", WithForks: true})
+	if err != nil || len(backPlan.Blockers) > 0 {
+		t.Fatalf("back-to-cli plan: %v %v", err, backPlan.Blockers)
+	}
+	if backPlan.Placement.Key.Session != agyConv {
+		t.Fatalf("return to CLI should reuse %s, got %s", agyConv, backPlan.Placement.Key.Session)
+	}
+	if len(backPlan.Resume.Argv) == 0 {
+		t.Fatal("expected CLI resume command on return to antigravity-cli")
+	}
+	backRes, err := move.Apply(ctx, backPlan, backIn, env)
+	if err != nil {
+		t.Fatalf("back-to-cli apply: %v", err)
+	}
+	if code, out := agyResume(t, box, agyConv, nil); code != 0 {
+		t.Fatalf("agy -r %s after return: %s", agyConv, out)
+	}
+	h, err := box.m.For(ctx, m.Spec(), agyInstall(box), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seg, err := m.Read(ctx, h, agyInstall(box), agySessions(t, box, m)[agyConv], ir.Cursor{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sawDesktopTurn bool
+	for _, n := range seg.Nodes {
+		if strings.Contains(n.Text, "Work added inside Antigravity app") {
+			sawDesktopTurn = true
+		}
+	}
+	if !sawDesktopTurn {
+		t.Fatalf("returned CLI session missing desktop turn: %+v", seg.Nodes)
+	}
+
+	// 3. Undo the return cleanly restores prior CLI session state.
+	j, err := journal.Load(env.StateDir, backRes.Journal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := j.Undo(ctx, agyReach(m, box, box), false); err != nil {
+		t.Fatalf("undo return: %v", err)
+	}
+	segAfterUndo, err := m.Read(ctx, h, agyInstall(box), agySessions(t, box, m)[agyConv], ir.Cursor{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range segAfterUndo.Nodes {
+		if strings.Contains(n.Text, "Work added inside Antigravity app") {
+			t.Fatal("undo did not revert desktop turn from CLI session")
+		}
 	}
 }

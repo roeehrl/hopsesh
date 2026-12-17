@@ -60,3 +60,23 @@ func TestAgentKindsFileFormat(t *testing.T) {
 		t.Fatalf("%+v", back)
 	}
 }
+
+func TestAgentKindsDefaultOn(t *testing.T) {
+	var a Agent
+	defaultApp := func(k string) bool { return k == "app" }
+	if !a.ShowsWith([]string{"app"}, defaultApp) {
+		t.Fatal("default-on kind should be shown by default")
+	}
+	if a.ShowsWith([]string{"ide"}, defaultApp) {
+		t.Fatal("default-off kind should remain hidden")
+	}
+	if !a.SetShowsWith("app", false, true) || a.IsZero() {
+		t.Fatalf("explicitly hiding default-on kind failed: %+v", a)
+	}
+	if a.ShowsWith([]string{"app"}, defaultApp) {
+		t.Fatal("explicitly hidden default-on kind should stay hidden")
+	}
+	if !a.SetShowsWith("app", true, true) || !a.IsZero() {
+		t.Fatalf("resetting default-on kind should return to zero config: %+v", a)
+	}
+}

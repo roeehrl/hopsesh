@@ -159,11 +159,16 @@ func (m *Module) DiscoverGraph(ctx context.Context, h agent.Host, in agent.Insta
 		return out
 	}
 
-	// Also surface root-sidecar or tree-manifest fork links if requested.
+	// Also surface root-sidecar, tree-manifest, and lineage fork links if requested.
 	forkLinks := map[string][]string{}
 	if opts.IncludeForks {
 		for _, fl := range readTreeForkIDs(h, in, root.Key.Session) {
-			if fl != rootID && convs[fl] != nil {
+			if fl != rootID && convs[fl] != nil && !slices.Contains(forkLinks[rootID], fl) {
+				forkLinks[rootID] = append(forkLinks[rootID], fl)
+			}
+		}
+		for _, fl := range readLineageForkIDs(h, in, root.Key.Session, convs) {
+			if fl != rootID && convs[fl] != nil && !slices.Contains(forkLinks[rootID], fl) {
 				forkLinks[rootID] = append(forkLinks[rootID], fl)
 			}
 		}
@@ -393,6 +398,9 @@ func (m *Module) FinalizeGraph(ctx context.Context, h agent.Host, in agent.Insta
 		return fmt.Errorf("antigravity: no store root configured")
 	}
 	st := sts[0]
+	if found, err := locate(h, in, rootKey.Session); err == nil {
+		st = found
+	}
 	for idx, child := range children {
 		if child.Edge == ir.EdgeFork {
 			continue
@@ -511,6 +519,68 @@ func discoverSharedNotePaths(h agent.Host, in agent.Install, rootID agent.Sessio
 		}
 	}
 	walk(rootDir)
+	return out
+}
+
+func readLineageForkIDs(h agent.Host, in agent.Install, rootID agent.SessionID, convs map[string]*dbFile) []string {
+	type linDoc struct {
+		Family   string `json:"family"`
+		Branch   string `json:"branch"`
+		Branches []struct {
+			ID     string `json:"id"`
+			Parent string `json:"parent"`
+		} `json:"branches"`
+	}
+	readLin := func(sid string) (linDoc, bool) {
+		b, err := h.FS().ReadFile(anchorOf(h, in, agent.SessionID(sid))+".hopsesh.json", 4<<20)
+		if err != nil {
+			return linDoc{}, false
+		}
+		var doc linDoc
+		if json.Unmarshal(b, &doc) != nil || doc.Family == "" || doc.Branch == "" {
+			return linDoc{}, false
+		}
+		return doc, true
+	}
+	rootLin, ok := readLin(string(rootID))
+	if !ok {
+		return nil
+	}
+	rootParents := make(map[string]string, len(rootLin.Branches))
+	for _, b := range rootLin.Branches {
+		if b.ID != "" && b.Parent != "" {
+			rootParents[b.ID] = b.Parent
+		}
+	}
+	var out []string
+	for _, cid := range sortedIDs(convs) {
+		if cid == string(rootID) {
+			continue
+		}
+		cLin, ok := readLin(cid)
+		if !ok || cLin.Family != rootLin.Family || cLin.Branch == rootLin.Branch {
+			continue
+		}
+		parents := make(map[string]string, len(rootParents)+len(cLin.Branches))
+		for k, v := range rootParents {
+			parents[k] = v
+		}
+		for _, b := range cLin.Branches {
+			if b.ID != "" && b.Parent != "" {
+				parents[b.ID] = b.Parent
+			}
+		}
+		cur := cLin.Branch
+		seen := map[string]bool{}
+		for cur != "" && !seen[cur] {
+			seen[cur] = true
+			if cur == rootLin.Branch {
+				out = append(out, cid)
+				break
+			}
+			cur = parents[cur]
+		}
+	}
 	return out
 }
 

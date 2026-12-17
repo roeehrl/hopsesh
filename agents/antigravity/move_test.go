@@ -173,7 +173,11 @@ func moveRW(t *testing.T, src *agenttest.FakeHost, m *Module, in agent.Install, 
 		p.Key = s.Key
 	}
 	p.SourceID = sid
-	p.Mappings = append(p.Mappings, agent.Mapping{From: demoDir, To: toDir}, agent.Mapping{From: gemini, To: toGemini}, agent.Mapping{From: home, To: toHome})
+	if dst != src {
+		p.Mappings = append(p.Mappings, agent.Mapping{From: demoDir, To: toDir}, agent.Mapping{From: gemini, To: toGemini}, agent.Mapping{From: home, To: toHome})
+	} else if s.CWD != "" && p.CWD != "" && p.CWD != s.CWD {
+		p.Mappings = append(p.Mappings, agent.Mapping{From: s.CWD, To: p.CWD})
+	}
 	mp, err := m.PlanMove(in, tin, s, b, p)
 	if err != nil {
 		t.Fatal(err)
@@ -782,5 +786,65 @@ func TestRewriteSubagentDescriptorJSON(t *testing.T) {
 	}
 	if bytes.Contains(got, []byte(convChild)) || bytes.Contains(got, []byte(demoDir)) {
 		t.Fatalf("old id or dir remained in rewritten sidecar: %s", got)
+	}
+}
+
+func TestMoveBetweenCLIAndDesktopApp(t *testing.T) {
+	src, m, in := fixture(t)
+	src.Put(cliDir+"/brain/"+convMain+"/plan.md", []byte("See "+cliDir+"/brain/"+convMain+"/out.txt in "+demoDir+"\n"), time.Unix(t0, 0))
+	src.Put(cliDir+"/brain/"+convMain+"/.system_generated/subagents/"+convChild+".json", []byte(`{"conversationId":"`+convChild+`","subagentDescriptor":{"typeName":"worker","role":"Verify"},"state":"SUBAGENT_STATE_IDLE","workspaceUris":["file://`+demoDir+`"]}`), time.Unix(t0, 0))
+
+	ctx := context.Background()
+	const appID = "99999999-8888-4777-8666-555555555555"
+	appChild := derivedID(appID, convChild)
+	resApp := move(t, src, m, in, convMain, src, in, agent.Placement{
+		Key:         agent.SessionKey{Agent: id, Session: appID},
+		TargetStore: storeApp,
+		CWD:         toDir,
+		Title:       "Desktop copy",
+	})
+	for rel := range resApp.staged {
+		if strings.HasPrefix(rel, storeCLI+"/") {
+			t.Fatalf("staged file remained under cli store: %s", rel)
+		}
+	}
+	if plan := string(resApp.staged[storeApp+"/brain/"+appID+"/plan.md"]); !strings.Contains(plan, appDir+"/brain/"+appID+"/out.txt") || !strings.Contains(plan, toDir) {
+		t.Fatalf("rewritten desktop plan.md = %q", plan)
+	}
+	if meta := rows(t, src, appDir+"/conversations/"+appID+".db", "SELECT source FROM trajectory_meta"); len(meta) == 0 || meta[0]["source"] != int64(pb.TrajectoryCascadeClient) {
+		t.Fatalf("desktop root trajectory_meta.source = %+v, want %d", meta, pb.TrajectoryCascadeClient)
+	}
+	if meta := rows(t, src, appDir+"/conversations/"+appChild+".db", "SELECT source FROM trajectory_meta"); len(meta) == 0 || meta[0]["source"] != int64(pb.TrajectorySubagent) {
+		t.Fatalf("desktop subagent trajectory_meta.source = %+v, want %d", meta, pb.TrajectorySubagent)
+	}
+	trBytes := rows(t, src, appDir+"/conversations/"+appID+".db", "SELECT data FROM trajectory_metadata_blob")[0]["data"].([]byte)
+	if tr, err := pb.ReadTrajectory(trBytes); err != nil || tr.ProjectID != defaultAppProject {
+		t.Fatalf("desktop trajectory ProjectID = %+v, %v (want %q)", tr, err, defaultAppProject)
+	}
+	listed, err := m.List(ctx, confined(src, m, in), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := m.SessionStoreOf(byID(listed)[agent.SessionID(appID)]); got != storeApp {
+		t.Fatalf("listed desktop session store = %q, want %q", got, storeApp)
+	}
+
+	// Move back from desktop app store to agy CLI store.
+	const backID = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+	resCLI := move(t, src, m, in, appID, src, in, agent.Placement{
+		Key:         agent.SessionKey{Agent: id, Session: backID},
+		TargetStore: storeCLI,
+		CWD:         demoDir,
+		Title:       "Back in CLI",
+	})
+	if plan := string(resCLI.staged[storeCLI+"/brain/"+backID+"/plan.md"]); !strings.Contains(plan, cliDir+"/brain/"+backID+"/out.txt") || !strings.Contains(plan, demoDir) {
+		t.Fatalf("rewritten cli plan.md = %q", plan)
+	}
+	if meta := rows(t, src, cliDir+"/conversations/"+backID+".db", "SELECT source FROM trajectory_meta"); len(meta) == 0 || meta[0]["source"] != int64(pb.TrajectoryCLI) {
+		t.Fatalf("cli return trajectory_meta.source = %+v, want %d", meta, pb.TrajectoryCLI)
+	}
+	trBackBytes := rows(t, src, cliDir+"/conversations/"+backID+".db", "SELECT data FROM trajectory_metadata_blob")[0]["data"].([]byte)
+	if tr, err := pb.ReadTrajectory(trBackBytes); err != nil || tr.ProjectID != defaultProject {
+		t.Fatalf("cli return trajectory ProjectID = %+v, %v (want %q)", tr, err, defaultProject)
 	}
 }

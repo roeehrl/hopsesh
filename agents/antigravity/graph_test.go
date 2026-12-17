@@ -257,3 +257,42 @@ func TestAntigravityGraphConformance(t *testing.T) {
 		return fh
 	}, agent.SessionID(rootID))
 }
+
+func TestDiscoverGraphIncludesLineageForks(t *testing.T) {
+	ctx := context.Background()
+	fh := agenttest.NewFakeHost(home)
+	fh.AddBinary(binName, "1.5.31")
+	rootRepo := "/work/fork-test"
+	fh.Put(rootRepo+"/.keep", []byte(""), time.Now())
+	m := New()
+	in := agent.DefaultInstall(m.Spec(), fh)
+	in.Version = "1.5.31"
+	in.Present = true
+	h := agent.Confine(fh, m.Spec(), in)
+
+	rootID := "11111111-0000-4000-8000-000000000001"
+	forkID := "22222222-0000-4000-8000-000000000002"
+	ts := time.Date(2026, 10, 1, 10, 0, 0, 0, time.UTC)
+	for _, cid := range []string{rootID, forkID} {
+		if _, err := m.Write(ctx, h, in, ir.WriteRequest{
+			OperationID: "lin-" + cid,
+			Mode:        ir.WriteNew,
+			SessionID:   cid,
+			Header:      ir.Header{CWD: rootRepo, Title: "Sess " + cid[:4], Created: ts},
+			Items:       []ir.Item{{Node: "u1", Role: ir.RoleUser, Text: "Hello", Time: ts}},
+		}); err != nil {
+			t.Fatalf("Write %s: %v", cid, err)
+		}
+	}
+	fh.Put(anchorOf(h, in, agent.SessionID(rootID))+".hopsesh.json", []byte(`{"family":"fam-1","branch":"b-root","branches":[{"id":"b-root"}]}`), ts)
+	fh.Put(anchorOf(h, in, agent.SessionID(forkID))+".hopsesh.json", []byte(`{"family":"fam-1","branch":"b-fork","branches":[{"id":"b-root"},{"id":"b-fork","parent":"b-root"}]}`), ts)
+
+	rootSum := agent.Summary{Key: agent.SessionKey{Agent: id, Session: agent.SessionID(rootID)}, Path: anchorOf(h, in, agent.SessionID(rootID)), CWD: rootRepo}
+	gs, err := m.DiscoverGraph(ctx, h, in, rootSum, agent.GraphOptions{IncludeChildren: true, IncludeForks: true})
+	if err != nil {
+		t.Fatalf("DiscoverGraph: %v", err)
+	}
+	if len(gs.Nodes) != 2 || string(gs.Nodes[1].Key.Session) != forkID || gs.Nodes[1].Edge != ir.EdgeFork {
+		t.Fatalf("expected lineage fork %s with EdgeFork, got %+v", forkID, gs.Nodes)
+	}
+}

@@ -208,42 +208,51 @@ func applyPlan(ctx context.Context, p *Plan, in Input, env Env) (*Result, error)
 		return res, err
 	}
 
-	mainDst, srcHead, tgtHead, err := install(ctx, p, in, env, j, res, step)
-	if err != nil {
-		return res, err
-	}
-	env.Audit.Write(audit.Entry{Action: "move.install", Host: p.Source.Location, Session: p.Placement.Key.String(),
-		Detail: map[string]any{"target": mainDst, "files": res.Files, "bytes": res.Bytes, "journal": j.ID, "secrets": res.Secrets.Total}})
+	if p.SyncTo != nil {
+		if err := recordSync(ctx, p, in, j, res); err != nil {
+			return res, err
+		}
+	} else {
+		mainDst, srcHead, tgtHead, err := install(ctx, p, in, env, j, res, step)
+		if err != nil {
+			return res, err
+		}
+		env.Audit.Write(audit.Entry{Action: "move.install", Host: p.Source.Location, Session: p.Placement.Key.String(),
+			Detail: map[string]any{"target": mainDst, "files": res.Files, "bytes": res.Bytes, "journal": j.ID, "secrets": res.Secrets.Total}})
 
-	if err := operationNative(env, p, mainDst, tgtHead, res); err != nil {
-		return res, err
-	}
-	if env.Failpoint != nil {
-		if err := env.Failpoint("native-written"); err != nil {
+		if err := operationNative(env, p, mainDst, tgtHead, res); err != nil {
 			return res, err
 		}
-	}
-	// An agent that installs its own sessions imports the placed copy now: lineage is
-	// recorded only for a session that is there.
-	if err := vendorInstall(ctx, tgt, tgtHost, j, p.Placement); err != nil {
-		if e := j.SealWith(ctx, reachOf(ctx, p, in)); e != nil {
-			res.Warnings = append(res.Warnings, "could not record what this changed, for a safe undo: "+e.Error())
+		if env.Failpoint != nil {
+			if err := env.Failpoint("native-written"); err != nil {
+				return res, err
+			}
 		}
-		return res, err
-	}
-	if env.Failpoint != nil {
-		if err := env.Failpoint("vendor-imported"); err != nil {
+		// An agent that installs its own sessions imports the placed copy now: lineage is
+		// recorded only for a session that is there.
+		if err := vendorInstall(ctx, tgt, tgtHost, j, p.Placement); err != nil {
+			if e := j.SealWith(ctx, reachOf(ctx, p, in)); e != nil {
+				res.Warnings = append(res.Warnings, "could not record what this changed, for a safe undo: "+e.Error())
+			}
 			return res, err
 		}
-	}
-	// 5. Lineage beside both copies.
-	if err := recordLineage(ctx, p, in, j, mainDst, srcHead, tgtHead, res); err != nil {
-		return res, err
-	}
-	if pi, ok := tgt.Module.(agent.PostInstaller); ok && !agent.InstallsViaVendor(tgt.Module) {
-		if err := pi.AfterInstall(ctx, tgtHost, tgt.Install, p.Placement.Key, p.Placement); err != nil {
-			res.Warnings = append(res.Warnings, "after installing: "+err.Error())
+		if env.Failpoint != nil {
+			if err := env.Failpoint("vendor-imported"); err != nil {
+				return res, err
+			}
 		}
+		// 5. Lineage beside both copies.
+		if err := recordLineage(ctx, p, in, j, mainDst, srcHead, tgtHead, res); err != nil {
+			return res, err
+		}
+		if pi, ok := tgt.Module.(agent.PostInstaller); ok && !agent.InstallsViaVendor(tgt.Module) {
+			if err := pi.AfterInstall(ctx, tgtHost, tgt.Install, p.Placement.Key, p.Placement); err != nil {
+				res.Warnings = append(res.Warnings, "after installing: "+err.Error())
+			}
+		}
+	}
+	if err := applyNativeForks(ctx, p, in, env, j, tgtHost, res, step); err != nil {
+		return res, err
 	}
 
 	// 6. Save the start prompt.
@@ -619,9 +628,14 @@ func recordLineage(ctx context.Context, p *Plan, in Input, j *journal.Journal, m
 	if err != nil {
 		srcFS = nil
 	}
-	err = j.WriteReceipt(srcFS, p.Source.Location, lineage.PathFor(in.Session.Path), m.ForBranch(p.sourceLine).Encode(), false)
-	if err != nil {
-		res.Warnings = append(res.Warnings, "destination committed; source receipt acknowledgement pending: "+err.Error())
+	if srcFS != nil && in.Session.Path != "" && !(p.Source.Location == p.Target.Location && in.Session.Path == mainDst) {
+		err = j.WriteReceipt(srcFS, p.Source.Location, lineage.PathFor(in.Session.Path), m.ForBranch(p.sourceLine).Encode(), false)
+		if err != nil {
+			res.Warnings = append(res.Warnings, "destination committed; source receipt acknowledgement pending: "+err.Error())
+		}
+	}
+	if err := recordNativeGraphLineage(ctx, p, in, j, mainDst, m, res); err != nil {
+		return fmt.Errorf("recording session tree lineage: %w", err)
 	}
 	return nil
 }

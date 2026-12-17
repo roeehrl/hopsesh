@@ -130,6 +130,12 @@ func (f *Files) SetRoots(roots []string) error {
 			if !d.IsDir() {
 				return nil
 			}
+			if path != root {
+				switch d.Name() {
+				case "tool-results", "model-calls", "workflows":
+					return fs.SkipDir
+				}
+			}
 			if len(wanted) >= f.limit && !wanted[path] {
 				return fmt.Errorf("directory watch limit %d reached; reconciliation remains active", f.limit)
 			}

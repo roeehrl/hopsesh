@@ -19,10 +19,10 @@ type NodeID string
 type Kind string
 
 const (
-	KindMessage    Kind = "message"
-	KindReasoning  Kind = "reasoning"
-	KindToolCall   Kind = "tool_call"
-	KindToolResult Kind = "tool_result"
+	KindMessage      Kind = "message"
+	KindReasoning    Kind = "reasoning"
+	KindToolCall     Kind = "tool_call"
+	KindToolResult   Kind = "tool_result"
 	KindPlan         Kind = "plan"
 	KindCompaction   Kind = "compaction"
 	KindAttachment   Kind = "attachment"
@@ -52,10 +52,10 @@ type Node struct {
 	Actor     Actor      `json:"actor"`
 	Time      time.Time  `json:"time"`
 	// Text is the message, the reasoning summary or the compaction summary.
-	Text       string      `json:"text,omitempty"`
-	Tool       *ToolCall   `json:"tool,omitempty"`
-	Result     *ToolResult `json:"result,omitempty"`
-	Plan       []PlanEntry `json:"plan,omitempty"`
+	Text       string       `json:"text,omitempty"`
+	Tool       *ToolCall    `json:"tool,omitempty"`
+	Result     *ToolResult  `json:"result,omitempty"`
+	Plan       []PlanEntry  `json:"plan,omitempty"`
 	Attachment *Attachment  `json:"attachment,omitempty"`
 	Reasoning  *Reasoning   `json:"reasoning,omitempty"`
 	Peer       *PeerMessage `json:"peer,omitempty"`
@@ -263,6 +263,7 @@ type WriteRequest struct {
 	AddedDirs     []string       `json:"addedDirs,omitempty"`
 	ForkFromID    string         `json:"forkFromId,omitempty"`
 	TargetPath    string         `json:"targetPath,omitempty"` // exact native file to append to (for child subagents vs standalone paths)
+	TargetStore   string         `json:"targetStore,omitempty"`
 	SubagentLinks []SubagentLink `json:"subagentLinks,omitempty"`
 }
 

@@ -10,7 +10,8 @@ import (
 // Summary describes one session, the same way for every agent.
 type Summary struct {
 	ContextOverflow bool       `json:"contextOverflow,omitempty"`
-	NativeParent    SessionID  `json:"nativeParent,omitempty"` // module-declared parent; core verifies before linking lineage
+	NativeParent    SessionID  `json:"nativeParent,omitempty"`  // module-declared fork parent; core verifies before linking lineage
+	ParentSession   SessionID  `json:"parentSession,omitempty"` // non-fork parent session (e.g., Claude Desktop side-session)
 	Key             SessionKey `json:"key"`
 	Title           string     `json:"title"`
 	TitleSource     string     `json:"titleSource,omitempty"` // custom | generated | prompt | reply
@@ -164,6 +165,9 @@ type Placement struct {
 	// OtherAccount: the target is signed in to another account than the source, so
 	// account-bound content must be removed (the module's Sanitizer policy applies).
 	OtherAccount bool `json:"otherAccount,omitempty"`
+	// TargetStore selects a destination store when an agent maintains multiple stores
+	// (e.g., Antigravity's "antigravity-cli" vs "antigravity"). Empty means default.
+	TargetStore string `json:"targetStore,omitempty"`
 }
 
 // PlacedFile is a bundle file with its destination.

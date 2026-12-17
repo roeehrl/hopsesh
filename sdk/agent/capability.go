@@ -258,3 +258,18 @@ type AppChecker interface {
 type AppFocusVerifier interface {
 	VerifyAppFocus(context.Context, Host, Install, SessionKey) error
 }
+
+// StoreOption describes one selectable conversation store of an agent.
+type StoreOption struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Note string `json:"note,omitempty"`
+}
+
+// StoreSelector is an optional module interface for agents that maintain multiple
+// isolated conversation stores under one module (such as agy CLI vs Antigravity app).
+type StoreSelector interface {
+	SessionStoreOf(s Summary) string
+	TargetStoreFor(in Install, app bool, targetStore string) string
+	StoreOptions(in Install) []StoreOption
+}

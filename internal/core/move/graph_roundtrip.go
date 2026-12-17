@@ -2,9 +2,11 @@ package move
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io/fs"
+	"path"
 	"slices"
 	"strings"
 
@@ -286,7 +288,9 @@ func prepareGraphRoundTrip(
 			src.Install.BindingID() == tgt.Install.BindingID() &&
 			src.Module.Spec().ID == spec.ID &&
 			src.Install.ProfileID() == tgt.Install.ProfileID()
-		skipTargetMatch := opt.OtherAccount && (!writerProf.PortableAppend || sameInstall)
+		_, hasStoreSelector := tgt.Module.(agent.StoreSelector)
+		switchingEmptyStore := hasStoreSelector && rootAction == graphActionNew && tgtTree == nil
+		skipTargetMatch := opt.OtherAccount && (!writerProf.PortableAppend || sameInstall) || switchingEmptyStore
 
 		// Try matching an existing destination replica in TreeManifest when staying on the same line.
 		var dstRep lineage.TreeReplica
@@ -773,12 +777,13 @@ func recordGraphLineageAndTree(
 		if err := cm.Validate(); err != nil {
 			return fmt.Errorf("validating lineage for child %s: %w", gn.ID, err)
 		}
-		if tgtPath != "" && (pc.relation != graphActionSame || pc.needsReturnHop) {
+		sameFile := p.Source.Location == p.Target.Location && pc.sourceSummary.Path == tgtPath
+		if tgtPath != "" {
 			if err := writeNativeReceipt(ctx, j, tgtFS, in.Target, p.Target.Location, tgtPath, tgtKey, cm.ForBranch(pc.targetLine).Encode()); err != nil {
 				return fmt.Errorf("recording destination receipt for child %s: %w", gn.ID, err)
 			}
 		}
-		if srcFS != nil && pc.sourceSummary.Path != "" && (pc.relation != graphActionSame || pc.needsReturnHop) {
+		if srcFS != nil && pc.sourceSummary.Path != "" && !sameFile {
 			if err := j.WriteReceipt(srcFS, p.Source.Location, lineage.PathFor(pc.sourceSummary.Path), cm.ForBranch(pc.sourceLine).Encode(), false); err != nil {
 				res.Warnings = append(res.Warnings, fmt.Sprintf("source receipt pending for sub-session %s: %v", gn.ID, err))
 			}
@@ -842,11 +847,61 @@ func recordGraphLineageAndTree(
 
 func syncNoWorkTree(ctx context.Context, p *Plan, in Input, j *journal.Journal, res *Result) {
 	if p.Graph == nil || p.Graph.rt == nil || p.Graph.rt.baseTree == nil {
+		if err := syncNativeNoWorkTree(ctx, p, in, j, res); err != nil {
+			res.Warnings = append(res.Warnings, "tree lineage sync warning: "+err.Error())
+		}
 		return
 	}
 	tgtFS, err := in.Target.Machine.FS(ctx)
 	if err != nil {
 		return
+	}
+	srcFS, _ := in.Source.Machine.FS(ctx)
+	now := j.Time.UTC()
+	for _, pc := range p.Graph.rt.children {
+		if pc == nil || pc.manifest == nil || pc.targetPath == "" {
+			continue
+		}
+		tgtKey := agent.SessionKey{
+			Agent:   in.Target.Module.Spec().ID,
+			Profile: in.Target.Install.ProfileID(),
+			Session: pc.targetID,
+		}
+		cm := pc.manifest.Clone()
+		cm.TreeID = p.Graph.rt.treeID
+		if actual, rerr := lineage.Read(tgtFS, pc.targetPath, p.Options.Limits); rerr == nil && actual != nil && actual.Family == cm.Family {
+			_ = cm.Merge(actual)
+		}
+		to := cm.Upsert(lineage.Replica{
+			Endpoint:     p.Target.ID,
+			Binding:      in.Target.Install.BindingID(),
+			Key:          tgtKey,
+			Line:         pc.targetLine,
+			Location:     p.Target.Location,
+			AgentVersion: p.Target.Version,
+			Time:         now,
+		})
+		if pc.needsReturnHop {
+			if st, ok := cm.LatestState(to); ok {
+				_ = cm.AppendHop(lineage.Hop{
+					Notify: p.Options.Notify,
+					ID:     p.OperationID,
+					Time:   now,
+					From:   pc.sourceReplica,
+					To:     to,
+					Source: pc.sourceState.ID,
+					Target: st.ID,
+					Kind:   lineage.HopContinue,
+				})
+			}
+		}
+		if cm.Validate() != nil {
+			continue
+		}
+		_ = writeNativeReceipt(ctx, j, tgtFS, in.Target, p.Target.Location, pc.targetPath, tgtKey, cm.ForBranch(pc.targetLine).Encode())
+		if srcFS != nil && pc.sourceSummary.Path != "" && !(p.Source.Location == p.Target.Location && pc.sourceSummary.Path == pc.targetPath) {
+			_ = j.WriteReceipt(srcFS, p.Source.Location, lineage.PathFor(pc.sourceSummary.Path), cm.ForBranch(pc.sourceLine).Encode(), false)
+		}
 	}
 	tm := p.Graph.rt.baseTree.Clone()
 	if tm.Validate() != nil {
@@ -855,7 +910,978 @@ func syncNoWorkTree(ctx context.Context, p *Plan, in Input, j *journal.Journal, 
 	if p.SyncTo != nil && p.SyncTo.Path != "" {
 		_ = j.WriteFile(tgtFS, p.Target.Location, lineage.TreePathFor(p.SyncTo.Path), tm.Encode(), 0o600)
 	}
-	if srcFS, serr := in.Source.Machine.FS(ctx); serr == nil && in.Session.Path != "" {
+	if srcFS != nil && in.Session.Path != "" {
 		_ = j.WriteFile(srcFS, p.Source.Location, lineage.TreePathFor(in.Session.Path), tm.Encode(), 0o600)
 	}
+}
+
+func fillGraphNodeSummary(n agent.GraphNodeSummary, mod agent.Module, install agent.Install, fallbackCWD string) agent.Summary {
+	s := n.Summary
+	if s.Key.Agent == "" {
+		s.Key.Agent = mod.Spec().ID
+	}
+	if s.Key.Profile == "" {
+		s.Key.Profile = install.ProfileID()
+	}
+	if s.Key.Session == "" {
+		s.Key.Session = n.Key.Session
+	}
+	if s.Title == "" {
+		s.Title = nonEmpty(n.Title, n.Name)
+	}
+	if s.CWD == "" {
+		s.CWD = nonEmpty(n.Workspace.CWD, fallbackCWD)
+	}
+	return s
+}
+
+func matchGraphChildren(srcNodes, tgtNodes []agent.GraphNodeSummary, planned map[string]agent.SessionID) []int {
+	matches := make([]int, len(srcNodes))
+	for i := range matches {
+		matches[i] = -1
+	}
+	used := make([]bool, len(tgtNodes))
+	for i, sn := range srcNodes {
+		if i == 0 || sn.Edge == ir.EdgeFork {
+			continue
+		}
+		wantID := sn.Key.Session
+		if tid := planned[string(sn.Key.Session)]; tid != "" {
+			wantID = tid
+		}
+		for j, tn := range tgtNodes {
+			if j == 0 || tn.Edge == ir.EdgeFork || used[j] {
+				continue
+			}
+			if tn.Key.Session == wantID || tn.Key.Session == sn.Key.Session {
+				matches[i] = j
+				used[j] = true
+				break
+			}
+		}
+	}
+	for i, sn := range srcNodes {
+		if i == 0 || sn.Edge == ir.EdgeFork || matches[i] >= 0 {
+			continue
+		}
+		for j, tn := range tgtNodes {
+			if j == 0 || tn.Edge == ir.EdgeFork || used[j] {
+				continue
+			}
+			if tn.Edge == sn.Edge && tn.Depth == sn.Depth && nonEmpty(tn.Name, tn.Title) == nonEmpty(sn.Name, sn.Title) {
+				matches[i] = j
+				used[j] = true
+				break
+			}
+		}
+	}
+	for i, sn := range srcNodes {
+		if i == 0 || sn.Edge == ir.EdgeFork || matches[i] >= 0 {
+			continue
+		}
+		for j, tn := range tgtNodes {
+			if j == 0 || tn.Edge == ir.EdgeFork || used[j] {
+				continue
+			}
+			if tn.Edge == sn.Edge && tn.Depth == sn.Depth {
+				matches[i] = j
+				used[j] = true
+				break
+			}
+		}
+	}
+	return matches
+}
+
+func recordNativeGraphLineage(
+	ctx context.Context,
+	p *Plan,
+	in Input,
+	j *journal.Journal,
+	mainDst string,
+	rootM *lineage.Manifest,
+	res *Result,
+) error {
+	srcGD, okSrc := in.Source.Module.(agent.GraphDiscoverer)
+	tgtGD, okTgt := in.Target.Module.(agent.GraphDiscoverer)
+	if !okSrc || !okTgt || rootM == nil {
+		return nil
+	}
+	srcHost, err := in.Source.Machine.For(ctx, in.Source.Module.Spec(), in.Source.Install, nil)
+	if err != nil {
+		return err
+	}
+	tgtHost, err := in.Target.Machine.For(ctx, in.Target.Module.Spec(), in.Target.Install, nil)
+	if err != nil {
+		return err
+	}
+	srcFS, _ := in.Source.Machine.FS(ctx)
+	tgtFS, err := in.Target.Machine.FS(ctx)
+	if err != nil {
+		tgtFS = host.LocalFS()
+	}
+
+	gOpts := agent.GraphOptions{
+		IncludeChildren: p.Options.IncludeChildren(),
+		IncludeForks:    false,
+		OnlyChildren:    p.Options.OnlyChildren,
+	}
+	srcGS, err := srcGD.DiscoverGraph(ctx, srcHost, in.Source.Install, in.Session, gOpts)
+	if err != nil {
+		return err
+	}
+	srcTree, _ := lineage.ReadTree(srcFS, in.Session.Path, p.Options.Limits)
+	tgtTree, _ := lineage.ReadTree(tgtFS, mainDst, p.Options.Limits)
+	if len(srcGS.Nodes) <= 1 && srcTree == nil && tgtTree == nil && len(srcGS.NotePaths) == 0 {
+		return nil
+	}
+
+	treeID := rootM.TreeID
+	if treeID == "" && srcTree != nil && srcTree.RootFamily == rootM.Family {
+		treeID = srcTree.TreeID
+	}
+	if treeID == "" && tgtTree != nil && tgtTree.RootFamily == rootM.Family {
+		treeID = tgtTree.TreeID
+	}
+	if treeID == "" {
+		treeID = lineage.TreeIDForFamily(rootM.Family)
+	}
+	if rootM.TreeID != treeID {
+		rootM.TreeID = treeID
+		if err := rootM.Validate(); err != nil {
+			return err
+		}
+		if err := writeNativeReceipt(ctx, j, tgtFS, in.Target, p.Target.Location, mainDst, p.Placement.Key, rootM.ForBranch(p.targetLine).Encode()); err != nil {
+			return fmt.Errorf("updating destination tree id: %w", err)
+		}
+		if srcFS != nil && in.Session.Path != "" && !(p.Source.Location == p.Target.Location && in.Session.Path == mainDst) {
+			if err := j.WriteReceipt(srcFS, p.Source.Location, lineage.PathFor(in.Session.Path), rootM.ForBranch(p.sourceLine).Encode(), false); err != nil {
+				res.Warnings = append(res.Warnings, "destination committed; source receipt treeId pending: "+err.Error())
+			}
+		}
+	}
+	p.manifest = rootM.Clone()
+
+	if tgtTree != nil && (tgtTree.TreeID != treeID || tgtTree.RootFamily != rootM.Family) {
+		if p.Options.Conflict == ConflictReplace && mainDst != "" {
+			_ = j.SetAside(p.Target.Location, lineage.TreePathFor(mainDst))
+		}
+		tgtTree = nil
+	}
+	now := j.Time.UTC()
+	tm := lineage.NewTree(treeID, rootM.Family)
+	if srcTree != nil && srcTree.TreeID == treeID && srcTree.RootFamily == rootM.Family {
+		_ = tm.Merge(srcTree)
+	}
+	if tgtTree != nil && tgtTree.TreeID == treeID && tgtTree.RootFamily == rootM.Family {
+		_ = tm.Merge(tgtTree)
+	}
+	tm.UpdatedAt = now
+	tm.UpsertNode(lineage.TreeNode{
+		NodeFamily: rootM.Family,
+		Title:      nonEmpty(p.Placement.Title, p.Title),
+	})
+	if in.Session.Key.Session != "" && in.Session.Path != "" {
+		tm.UpsertReplica(rootM.Family, lineage.TreeReplica{
+			Endpoint:  p.Source.ID,
+			Binding:   in.Source.Install.BindingID(),
+			Key:       in.Session.Key,
+			Path:      in.Session.Path,
+			CWD:       in.Session.CWD,
+			Line:      p.sourceLine,
+			UpdatedAt: now,
+		})
+	}
+	if p.Placement.Key.Session != "" && mainDst != "" {
+		tm.UpsertReplica(rootM.Family, lineage.TreeReplica{
+			Endpoint:  p.Target.ID,
+			Binding:   in.Target.Install.BindingID(),
+			Key:       p.Placement.Key,
+			Path:      mainDst,
+			CWD:       p.Target.CWD,
+			Line:      p.targetLine,
+			UpdatedAt: now,
+		})
+	}
+
+	tgtSummary := agent.Summary{Key: p.Placement.Key, Path: mainDst, CWD: p.Target.CWD}
+	tgtGS, err := tgtGD.DiscoverGraph(ctx, tgtHost, in.Target.Install, tgtSummary, gOpts)
+	if err != nil {
+		return err
+	}
+	planned := map[string]agent.SessionID{}
+	if p.Graph != nil {
+		for _, np := range p.Graph.Nodes {
+			if np.TargetID != "" {
+				planned[string(np.SourceID)] = np.TargetID
+			}
+		}
+	}
+	matches := matchGraphChildren(srcGS.Nodes, tgtGS.Nodes, planned)
+	presentTgtKeys := map[agent.SessionKey]bool{}
+	for jIdx, tn := range tgtGS.Nodes {
+		if jIdx == 0 || tn.Edge == ir.EdgeFork {
+			continue
+		}
+		presentTgtKeys[fillGraphNodeSummary(tn, in.Target.Module, in.Target.Install, p.Target.CWD).Key] = true
+	}
+
+	familyByNodeID := map[string]string{
+		string(in.Session.Key.Session): rootM.Family,
+	}
+	for i, sn := range srcGS.Nodes {
+		if i == 0 || sn.Edge == ir.EdgeFork {
+			continue
+		}
+		ti := matches[i]
+		if ti < 0 {
+			continue
+		}
+		tn := tgtGS.Nodes[ti]
+		srcSum := fillGraphNodeSummary(sn, in.Source.Module, in.Source.Install, in.Session.CWD)
+		tgtSum := fillGraphNodeSummary(tn, in.Target.Module, in.Target.Install, p.Target.CWD)
+
+		srcSeg, err := readSegment(ctx, in.Source, srcSum)
+		if err != nil {
+			return fmt.Errorf("reading source sub-session %s: %w", srcSum.Key.Session, err)
+		}
+		tgtSeg, err := readSegment(ctx, in.Target, tgtSum)
+		if err != nil {
+			return fmt.Errorf("reading target sub-session %s: %w", tgtSum.Key.Session, err)
+		}
+
+		srcM, err := lineage.Read(srcFS, srcSum.Path, p.Options.Limits)
+		if err != nil {
+			return err
+		}
+		tgtM, err := lineage.Read(tgtFS, tgtSum.Path, p.Options.Limits)
+		if err != nil {
+			return err
+		}
+
+		if srcM == nil {
+			if node, ok := tm.FindNodeByKey(p.Source.ID, in.Source.Install.BindingID(), srcSum.Key); ok && node.NodeFamily != "" {
+				srcM = lineage.New(node.NodeFamily)
+			} else if node, ok := tm.FindNodeByKey(p.Target.ID, in.Target.Install.BindingID(), tgtSum.Key); ok && node.NodeFamily != "" {
+				srcM = lineage.New(node.NodeFamily)
+			} else {
+				srcM = lineage.NewNative(p.Source.ID, srcSum.Key)
+			}
+			srcM.SetLimits(p.Options.Limits)
+		}
+
+		srcRepTemplate := lineage.Replica{
+			Endpoint:     p.Source.ID,
+			Binding:      in.Source.Install.BindingID(),
+			Key:          srcSum.Key,
+			Location:     p.Source.Location,
+			AgentVersion: nonEmpty(srcSum.AgentVersion, p.Source.Version),
+			Time:         srcSeg.Header.Created,
+		}
+		srcRep, srcState, obsErr := srcM.ObserveBinding(srcRepTemplate, &srcSeg)
+		snapshotFork := false
+		if obsErr != nil && (p.Options.Fork || p.Options.Conflict == ConflictKeepBoth) {
+			old, _ := srcM.LatestState(srcRep)
+			line := srcM.Fork(p.OperationID+"/rewritten", old.Heads)
+			srcM.Branch = line
+			srcRepTemplate.Line = line
+			srcRep = srcM.Upsert(srcRepTemplate)
+			srcM.ReplaceProjection(srcRep, ir.Cursor{}, nil, old.Heads, []string{"native history changed; separate branch snapshot; inherited representation cannot be verified"})
+			srcState, obsErr = srcM.Observe(srcRep, &srcSeg)
+			snapshotFork = true
+		}
+		if obsErr != nil {
+			return fmt.Errorf("observing source sub-session %s: %w", srcSum.Key.Session, obsErr)
+		}
+
+		srcLine := srcM.Branch
+		tgtLine := srcM.Branch
+		if tgtM != nil {
+			if tgtM.Family == srcM.Family {
+				if merr := srcM.Merge(tgtM); merr != nil {
+					return merr
+				}
+			} else if tgtSum.Path != "" && p.Options.Conflict == ConflictReplace {
+				_ = j.SetAside(p.Target.Location, lineage.PathFor(tgtSum.Path))
+			}
+		}
+		if p.sourceLine != p.targetLine && !snapshotFork {
+			tgtLine = srcM.Fork(p.OperationID, srcState.Heads)
+		}
+
+		var projection []ir.Projection
+		if p.Options.OtherAccount {
+			if mapper, ok := in.Target.Module.(agent.SanitizedProjection); ok {
+				projection, err = mapper.ProjectSanitized(srcSeg, tgtSeg)
+			} else {
+				projection, err = nativeProjection(srcSeg, tgtSeg)
+			}
+		} else {
+			projection, err = nativeProjection(srcSeg, tgtSeg)
+		}
+		if err != nil {
+			return err
+		}
+
+		cm := srcM.Clone()
+		cm.TreeID = treeID
+		loss := append([]string(nil), srcState.Loss...)
+		if p.Options.OtherAccount {
+			loss = append(loss, "native reasoning omitted for another account")
+		}
+		to := cm.Upsert(lineage.Replica{
+			Endpoint:     p.Target.ID,
+			Binding:      in.Target.Install.BindingID(),
+			Key:          tgtSum.Key,
+			Line:         tgtLine,
+			Location:     p.Target.Location,
+			AgentVersion: p.Target.Version,
+			Time:         now,
+		})
+		st := cm.ReplaceProjection(to, tgtSeg.Cursor, projection, srcState.Heads, loss)
+		if err := cm.AppendHop(lineage.Hop{
+			Notify: p.Options.Notify,
+			ID:     p.OperationID,
+			Time:   now,
+			From:   srcRep,
+			To:     to,
+			Source: srcState.ID,
+			Target: st.ID,
+			Kind:   lineage.HopMove,
+			Fork:   tgtLine != srcLine,
+		}); err != nil {
+			return fmt.Errorf("recording hop for sub-session %s: %w", srcSum.Key.Session, err)
+		}
+		if err := cm.Validate(); err != nil {
+			return fmt.Errorf("validating lineage for sub-session %s: %w", srcSum.Key.Session, err)
+		}
+
+		sameChildFile := p.Source.Location == p.Target.Location && srcSum.Path == tgtSum.Path
+		if tgtSum.Path != "" {
+			if err := writeNativeReceipt(ctx, j, tgtFS, in.Target, p.Target.Location, tgtSum.Path, tgtSum.Key, cm.ForBranch(tgtLine).Encode()); err != nil {
+				return fmt.Errorf("recording destination receipt for sub-session %s: %w", tgtSum.Key.Session, err)
+			}
+		}
+		if srcFS != nil && srcSum.Path != "" && !sameChildFile {
+			if err := j.WriteReceipt(srcFS, p.Source.Location, lineage.PathFor(srcSum.Path), cm.ForBranch(srcLine).Encode(), false); err != nil {
+				res.Warnings = append(res.Warnings, fmt.Sprintf("source receipt pending for sub-session %s: %v", srcSum.Key.Session, err))
+			}
+		}
+
+		parentFam := familyByNodeID[string(sn.ParentID)]
+		if parentFam == "" {
+			parentFam = rootM.Family
+		}
+		familyByNodeID[string(sn.Key.Session)] = cm.Family
+		tm.UpsertNode(lineage.TreeNode{
+			NodeFamily:   cm.Family,
+			ParentFamily: parentFam,
+			Edge:         ir.EdgeKind(nonEmpty(string(sn.Edge), string(ir.EdgeSubagent))),
+			Name:         sn.Name,
+			Title:        nonEmpty(sn.Title, srcSum.Title),
+			Role:         sn.Role,
+			TypeName:     sn.TypeName,
+			DesktopID:    sn.DesktopID,
+		})
+		tm.UpsertReplica(cm.Family, lineage.TreeReplica{
+			Endpoint:  p.Source.ID,
+			Binding:   in.Source.Install.BindingID(),
+			Key:       srcSum.Key,
+			Path:      srcSum.Path,
+			CWD:       srcSum.CWD,
+			Line:      srcLine,
+			UpdatedAt: now,
+		})
+		tm.UpsertReplica(cm.Family, lineage.TreeReplica{
+			Endpoint:  p.Target.ID,
+			Binding:   in.Target.Install.BindingID(),
+			Key:       tgtSum.Key,
+			Path:      tgtSum.Path,
+			CWD:       tgtSum.CWD,
+			Line:      tgtLine,
+			UpdatedAt: now,
+		})
+		if node, ok := tm.FindNodeByFamily(cm.Family); ok {
+			for _, rep := range node.Replicas {
+				if rep.ReplacedBy == nil && rep.Endpoint == p.Target.ID && rep.Binding == in.Target.Install.BindingID() &&
+					rep.Key.Agent == tgtSum.Key.Agent && rep.Key.Profile == tgtSum.Key.Profile &&
+					rep.Key != tgtSum.Key && !presentTgtKeys[rep.Key] {
+					tm.MarkReplaced(cm.Family, p.Target.ID, in.Target.Install.BindingID(), rep.Key, tgtSum.Key)
+				}
+			}
+		}
+	}
+
+	if err := tm.Validate(); err != nil {
+		return fmt.Errorf("validating tree manifest: %w", err)
+	}
+	encodedTree := tm.Encode()
+	if mainDst != "" {
+		if err := j.WriteFile(tgtFS, p.Target.Location, lineage.TreePathFor(mainDst), encodedTree, 0o600); err != nil {
+			return fmt.Errorf("writing destination tree manifest: %w", err)
+		}
+	}
+	if srcFS != nil && in.Session.Path != "" {
+		if lineage.TreePathFor(in.Session.Path) != lineage.TreePathFor(mainDst) || p.Source.Location != p.Target.Location {
+			if err := j.WriteFile(srcFS, p.Source.Location, lineage.TreePathFor(in.Session.Path), encodedTree, 0o600); err != nil {
+				res.Warnings = append(res.Warnings, "source tree manifest acknowledgement pending: "+err.Error())
+			}
+		}
+	}
+	return nil
+}
+
+func syncNativeNoWorkTree(ctx context.Context, p *Plan, in Input, j *journal.Journal, res *Result) error {
+	if p.SyncTo == nil || p.SyncTo.Path == "" {
+		return nil
+	}
+	srcGD, okSrc := in.Source.Module.(agent.GraphDiscoverer)
+	tgtGD, okTgt := in.Target.Module.(agent.GraphDiscoverer)
+	if !okSrc || !okTgt || p.manifest == nil {
+		return nil
+	}
+	srcFS, _ := in.Source.Machine.FS(ctx)
+	tgtFS, err := in.Target.Machine.FS(ctx)
+	if err != nil {
+		return err
+	}
+	srcTree, _ := lineage.ReadTree(srcFS, in.Session.Path, p.Options.Limits)
+	tgtTree, _ := lineage.ReadTree(tgtFS, p.SyncTo.Path, p.Options.Limits)
+	srcHost, err := in.Source.Machine.For(ctx, in.Source.Module.Spec(), in.Source.Install, nil)
+	if err != nil {
+		return err
+	}
+	tgtHost, err := in.Target.Machine.For(ctx, in.Target.Module.Spec(), in.Target.Install, nil)
+	if err != nil {
+		return err
+	}
+	gOpts := agent.GraphOptions{IncludeChildren: p.Options.IncludeChildren(), IncludeForks: false, OnlyChildren: p.Options.OnlyChildren}
+	srcGS, err := srcGD.DiscoverGraph(ctx, srcHost, in.Source.Install, in.Session, gOpts)
+	if err != nil {
+		return err
+	}
+	tgtGS, err := tgtGD.DiscoverGraph(ctx, tgtHost, in.Target.Install, *p.SyncTo, gOpts)
+	if err != nil {
+		return err
+	}
+	if len(srcGS.Nodes) <= 1 && srcTree == nil && tgtTree == nil {
+		return nil
+	}
+
+	rootM := p.manifest
+	treeID := rootM.TreeID
+	if treeID == "" && srcTree != nil && srcTree.RootFamily == rootM.Family {
+		treeID = srcTree.TreeID
+	}
+	if treeID == "" && tgtTree != nil && tgtTree.RootFamily == rootM.Family {
+		treeID = tgtTree.TreeID
+	}
+	if treeID == "" {
+		treeID = lineage.TreeIDForFamily(rootM.Family)
+	}
+	tm := lineage.NewTree(treeID, rootM.Family)
+	if srcTree != nil && srcTree.TreeID == treeID && srcTree.RootFamily == rootM.Family {
+		_ = tm.Merge(srcTree)
+	}
+	if tgtTree != nil && tgtTree.TreeID == treeID && tgtTree.RootFamily == rootM.Family {
+		_ = tm.Merge(tgtTree)
+	}
+	now := j.Time.UTC()
+	tm.UpdatedAt = now
+	tm.UpsertNode(lineage.TreeNode{NodeFamily: rootM.Family, Title: p.Title})
+	matches := matchGraphChildren(srcGS.Nodes, tgtGS.Nodes, nil)
+	for i, sn := range srcGS.Nodes {
+		if i == 0 || sn.Edge == ir.EdgeFork || matches[i] < 0 {
+			continue
+		}
+		tn := tgtGS.Nodes[matches[i]]
+		srcSum := fillGraphNodeSummary(sn, in.Source.Module, in.Source.Install, in.Session.CWD)
+		tgtSum := fillGraphNodeSummary(tn, in.Target.Module, in.Target.Install, p.Target.CWD)
+		srcM, _ := lineage.Read(srcFS, srcSum.Path, p.Options.Limits)
+		tgtM, _ := lineage.Read(tgtFS, tgtSum.Path, p.Options.Limits)
+		var cm *lineage.Manifest
+		switch {
+		case srcM != nil && tgtM != nil && srcM.Family == tgtM.Family:
+			cm = srcM.Clone()
+			if err := cm.Merge(tgtM); err != nil {
+				continue
+			}
+		case srcM != nil:
+			cm = srcM.Clone()
+		case tgtM != nil:
+			cm = tgtM.Clone()
+		}
+		if cm == nil {
+			continue
+		}
+		cm.TreeID = treeID
+		if cm.Validate() == nil {
+			_ = writeNativeReceipt(ctx, j, tgtFS, in.Target, p.Target.Location, tgtSum.Path, tgtSum.Key, cm.ForBranch(cm.Branch).Encode())
+			if srcFS != nil && srcSum.Path != "" && !(p.Source.Location == p.Target.Location && srcSum.Path == tgtSum.Path) {
+				_ = j.WriteReceipt(srcFS, p.Source.Location, lineage.PathFor(srcSum.Path), cm.ForBranch(cm.Branch).Encode(), false)
+			}
+		}
+	}
+	if err := tm.Validate(); err != nil {
+		return err
+	}
+	_ = j.WriteFile(tgtFS, p.Target.Location, lineage.TreePathFor(p.SyncTo.Path), tm.Encode(), 0o600)
+	if srcFS != nil && in.Session.Path != "" && !(p.Source.Location == p.Target.Location && in.Session.Path == p.SyncTo.Path) {
+		_ = j.WriteFile(srcFS, p.Source.Location, lineage.TreePathFor(in.Session.Path), tm.Encode(), 0o600)
+	}
+	return nil
+}
+
+func forkOperationID(base, forkID string, idx int) string {
+	if base == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(base + "\x00" + forkID))
+	cand := fmt.Sprintf("%s-f%d-%x", base, idx, sum[:4])
+	if len(cand) <= 100 && validOperation.MatchString(cand) {
+		return cand
+	}
+	return fmt.Sprintf("fork-%d-%x", idx, sum[:16])
+}
+
+func targetIDFromFiles(mp agent.MovePlan, srcID, targetRoot agent.SessionID) agent.SessionID {
+	suffix := "/" + string(srcID) + ".jsonl"
+	for _, f := range mp.Files {
+		if strings.HasSuffix(f.From.Rel, suffix) {
+			name := strings.TrimSuffix(path.Base(f.ToRel), ".jsonl")
+			if name != "" {
+				return agent.SessionID(name)
+			}
+		}
+	}
+	return srcID
+}
+
+func planNativeGraph(ctx context.Context, p *Plan, in Input, opt Options, srcHost agent.Host) error {
+	src, tgt := in.Source, in.Target
+	if src.Module.Spec().ID != tgt.Module.Spec().ID {
+		return nil
+	}
+	gd, ok := src.Module.(agent.GraphDiscoverer)
+	if !ok || (!opt.IncludeChildren() && !opt.WithForks) {
+		return nil
+	}
+	gs, err := gd.DiscoverGraph(ctx, srcHost, src.Install, in.Session, agent.GraphOptions{
+		IncludeChildren: opt.IncludeChildren(),
+		IncludeForks:    opt.WithForks,
+		OnlyChildren:    opt.OnlyChildren,
+	})
+	if err != nil || (len(gs.Nodes) <= 1 && len(gs.NotePaths) == 0) {
+		return nil
+	}
+	action := "move"
+	if p.NoWork {
+		action = graphActionSame
+	} else if len(p.SetAside) > 0 {
+		action = "update"
+	}
+	gp := &GraphPlan{
+		RootID:  in.Session.Key.Session,
+		summary: gs,
+	}
+	depths := make(map[agent.SessionID]int, len(gs.Nodes))
+	for _, gn := range gs.Nodes {
+		depths[gn.Key.Session] = gn.Depth
+	}
+	hasForks := false
+	for i, gn := range gs.Nodes {
+		if i > 0 && gn.Edge == ir.EdgeFork {
+			hasForks = true
+			continue
+		}
+		np := GraphNodePlan{
+			SourceID:       gn.Key.Session,
+			ParentSourceID: gn.ParentID,
+			DesktopID:      gn.DesktopID,
+			Edge:           gn.Edge,
+			Depth:          depths[gn.Key.Session],
+			Name:           gn.Name,
+			Title:          gn.Title,
+			Role:           gn.Role,
+			TypeName:       gn.TypeName,
+			SourceCWD:      gn.Workspace.CWD,
+			TargetCWD:      p.Target.CWD,
+			GitBranch:      gn.Workspace.GitBranch,
+			AddedDirs:      gn.Workspace.AddedDirs,
+			Status:         gn.Status,
+			Live:           gn.Live.State == agent.Live,
+			Action:         action,
+		}
+		if i == 0 {
+			np.TargetID = p.Placement.Key.Session
+		} else {
+			if gn.ParentID != "" {
+				np.ParentTargetID = targetIDFromFiles(p.Files, gn.ParentID, p.Placement.Key.Session)
+			}
+			if gn.Live.State == agent.Live && !opt.Fork {
+				if opt.SkipLive {
+					if agent.InstallsViaVendor(src.Module) {
+						appendUniqueWarning(p, fmt.Sprintf("bundled live sub-session %q (%s) moves as a snapshot with the root conversation under --skip-live", nonEmpty(gn.Title, string(gn.Key.Session)), gn.Key.Session))
+					} else {
+						np.Skipped = true
+						np.SkipReason = "live (--skip-live)"
+						np.Action = graphActionSkip
+						appendUniqueWarning(p, fmt.Sprintf("skipping live sub-session %q (%s) per --skip-live", nonEmpty(gn.Title, string(gn.Key.Session)), gn.Key.Session))
+					}
+				} else {
+					p.Blockers = append(p.Blockers, fmt.Sprintf("sub-session %q (%s) is open on %s; close it, pass --skip-live, or pass --fork", nonEmpty(gn.Title, string(gn.Key.Session)), gn.Key.Session, src.Machine.Name))
+				}
+			}
+			if !np.Skipped {
+				np.TargetID = targetIDFromFiles(p.Files, gn.Key.Session, p.Placement.Key.Session)
+			}
+		}
+		gp.Nodes = append(gp.Nodes, np)
+	}
+
+	// Map shared notes to target paths if placed natively.
+	for _, f := range p.Files.Files {
+		if strings.Contains(f.ToRel, "/notes/") {
+			gp.SharedNotes = append(gp.SharedNotes, tgt.Machine.Path().Join(tgt.Install.Root(f.ToRoot), fromSlash(tgt.Machine.Path(), f.ToRel)))
+		}
+	}
+
+	if hasForks && opt.WithForks {
+		var tgtCopies []Copy
+		if tgtHost, herr := tgt.Machine.For(ctx, tgt.Module.Spec(), tgt.Install, nil); herr == nil {
+			if listing, lerr := tgt.Module.List(ctx, tgtHost, tgt.Install); lerr == nil {
+				tgtFS, _ := tgt.Machine.FS(ctx)
+				for _, ts := range listing.Sessions {
+					var lin *lineage.Manifest
+					if tgtFS != nil && ts.Path != "" {
+						lin, _ = lineage.Read(tgtFS, ts.Path, opt.Limits)
+					}
+					tgtCopies = append(tgtCopies, Copy{Summary: ts, Lineage: lin})
+				}
+			}
+		}
+		srcFS, _ := src.Machine.FS(ctx)
+		forkIdx := 0
+		for _, gn := range gs.Nodes {
+			if gn.Edge != ir.EdgeFork {
+				continue
+			}
+			if gn.Live.State == agent.Live && !opt.Fork && opt.SkipLive {
+				appendUniqueWarning(p, fmt.Sprintf("skipping live branch %q (%s) per --skip-live", nonEmpty(gn.Title, string(gn.Key.Session)), gn.Key.Session))
+				gp.Nodes = append(gp.Nodes, GraphNodePlan{
+					SourceID:       gn.Key.Session,
+					ParentSourceID: gn.ParentID,
+					ParentTargetID: p.Placement.Key.Session,
+					DesktopID:      gn.DesktopID,
+					Edge:           ir.EdgeFork,
+					Depth:          1,
+					Name:           gn.Name,
+					Title:          nonEmpty(gn.Title, string(gn.Key.Session)),
+					Role:           gn.Role,
+					TypeName:       gn.TypeName,
+					SourceCWD:      nonEmpty(gn.Workspace.CWD, in.Session.CWD),
+					TargetCWD:      p.Target.CWD,
+					GitBranch:      gn.Workspace.GitBranch,
+					AddedDirs:      gn.Workspace.AddedDirs,
+					Status:         gn.Status,
+					Live:           true,
+					Skipped:        true,
+					SkipReason:     "live (--skip-live)",
+					Action:         graphActionSkip,
+				})
+				continue
+			}
+			forkIdx++
+			fin := in
+			fin.Session = gn.Summary
+			if fin.Session.Key.Agent == "" {
+				fin.Session.Key.Agent = src.Module.Spec().ID
+			}
+			if fin.Session.Key.Profile == "" {
+				fin.Session.Key.Profile = src.Install.ProfileID()
+			}
+			if fin.Session.CWD == "" {
+				fin.Session.CWD = nonEmpty(gn.Workspace.CWD, in.Session.CWD)
+			}
+			if fin.Session.Title == "" {
+				fin.Session.Title = nonEmpty(gn.Title, gn.Name)
+			}
+			fin.Live = gn.Live
+			fin.Lineage = nil
+			if srcFS != nil && fin.Session.Path != "" {
+				fin.Lineage, _ = lineage.Read(srcFS, fin.Session.Path, opt.Limits)
+			}
+			fin.Copies = tgtCopies
+			if fin.Session.CWD != "" && fin.Session.CWD != in.Session.CWD {
+				if sts, gerr := src.Machine.GitProbe(ctx, []string{fin.Session.CWD}, in.Worktrees); gerr == nil && len(sts) > 0 {
+					fin.Git = &sts[0]
+					fin.GitErr = sts[0].Error
+				} else {
+					fin.Git = nil
+				}
+			}
+			fopt := opt
+			fopt.WithForks = false
+			fopt.OnlyChildren = nil
+			fopt.TargetSession = ""
+			if src.Machine.Name == tgt.Machine.Name && fin.Session.CWD != "" &&
+				(opt.TargetDir == "" || realIntended(opt.TargetDir) == realIntended(in.Session.CWD)) {
+				fopt.TargetDir = fin.Session.CWD
+			}
+			fopt.OperationID = forkOperationID(p.OperationID, string(gn.Key.Session), forkIdx)
+			fp, ferr := Build(ctx, fin, fopt)
+			if ferr != nil {
+				return ferr
+			}
+			p.nativeForks = append(p.nativeForks, fp)
+			p.nativeForkInputs = append(p.nativeForkInputs, fin)
+			for _, b := range fp.Blockers {
+				if !slices.Contains(p.Blockers, b) {
+					p.Blockers = append(p.Blockers, b)
+				}
+			}
+			for _, w := range fp.Warnings {
+				appendUniqueWarning(p, w)
+			}
+			p.Bytes += fp.Bytes
+			fAction := "move"
+			if fp.NoWork {
+				fAction = graphActionSame
+			} else if len(fp.SetAside) > 0 {
+				fAction = "update"
+			}
+			gp.Nodes = append(gp.Nodes, GraphNodePlan{
+				SourceID:       gn.Key.Session,
+				TargetID:       fp.Placement.Key.Session,
+				ParentSourceID: gn.ParentID,
+				ParentTargetID: p.Placement.Key.Session,
+				DesktopID:      gn.DesktopID,
+				Edge:           ir.EdgeFork,
+				Depth:          1,
+				Name:           gn.Name,
+				Title:          nonEmpty(gn.Title, string(gn.Key.Session)),
+				Role:           gn.Role,
+				TypeName:       gn.TypeName,
+				SourceCWD:      fin.Session.CWD,
+				TargetCWD:      fp.Target.CWD,
+				GitBranch:      gn.Workspace.GitBranch,
+				AddedDirs:      gn.Workspace.AddedDirs,
+				Status:         gn.Status,
+				Live:           gn.Live.State == agent.Live,
+				Action:         fAction,
+			})
+		}
+	}
+
+	if p.NoWork {
+		for _, fp := range p.nativeForks {
+			if !fp.NoWork {
+				p.NoWork = false
+				break
+			}
+		}
+	}
+	p.Graph = gp
+	return nil
+}
+
+func applyNativeForks(ctx context.Context, p *Plan, in Input, env Env, j *journal.Journal, tgtHost agent.Host, res *Result, step func(string)) error {
+	if p.Graph != nil && len(p.nativeForks) == 0 {
+		populateNativeGraphResult(p, in, "", res)
+		return nil
+	}
+	if len(p.nativeForks) == 0 {
+		return nil
+	}
+	forkMainDsts := make([]string, len(p.nativeForks))
+	forkSrcLines := make([]string, len(p.nativeForks))
+	forkTgtLines := make([]string, len(p.nativeForks))
+	forkManifests := make([]*lineage.Manifest, len(p.nativeForks))
+	for i, fp := range p.nativeForks {
+		fin := p.nativeForkInputs[i]
+		j.AddKey(fp.Placement.Key)
+		if err := applyRepo(ctx, fp, fin, env, j, res, step); err != nil {
+			return err
+		}
+		if fp.NoWork && fp.SyncTo != nil {
+			if err := recordSync(ctx, fp, fin, j, res); err != nil {
+				return err
+			}
+			forkMainDsts[i] = fp.SyncTo.Path
+			forkSrcLines[i] = fp.sourceLine
+			forkTgtLines[i] = fp.targetLine
+			forkManifests[i] = fp.manifest
+			continue
+		}
+		fres := &Result{}
+		forkDst, forkSrcHead, forkTgtHead, err := install(ctx, fp, fin, env, j, fres, step)
+		if err != nil {
+			return err
+		}
+		res.Files += fres.Files
+		res.Bytes += fres.Bytes
+		res.Secrets.Merge(fres.Secrets)
+		res.SetAside = append(res.SetAside, fres.SetAside...)
+		if err := vendorInstall(ctx, fin.Target, tgtHost, j, fp.Placement); err != nil {
+			return err
+		}
+		if err := recordLineage(ctx, fp, fin, j, forkDst, forkSrcHead, forkTgtHead, res); err != nil {
+			return err
+		}
+		if pi, ok := fin.Target.Module.(agent.PostInstaller); ok && !agent.InstallsViaVendor(fin.Target.Module) {
+			if err := pi.AfterInstall(ctx, tgtHost, fin.Target.Install, fp.Placement.Key, fp.Placement); err != nil {
+				res.Warnings = append(res.Warnings, "after installing fork: "+err.Error())
+			}
+		}
+		forkMainDsts[i] = forkDst
+		forkSrcLines[i] = fp.sourceLine
+		forkTgtLines[i] = fp.targetLine
+		forkManifests[i] = fp.manifest
+	}
+	rootDst := ""
+	if p.SyncTo != nil {
+		rootDst = p.SyncTo.Path
+	} else {
+		for _, f := range p.Files.Files {
+			if f.From.Role == agent.RoleMain {
+				rootDst = in.Target.Machine.Path().Join(in.Target.Install.Root(f.ToRoot), fromSlash(in.Target.Machine.Path(), f.ToRel))
+				break
+			}
+		}
+	}
+	if err := recordNativeGraphForks(ctx, p, in, j, rootDst, p.manifest, forkMainDsts, forkSrcLines, forkTgtLines, forkManifests, res); err != nil {
+		return fmt.Errorf("recording fork tree lineage: %w", err)
+	}
+	populateNativeGraphResult(p, in, rootDst, res)
+	return nil
+}
+
+func recordNativeGraphForks(
+	ctx context.Context,
+	p *Plan,
+	in Input,
+	j *journal.Journal,
+	mainDst string,
+	rootM *lineage.Manifest,
+	forkDsts, forkSrcLines, forkTgtLines []string,
+	forkManifests []*lineage.Manifest,
+	res *Result,
+) error {
+	if rootM == nil || len(p.nativeForks) == 0 {
+		return nil
+	}
+	srcFS, _ := in.Source.Machine.FS(ctx)
+	tgtFS, err := in.Target.Machine.FS(ctx)
+	if err != nil {
+		tgtFS = host.LocalFS()
+	}
+	srcTree, _ := lineage.ReadTree(srcFS, in.Session.Path, p.Options.Limits)
+	tgtTree, _ := lineage.ReadTree(tgtFS, mainDst, p.Options.Limits)
+	treeID := rootM.TreeID
+	if treeID == "" && srcTree != nil && srcTree.RootFamily == rootM.Family {
+		treeID = srcTree.TreeID
+	}
+	if treeID == "" && tgtTree != nil && tgtTree.RootFamily == rootM.Family {
+		treeID = tgtTree.TreeID
+	}
+	if treeID == "" {
+		treeID = lineage.TreeIDForFamily(rootM.Family)
+	}
+	tm := lineage.NewTree(treeID, rootM.Family)
+	if srcTree != nil && srcTree.TreeID == treeID && srcTree.RootFamily == rootM.Family {
+		_ = tm.Merge(srcTree)
+	}
+	if tgtTree != nil && tgtTree.TreeID == treeID && tgtTree.RootFamily == rootM.Family {
+		_ = tm.Merge(tgtTree)
+	}
+	now := j.Time.UTC()
+	tm.UpdatedAt = now
+	tm.UpsertNode(lineage.TreeNode{NodeFamily: rootM.Family, Title: nonEmpty(p.Placement.Title, p.Title)})
+	if in.Session.Key.Session != "" && in.Session.Path != "" {
+		tm.UpsertReplica(rootM.Family, lineage.TreeReplica{Endpoint: p.Source.ID, Binding: in.Source.Install.BindingID(), Key: in.Session.Key, Path: in.Session.Path, CWD: in.Session.CWD, Line: p.sourceLine, UpdatedAt: now})
+	}
+	if p.Placement.Key.Session != "" && mainDst != "" {
+		tm.UpsertReplica(rootM.Family, lineage.TreeReplica{Endpoint: p.Target.ID, Binding: in.Target.Install.BindingID(), Key: p.Placement.Key, Path: mainDst, CWD: p.Target.CWD, Line: p.targetLine, UpdatedAt: now})
+	}
+	for i, fp := range p.nativeForks {
+		fin := p.nativeForkInputs[i]
+		fm := forkManifests[i]
+		if fm == nil {
+			continue
+		}
+		tm.UpsertNode(lineage.TreeNode{
+			NodeFamily:   fm.Family,
+			ParentFamily: rootM.Family,
+			Edge:         ir.EdgeFork,
+			Title:        fp.Title,
+		})
+		if fin.Session.Key.Session != "" && fin.Session.Path != "" {
+			tm.UpsertReplica(fm.Family, lineage.TreeReplica{
+				Endpoint:  p.Source.ID,
+				Binding:   fin.Source.Install.BindingID(),
+				Key:       fin.Session.Key,
+				Path:      fin.Session.Path,
+				CWD:       fin.Session.CWD,
+				Line:      forkSrcLines[i],
+				UpdatedAt: now,
+			})
+		}
+		if fp.Placement.Key.Session != "" && forkDsts[i] != "" {
+			tm.UpsertReplica(fm.Family, lineage.TreeReplica{
+				Endpoint:  p.Target.ID,
+				Binding:   fin.Target.Install.BindingID(),
+				Key:       fp.Placement.Key,
+				Path:      forkDsts[i],
+				CWD:       fp.Target.CWD,
+				Line:      forkTgtLines[i],
+				UpdatedAt: now,
+			})
+		}
+	}
+	if err := tm.Validate(); err != nil {
+		return err
+	}
+	encoded := tm.Encode()
+	if mainDst != "" {
+		if err := j.WriteFile(tgtFS, p.Target.Location, lineage.TreePathFor(mainDst), encoded, 0o600); err != nil {
+			return err
+		}
+	}
+	if srcFS != nil && in.Session.Path != "" && (lineage.TreePathFor(in.Session.Path) != lineage.TreePathFor(mainDst) || p.Source.Location != p.Target.Location) {
+		if err := j.WriteFile(srcFS, p.Source.Location, lineage.TreePathFor(in.Session.Path), encoded, 0o600); err != nil {
+			res.Warnings = append(res.Warnings, "source tree manifest acknowledgement pending: "+err.Error())
+		}
+	}
+	return nil
+}
+
+func populateNativeGraphResult(p *Plan, in Input, mainDst string, res *Result) {
+	if p.Graph == nil {
+		return
+	}
+	if mainDst == "" && p.SyncTo != nil {
+		mainDst = p.SyncTo.Path
+	}
+	gr := &GraphResult{
+		NotePaths: slices.Clone(p.Graph.SharedNotes),
+	}
+	for _, np := range p.Graph.Nodes {
+		if np.Skipped {
+			continue
+		}
+		pathOut := ""
+		if np.SourceID == p.Graph.RootID {
+			pathOut = mainDst
+		}
+		gr.Nodes = append(gr.Nodes, GraphNodeResult{
+			SourceID: np.SourceID,
+			TargetID: np.TargetID,
+			Edge:     np.Edge,
+			Title:    np.Title,
+			CWD:      np.TargetCWD,
+			Action:   np.Action,
+			Path:     pathOut,
+		})
+	}
+	res.Graph = gr
 }

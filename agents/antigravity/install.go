@@ -29,7 +29,6 @@ import (
 // and task details) taken again from the rewritten step. Other text files are rewritten
 // as text (JSON lines as JSON); binary files are copied as they are.
 func (m *Module) RewriteFile(ctx context.Context, h agent.Host, in agent.Install, f agent.PlacedFile, data []byte, p agent.Placement, rw agent.TextRewriter) ([]byte, error) {
-	maps := pathMappings(p.Mappings)
 	ren := renames(p, f)
 	switch {
 	case strings.HasPrefix(f.ToRel, "hopsesh/"+string(id)+"/sessions/"):
@@ -37,20 +36,32 @@ func (m *Module) RewriteFile(ctx context.Context, h agent.Host, in agent.Install
 		if err != nil {
 			return nil, err
 		}
+		if c.Header.Root == "" && c.Header.Store != "" {
+			m.recordStore(p.Key.Session, c.Header.Store)
+		}
+		fromStore := c.Header.Store
+		toStore := targetStoreName(p, fromStore)
+		maps := rewriteMaps(in, p, fromStore, toStore)
 		for _, cid := range append([]string{c.Header.ID, c.Header.Root, c.Header.Parent}, c.Header.Children...) {
 			addRename(ren, p, cid)
 		}
 		if len(ren) > 0 {
-			m.learnTrajectories(p, append(slices.Clone(c.Header.Trajectories), trajectoryIDs(c.Rows)...))
+			knownIDs := append(slices.Clone(c.Header.Trajectories), trajectoryIDs(c.Rows)...)
+			if c.Header.Root == "" {
+				knownIDs = append(knownIDs, c.Header.Children...)
+			}
+			m.learnTrajectories(p, knownIDs)
 		}
 		if err := m.addTrajectories(ren, p); err != nil {
 			return nil, err
 		}
-		if err := rewriteConv(ctx, h, in, &c, maps, ren, rw); err != nil {
+		if err := rewriteConv(ctx, h, in, &c, fromStore, toStore, maps, ren, rw); err != nil {
 			return nil, fmt.Errorf("%s: %w", f.From.Rel, err)
 		}
 		return c.encode()
 	}
+	fromStore, toStore := m.fileStores(f, p)
+	maps := rewriteMaps(in, p, fromStore, toStore)
 	if err := m.addTrajectories(ren, p); err != nil {
 		return nil, err
 	}
@@ -85,6 +96,84 @@ func (m *Module) RewriteFile(ctx context.Context, h agent.Host, in agent.Install
 	return []byte(rw.Secrets(idText(rw.Text(s, maps), ren))), nil
 }
 
+func (m *Module) recordStore(sid agent.SessionID, storeName string) {
+	if sid == "" || storeName == "" {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.stores == nil {
+		m.stores = map[agent.SessionID]string{}
+	}
+	m.stores[sid] = storeName
+}
+
+func (m *Module) sourceStore(sid agent.SessionID) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.stores[sid]
+}
+
+func targetStoreName(p agent.Placement, fromStore string) string {
+	if slicesHasStore(p.TargetStore) {
+		return p.TargetStore
+	}
+	return fromStore
+}
+
+func storeOfRel(rel string) string {
+	parts := strings.SplitN(rel, "/", 3)
+	if len(parts) == 3 && slicesHasStore(parts[0]) && (parts[1] == "annotations" || parts[1] == "brain") {
+		return parts[0]
+	}
+	return ""
+}
+
+func (m *Module) fileStores(f agent.PlacedFile, p agent.Placement) (fromStore, toStore string) {
+	fromStore = storeOfRel(f.From.Rel)
+	toStore = storeOfRel(f.ToRel)
+	if fromStore == "" {
+		fromStore = m.sourceStore(p.Key.Session)
+	}
+	if toStore == "" {
+		toStore = targetStoreName(p, fromStore)
+	}
+	return fromStore, toStore
+}
+
+func rewriteMaps(in agent.Install, p agent.Placement, fromStore, toStore string) []agent.Mapping {
+	var raw []agent.Mapping
+	if fromStore != "" && toStore != "" && fromStore != toStore {
+		tgtGemini := in.Root(rootGemini)
+		srcGemini := tgtGemini
+		for _, pm := range p.Mappings {
+			if pm.To == tgtGemini && pm.From != "" {
+				srcGemini = pm.From
+				break
+			}
+		}
+		if srcGemini != "" && tgtGemini != "" {
+			srcSep, tgtSep := "/", "/"
+			if strings.Contains(srcGemini, `\`) {
+				srcSep = `\`
+			}
+			if strings.Contains(tgtGemini, `\`) {
+				tgtSep = `\`
+			}
+			sm := agent.Mapping{
+				From: strings.TrimRight(srcGemini, `/\`) + srcSep + fromStore,
+				To:   strings.TrimRight(tgtGemini, `/\`) + tgtSep + toStore,
+			}
+			if srcSep != tgtSep {
+				sm.ToSep = tgtSep
+			}
+			raw = append(raw, sm)
+		}
+	}
+	raw = append(raw, p.Mappings...)
+	return pathMappings(raw)
+}
+
 // learnTrajectories records the new trajectory ids of a copy kept beside the original:
 // each a UUID made from the copy's id and the old one (derivedID), so a recovery makes
 // the same.
@@ -100,7 +189,7 @@ func (m *Module) learnTrajectories(p agent.Placement, old []string) {
 		m.trajectories[p.Key.Session] = t
 	}
 	for _, o := range old {
-		if len(o) >= 8 && o != string(p.SourceID) {
+		if len(o) >= 8 && o != string(p.SourceID) && o != string(p.Key.Session) {
 			t[o] = derivedID(string(p.Key.Session), o)
 		}
 	}
@@ -238,7 +327,7 @@ func pathForms(maps []agent.Mapping) (old, new []string) {
 
 // rewriteConv rewrites a conversation's rows: the paths in every message and the
 // project, and for a copy kept beside the original the ids.
-func rewriteConv(ctx context.Context, h agent.Host, in agent.Install, c *convFile, maps []agent.Mapping, ren map[string]string, rw agent.TextRewriter) error {
+func rewriteConv(ctx context.Context, h agent.Host, in agent.Install, c *convFile, fromStore, toStore string, maps []agent.Mapping, ren map[string]string, rw agent.TextRewriter) error {
 	old, new := pathForms(maps)
 	paths := pb.Rewriter{Old: old, New: new,
 		Text: func(s string) string { return rw.Text(s, maps) },
@@ -278,20 +367,30 @@ func rewriteConv(ctx context.Context, h agent.Host, in agent.Install, c *convFil
 		}
 	}
 	h2 := &c.Header
+	if toStore != "" {
+		h2.Store = toStore
+	}
 	h2.ID, h2.Root, h2.Parent = renamed(h2.ID, ren), renamed(h2.Root, ren), renamed(h2.Parent, ren)
 	for i, x := range h2.Children {
 		h2.Children[i] = renamed(x, ren)
 	}
 	for i, x := range h2.Files {
-		h2.Files[i] = renameRel(x, ren)
+		h2.Files[i] = rewriteStoreRel(renameRel(x, ren), toStore)
 	}
 	for i, x := range h2.Trajectories {
 		h2.Trajectories[i] = renamed(x, ren)
 	}
+	switchStore := toStore != "" && fromStore != "" && toStore != fromStore
+	srcCol := col("trajectory_meta", "source")
 	for _, r := range c.Rows["trajectory_meta"] {
 		for _, i := range []int{col("trajectory_meta", "trajectory_id"), col("trajectory_meta", "cascade_id")} {
 			if s, ok := r[i].(string); ok {
 				r[i] = idText(s, ren)
+			}
+		}
+		if switchStore && srcCol >= 0 && srcCol < len(r) {
+			if srcVal, ok := r[srcCol].(int64); ok && srcVal != int64(pb.TrajectorySubagent) {
+				r[srcCol] = int64(rootSourceFor(toStore))
 			}
 		}
 	}
@@ -304,7 +403,7 @@ func rewriteConv(ctx context.Context, h agent.Host, in agent.Install, c *convFil
 		if err != nil {
 			return err
 		}
-		if nb, err = projectHere(h, in, nb); err != nil {
+		if nb, err = projectHere(h, in, nb, toStore); err != nil {
 			return err
 		}
 		r[1] = nb
@@ -395,15 +494,22 @@ func renamed(s string, ren map[string]string) string {
 // target (no {gemini}/config/projects/<id>.json there), changed to the one agy gives a
 // conversation outside a project: agy may not open a conversation of a project it does
 // not know. hopsesh never writes the projects' settings.
-func projectHere(h agent.Host, in agent.Install, b []byte) ([]byte, error) {
+func projectHere(h agent.Host, in agent.Install, b []byte, toStore string) ([]byte, error) {
+	defProj := defaultProjectFor(toStore)
 	t, err := pb.ReadTrajectory(b)
-	if err != nil || t.ProjectID == "" || t.ProjectID == defaultProject {
+	if err != nil {
 		return b, err
+	}
+	if t.ProjectID == "" || t.ProjectID == defaultProject || t.ProjectID == defaultAppProject {
+		if t.ProjectID != "" && t.ProjectID != defProj {
+			return pb.SetBytes(b, 18, []byte(defProj))
+		}
+		return b, nil
 	}
 	if ok, _ := projectSetUp(h, in, t.ProjectID); ok {
 		return b, nil
 	}
-	return pb.SetBytes(b, 18, []byte(defaultProject))
+	return pb.SetBytes(b, 18, []byte(defProj))
 }
 
 // projectSetUp reports whether a project is set up in the install's gemini folder.
@@ -538,6 +644,9 @@ func (m *Module) AfterInstall(ctx context.Context, h agent.Host, in agent.Instal
 		}
 	}
 	done = true
+	if len(made) > 0 {
+		_ = mk.RemoveDB(ctx, st.summariesDB(h))
+	}
 	return nil
 }
 
@@ -675,6 +784,7 @@ func (m *Module) Delete(ctx context.Context, h agent.Host, in agent.Install, sid
 			return err
 		}
 	}
+	_ = mk.RemoveDB(ctx, st.summariesDB(h))
 	return nil
 }
 
@@ -722,6 +832,7 @@ func (m *Module) Restore(ctx context.Context, h agent.Host, in agent.Install, si
 			return "", fmt.Errorf("%w: the Antigravity conversation %s is here with other content", agent.ErrDiverged, c.Header.ID)
 		}
 	}
+	_ = mk.RemoveDB(ctx, st.summariesDB(h))
 	return fam[len(fam)-1].stamp(), nil
 }
 
