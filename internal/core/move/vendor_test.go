@@ -64,3 +64,51 @@ func TestFinishResume(t *testing.T) {
 		t.Fatalf("the app's command: %+v %v", res.Run, res.Warnings)
 	}
 }
+
+type advisorMod struct {
+	agent.Module
+	calls    int
+	warnings []string
+}
+
+func (a *advisorMod) PostTransferWarnings(context.Context, agent.Host, agent.Install, agent.SessionKey) []string {
+	a.calls++
+	return a.warnings
+}
+
+type stubHost struct{ agent.Host }
+
+func TestFinishResumePostTransferWarnings(t *testing.T) {
+	want := []string{"restart background daemon"}
+	mod := &advisorMod{warnings: want}
+	h := stubHost{}
+
+	// Normal move/continue invokes PostTransferWarnings and appends them to res.Warnings.
+	p := &Plan{Resume: agent.Command{Argv: []string{"agy", "-r", "conv-1"}}}
+	res := &Result{}
+	finishResume(context.Background(), p, Side{Module: mod}, h, res)
+	if mod.calls != 1 {
+		t.Fatalf("calls = %d, want 1", mod.calls)
+	}
+	if len(res.Warnings) != 1 || res.Warnings[0] != want[0] {
+		t.Fatalf("warnings = %v, want %v", res.Warnings, want)
+	}
+
+	// NoWork, ResumeHere, and nil host skip PostTransferWarnings.
+	for _, tc := range []struct {
+		name string
+		p    *Plan
+		host agent.Host
+	}{
+		{name: "no-work", p: &Plan{NoWork: true}, host: h},
+		{name: "resume-here", p: &Plan{ResumeHere: true}, host: h},
+		{name: "nil-host", p: &Plan{}, host: nil},
+	} {
+		before := mod.calls
+		r := &Result{}
+		finishResume(context.Background(), tc.p, Side{Module: mod}, tc.host, r)
+		if mod.calls != before || len(r.Warnings) != 0 {
+			t.Fatalf("%s: calls %d->%d warnings=%v", tc.name, before, mod.calls, r.Warnings)
+		}
+	}
+}

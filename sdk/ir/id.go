@@ -22,15 +22,16 @@ type identity struct {
 	Status ToolStatus  `json:"rs,omitempty"`
 	Exit   *int        `json:"rx,omitempty"`
 	Output string      `json:"ro,omitempty"`
-	Plan   []PlanEntry `json:"pl,omitempty"`
-	Att    string      `json:"at,omitempty"` // SHA-256 of attachment data
-	Opaque bool        `json:"op,omitempty"`
-	Parent NodeID      `json:"p,omitempty"`
+	Plan   []PlanEntry  `json:"pl,omitempty"`
+	Att    string       `json:"at,omitempty"` // SHA-256 of attachment data
+	Peer   *PeerMessage `json:"pm,omitempty"`
+	Opaque bool         `json:"op,omitempty"`
+	Parent NodeID       `json:"p,omitempty"`
 }
 
 // ComputeID returns a node's content address given its parent.
 func ComputeID(n Node, parent NodeID) NodeID {
-	id := identity{Kind: n.Kind, Actor: n.Actor, Text: n.Text, Parent: parent, Plan: n.Plan}
+	id := identity{Kind: n.Kind, Actor: n.Actor, Text: n.Text, Parent: parent, Plan: n.Plan, Peer: n.Peer}
 	if n.Tool != nil {
 		id.Tool, id.Input = n.Tool.Name, string(n.Tool.Input)
 	}

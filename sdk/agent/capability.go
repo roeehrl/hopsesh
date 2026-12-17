@@ -28,6 +28,7 @@ const (
 	CapImport        Capability = "import"         // Importer: the agent converts another agent's sessions itself
 	CapPreview       Capability = "preview"        // Previewer: the end of a conversation, for the app
 	CapRename        Capability = "rename"         // Renamer: a new title in the agent's own data
+	CapGraph         Capability = "graph"          // GraphDiscoverer: discovers and reads/writes child sub-sessions and forks
 )
 
 // LiveDetector reports which sessions are open right now.
@@ -56,6 +57,14 @@ type Sanitizer interface {
 // it).
 type PostInstaller interface {
 	AfterInstall(ctx context.Context, h Host, in Install, key SessionKey, p Placement) error
+}
+
+// PostTransferAdvisor is an optional module interface that returns non-blocking
+// target-host notices after a session has been installed or written (for example,
+// when a running background daemon indexes conversations only at startup and needs
+// a restart to show newly transferred sessions).
+type PostTransferAdvisor interface {
+	PostTransferWarnings(ctx context.Context, h Host, in Install, key SessionKey) []string
 }
 
 // Reader lifts a session into the conversation IR, from a cursor (incremental reads for
@@ -133,6 +142,7 @@ func Capabilities(m Module) []Capability {
 	_, preview := m.(Previewer)
 	_, rename := m.(Renamer)
 	_, cd := m.(DirChanger)
+	_, graph := m.(GraphDiscoverer)
 	_, clist := m.(CloudLister)
 	_, csend := m.(CloudSender)
 	_, cfetch := m.(CloudFetcher)
@@ -151,6 +161,7 @@ func Capabilities(m Module) []Capability {
 	add(preview, CapPreview)
 	add(rename, CapRename)
 	add(cd, CapChangeDir)
+	add(graph, CapGraph)
 	add(clist, CapCloudList)
 	add(csend, CapCloudSend)
 	add(cfetch, CapCloudFetch)
@@ -246,4 +257,19 @@ type AppChecker interface {
 // otherwise import a stale session ID. It is not needed for pure navigation URLs.
 type AppFocusVerifier interface {
 	VerifyAppFocus(context.Context, Host, Install, SessionKey) error
+}
+
+// StoreOption describes one selectable conversation store of an agent.
+type StoreOption struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Note string `json:"note,omitempty"`
+}
+
+// StoreSelector is an optional module interface for agents that maintain multiple
+// isolated conversation stores under one module (such as agy CLI vs Antigravity app).
+type StoreSelector interface {
+	SessionStoreOf(s Summary) string
+	TargetStoreFor(in Install, app bool, targetStore string) string
+	StoreOptions(in Install) []StoreOption
 }

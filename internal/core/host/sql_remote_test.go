@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -341,11 +342,23 @@ func openWAL(t *testing.T, db string) func() {
 // macOS's own sqlite3 shell cannot open a WAL database no program has open (no -shm file)
 // read only, where python3's SQLite can: the read is tried again with python3, and without
 // python3 it is still unsupported (the module's own fallback).
+type closedWALFS struct {
+	localFS
+	realDB string
+}
+
+func (f closedWALFS) Stat(p string) (fs.FileInfo, error) {
+	if p == "/conv.db" {
+		return f.localFS.Stat(f.realDB)
+	}
+	return nil, fs.ErrNotExist
+}
+
 func TestRemoteSQLClosedWALRetriesWithPython(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
-	db := filepath.Join(dir, "conv.db")
-	if err := os.WriteFile(db, []byte("SQLite format 3\x00"), 0o600); err != nil {
+	realDB := filepath.Join(dir, "conv.db")
+	if err := os.WriteFile(realDB, []byte("SQLite format 3\x00"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	reply := func(argv []string) agent.Result {
@@ -363,9 +376,9 @@ func TestRemoteSQLClosedWALRetriesWithPython(t *testing.T) {
 		{"sqlite3 3.54.0 2026-04-09 x\nsqlite3-blobs yes\n", 0, false},
 	} {
 		f := &fakeTools{probe: c.probe, reply: reply}
-		m := &Machine{Name: "mac", Facts: Facts{OS: "darwin", Home: "/home/u"}, sqlExec: f, fs: localFS{}}
+		m := &Machine{Name: "mac", Facts: Facts{OS: "darwin", Home: "/home/u"}, sqlExec: f, fs: closedWALFS{realDB: realDB}}
 		r := m.SQL().(agent.SQLTableLimiter).Only([]string{"conv"}, nil)
-		got, err := r.Query(ctx, db, "SELECT id FROM conv")
+		got, err := r.Query(ctx, "/conv.db", "SELECT id FROM conv")
 		if c.ok && (err != nil || got.Rows[0].String("id") != "c1") || !c.ok && !errors.Is(err, agent.ErrUnsupported) {
 			t.Fatalf("%q: %+v %v", c.probe, got, err)
 		}

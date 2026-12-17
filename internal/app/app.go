@@ -66,6 +66,9 @@ func New(cfg config.Config, reg *registry.Registry, stateDir string, log *audit.
 
 // Modules returns the enabled modules.
 func (a *App) Modules() []agent.Module {
+	if a.Reg == nil {
+		return nil
+	}
 	var out []agent.Module
 	for _, m := range a.Reg.All() {
 		if a.Cfg.AgentEnabled(string(m.Spec().ID)) {

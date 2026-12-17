@@ -44,12 +44,12 @@ func operationIntent(p *Plan) string {
 	opt := p.Options
 	opt.OperationID = ""
 	body, _ := json.Marshal(struct {
-		Source                                        agent.SessionKey
-		Head                                          ir.NodeID
-		Target, Endpoint, CWD, SourceEndpoint, Branch string
-		TargetProfile, SourceBinding, TargetBinding   string
-		Options                                       Options
-	}{p.Key, p.sourceState.Head, string(p.Placement.Key.Agent), p.Target.ID, p.Target.CWD, p.Source.ID, p.sourceLine, p.Target.Profile, p.Source.Binding, p.Target.Binding, opt})
+		Source                                                   agent.SessionKey
+		Head                                                     ir.NodeID
+		Target, Endpoint, CWD, SourceEndpoint, Branch            string
+		TargetProfile, TargetStore, SourceBinding, TargetBinding string
+		Options                                                  Options
+	}{p.Key, p.sourceState.Head, string(p.Placement.Key.Agent), p.Target.ID, p.Target.CWD, p.Source.ID, p.sourceLine, p.Target.Profile, p.Placement.TargetStore, p.Source.Binding, p.Target.Binding, opt})
 	sum := sha256.Sum256(body)
 	return hex.EncodeToString(sum[:])
 }
@@ -178,6 +178,11 @@ func Apply(ctx context.Context, p *Plan, in Input, env Env) (result *Result, fai
 	}
 	intent := operationIntent(p)
 	r, err := operationLoad(env, p.OperationID)
+	if err == nil && r.Phase == "prepared" && r.Journal == "" && r.Request == nil && r.NativePath == "" {
+		// The prior attempt failed during preflight before creating a journal or writing
+		// any destination files, so it is safe to retry with this operation ID.
+		err = fs.ErrNotExist
+	}
 	if err == nil {
 		if r.Intent != intent {
 			return nil, fmt.Errorf("operation ID belongs to another transfer; use a new ID")
@@ -303,6 +308,9 @@ func Apply(ctx context.Context, p *Plan, in Input, env Env) (result *Result, fai
 	res, err := applyPlan(ctx, p, in, env)
 	latest, e := operationLoad(env, p.OperationID)
 	if e != nil {
+		if err != nil && errors.Is(e, fs.ErrNotExist) {
+			return res, err
+		}
 		return res, e
 	}
 	latest.Result = res

@@ -75,6 +75,7 @@ not for a version.
   | `plan.notes` | a plan carries `notes`: each warning and blocker with its fix and actions |
   | `machines.setup` | `machines.setup` sets hopsesh up on another machine |
   | `terminal.open` | `terminal.open` works (hopsesh serve runs) |
+  | `session-graphs` | session trees (`Session.subagents`, `session.tree`, `session.unblockTree`, and `graph` on plans and receipts) |
 
 ### catalog
 
@@ -114,6 +115,7 @@ Sessions come newest first.
 | `hop` | how this copy came here: `{operation, kind, machine, agent, at}`; `kind` is `moved`, `continued`, `fetched`, `handoff`, `returned` or `continuation` |
 | `movedTo` | set on a copy that a move left behind: the session goes on there. `plan` refuses this copy, and `terminal.open` refuses it unless asked with `anyway`. |
 | `owner` | another program running it, from its owner record: `{name, pid, stop}` |
+| `subagents` | number of discovered child sub-sessions/subagents under this root |
 | `cached` | from hopsesh's last catalog, not read just now |
 
 **Machine**
@@ -176,6 +178,10 @@ Works out a move or continuation. Nothing changes.
 | `conflict` | a copy is already there: `"replace"` it (kept for undo) or `"keep-both"` (this one comes in as a separate session). `"keep-both"` also takes a session whose own history changed since hopsesh moved it (it was rewound) as a separate conversation. |
 | `worktree` | `"create"`: work in a worktree on the session's branch; `"main"`: the main checkout as it is; `""`: a worktree only when the session ran in one |
 | `carryRules` | continuing in another agent: add the user's instructions for every project of the session's agent to the briefing |
+| `withChildren` | include child sub-sessions, subagents, and teammates when moving or continuing (`true` by default when omitted) |
+| `withForks` | include linked native and desktop user forks when transferring a session tree |
+| `skipLive` | skip currently open child sub-sessions instead of blocking the transfer |
+| `onlyChildren` | list of child sub-session or fork IDs/prefixes/names/titles to include exclusively |
 
 A client rarely sets these up front: a note's action says when one is needed (below).
 
@@ -195,6 +201,7 @@ A client rarely sets these up front: a note's action says when one is needed (be
 | `protected` | the original will be blocked from going on, so it isn't continued twice |
 | `live` | the original is open now |
 | `owner` | another program runs the original (see Owner records below) |
+| `graph` | when transferring a session tree: `{rootId, nodes, sharedNotes}` (each node has `sourceId`, `targetId`, `parentSourceId`, `edge`, `depth`, `name`, `title`, `role`, `dir`, `targetDir`, `branch`, `status`, `live`, `skipped`, `skipReason`, `action`, `addedDirs`) |
 
 Show the plan and get the user's explicit confirmation before `apply`.
 
@@ -224,6 +231,11 @@ Show the plan and get the user's explicit confirmation before `apply`.
  "actions":[{"kind":"setup","label":"Set up hopsesh on demo2","machine":"demo2"}]}
 ```
 
+When a child sub-session is currently open, the blocker offers `Skip open sub-sessions`
+(`{"kind":"plan","params":{"skipLive":true}}`) and `Keep original usable`
+(`{"kind":"plan","params":{"fork":true}}`). Live sub-sessions skipped per `--skip-live`
+also appear as warnings.
+
 `apply` of a plan with blockers fails with `blocked`; its `fix` joins the blockers' fixes.
 
 ### apply
@@ -245,6 +257,7 @@ Show the plan and get the user's explicit confirmation before `apply`.
   | `dir` | its folder there |
   | `command` | resumes it there, as the user would type it |
   | `files`, `bytes`, `cloned`, `worktree`, `pushed`, `stopped`, `warnings` | what the apply did |
+  | `graph` | when a tree was written: `{nodes, notePaths}` (each node has `sourceId`, `targetId`, `edge`, `title`, `dir`, `action`, `path`) |
 
 - **A plan is used once.** After an apply, successful or not, plan again: the next plan starts
   from what is there now, so a step that already happened isn't done twice. A failed apply's
@@ -261,6 +274,28 @@ Show the plan and get the user's explicit confirmation before `apply`.
 ### cancel
 
 `{"method":"cancel","params":{"plan":"<plan id>"}}` drops a plan without applying it.
+
+### session.tree
+
+Discovers the session tree rooted at a catalog session:
+
+```json
+{"id":6,"method":"session.tree","params":{"session":"<ref>","includeForks":false}}
+```
+
+- **Params:** `session` (`<machine>:<agent>[@profile]/<session>`), `includeForks` (optional bool).
+- **Result:** `{root: SessionKey, nodes: [TreeNode…], notePaths?: [string…]}` where each `TreeNode` has `id`, `parentId`, `edge` (`subagent`, `side-session`, `fork`, `teammate`), `depth`, `name`, `title`, `role`, `typeName`, `desktopId`, `dir`, `branch`, `addedDirs`, `status`, and `live`.
+
+### session.unblockTree
+
+Removes or restores movement blocks across a session tree on this machine:
+
+```json
+{"id":7,"method":"session.unblockTree","params":{"session":"<ref>","restore":false}}
+```
+
+- Local-machine only (`unsupported` if asked for a remote machine).
+- **Result:** `{released?: [SessionKey…], restored?: [SessionKey…]}`.
 
 ### undo
 

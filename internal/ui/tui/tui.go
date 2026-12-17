@@ -68,6 +68,7 @@ const (
 	modeError
 	modeBrought // what came back from a cloud
 	modeJourney
+	modeTree
 	modeAccounts
 	modeReturns
 	modeMachines // what hopsesh can do on each machine (m)
@@ -115,6 +116,12 @@ type model struct {
 	planGeneration uint64
 	destinations   []agent.Summary
 	journeyOffset  int
+	treeEntry        app.Entry
+	treeSummary      *agent.GraphSummary
+	treeLoading      bool
+	treeErr          error
+	treeOffset       int
+	treeIncludeForks bool
 	planning       bool // a new plan is being worked out; the one shown is out of date
 	input          move.Input
 	sel            row
@@ -466,6 +473,14 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.brought, m.notice, m.mode = nil, "", modeLoading
 		return m, m.Init()
+	case treeDone:
+		m.treeLoading = false
+		m.treeErr = msg.err
+		if msg.err == nil {
+			gs := msg.summary
+			m.treeSummary = &gs
+		}
+		return m, nil
 	case planDone:
 		m.planOffset = 0
 		if msg.inv != nil {
@@ -577,6 +592,8 @@ func (m *model) key(k string) (tea.Model, tea.Cmd) {
 	switch m.mode {
 	case modeReturns:
 		return m.returnKeys(k)
+	case modeTree:
+		return m.treeKeys(k)
 	case modeJourney:
 		switch k {
 		case "q", "esc", "h":
@@ -605,8 +622,18 @@ func (m *model) key(k string) (tea.Model, tea.Cmd) {
 				id := e.Machine + "\x00" + e.Session.Key.String()
 				switch {
 				case ro.Word == "Unblocked":
-					if err := m.deps.App.RestoreBlock(e.Session.Key); err != nil {
+					var err error
+					var count int
+					if e.Session.Subagents > 0 {
+						keys, rerr := m.deps.App.RestoreTreeBlock(context.Background(), m.inv, e)
+						err, count = rerr, len(keys)
+					} else {
+						err = m.deps.App.RestoreBlock(e.Session.Key)
+					}
+					if err != nil {
 						m.guardNote = "could not block again: " + err.Error()
+					} else if count > 0 {
+						m.guardNote = fmt.Sprintf("Blocked %d session(s) in tree until you move it back.", count)
 					} else {
 						m.guardNote = "Blocked again until you move it back."
 					}
@@ -615,8 +642,18 @@ func (m *model) key(k string) (tea.Model, tea.Cmd) {
 					m.unblockArmed = id
 				default:
 					m.unblockArmed = ""
-					if err := m.deps.App.ReleaseOriginal(e.Session.Key, e.Departure.Operation); err != nil {
+					var err error
+					var count int
+					if e.Session.Subagents > 0 {
+						keys, rerr := m.deps.App.ReleaseTree(context.Background(), m.inv, e)
+						err, count = rerr, len(keys)
+					} else {
+						err = m.deps.App.ReleaseOriginal(e.Session.Key, e.Departure.Operation)
+					}
+					if err != nil {
 						m.guardNote = "could not remove the block: " + err.Error()
+					} else if count > 0 {
+						m.guardNote = fmt.Sprintf("Removed block across %d session(s) in tree. Continuing here makes copies diverge; U blocks again.", count)
 					} else {
 						m.guardNote = "Block removed. Continuing here makes the copies diverge; U blocks it again."
 					}
@@ -649,6 +686,12 @@ func (m *model) key(k string) (tea.Model, tea.Cmd) {
 				m.accts = accountView{choosing: true}
 				m.opts = m.deps.App.DefaultOptions()
 				return m, m.loadAccounts()
+			}
+		case "t":
+			if m.cursor < len(m.rows) && m.rows[m.cursor].item != nil && m.rows[m.cursor].item.Entry.Cloud == nil {
+				m.sel = m.rows[m.cursor]
+				m.openTree(m.rows[m.cursor].item.Entry)
+				return m, m.discoverTreeCmd()
 			}
 		case "h":
 			if m.cursor < len(m.rows) && m.rows[m.cursor].item != nil && m.rows[m.cursor].item.Entry.Lineage != nil {
@@ -712,6 +755,7 @@ func (m *model) key(k string) (tea.Model, tea.Cmd) {
 			}
 			if m.cursor < len(m.rows) && m.rows[m.cursor].item != nil {
 				m.returnTo = nil
+				m.resetPlanTreeOpts()
 				m.opts.Bounded = false
 				m.sel, m.target, m.picked, m.ho = m.rows[m.cursor], "", nil, handoff{}
 				m.opts.TargetSession, m.destinations = "", nil
@@ -728,6 +772,7 @@ func (m *model) key(k string) (tea.Model, tea.Cmd) {
 				m.sel, m.target, m.picked, m.ho = m.rows[m.cursor], "", nil, handoff{}
 				m.returnTo = nil
 				m.opts = m.deps.App.DefaultOptions()
+				m.resetPlanTreeOpts()
 				m.opts.Bounded = true
 				if e.Machine == app.LocalName() && e.Profile != nil {
 					m.opts.TargetProfile = e.Profile.ID
@@ -737,6 +782,7 @@ func (m *model) key(k string) (tea.Model, tea.Cmd) {
 		case "i":
 			if m.cursor < len(m.rows) && m.rows[m.cursor].item != nil {
 				m.returnTo = nil
+				m.resetPlanTreeOpts()
 				m.opts.Bounded = false
 				m.sel, m.target, m.picked, m.ho = m.rows[m.cursor], "", nil, handoff{}
 				m.opts.TargetSession, m.destinations = "", nil
@@ -863,6 +909,22 @@ func (m *model) key(k string) (tea.Model, tea.Cmd) {
 			}
 			m.opts.Conflict = move.ConflictKeepBoth
 			return m, m.planCmd()
+		case "C":
+			if !m.planning && m.hasPlanGraphControls() {
+				next := !m.opts.IncludeChildren()
+				m.opts.WithChildren = &next
+				return m, m.planCmd()
+			}
+		case "F":
+			if !m.planning && m.hasPlanGraphControls() {
+				m.opts.WithForks = !m.opts.WithForks
+				return m, m.planCmd()
+			}
+		case "L":
+			if !m.planning && m.hasPlanGraphControls() {
+				m.opts.SkipLive = !m.opts.SkipLive
+				return m, m.planCmd()
+			}
 		}
 	case modeDone:
 		if m.returnTo != nil && !m.returnTo.Local && k == "enter" {
@@ -1120,6 +1182,8 @@ func (m *model) View() tea.View {
 		b.WriteString(renderMachines(m.machines, m.width))
 	case modeJourney:
 		m.viewJourney(&b)
+	case modeTree:
+		m.viewTree(&b)
 	case modePlan:
 		switch m.plan.Kind {
 		case move.KindFetch:
@@ -1260,6 +1324,9 @@ func (m *model) viewBrowse(b *strings.Builder) {
 		if mr := s.Mirror; mr != nil {
 			status += dim.Render(" · " + mirrorWords(mr))
 		}
+		if s.Subagents > 0 {
+			status += dim.Render(fmt.Sprintf(" (+%d sub)", s.Subagents))
+		}
 		title := s.Title
 		if m.deps.App != nil && m.deps.App.Cfg.List.GroupBy == "family" {
 			relation := r.relationship
@@ -1321,8 +1388,12 @@ func (m *model) viewBrowseDetail(b *strings.Builder, w int) {
 				switch {
 				case m.unblockArmed == e.Machine+"\x00"+e.Session.Key.String():
 					fmt.Fprintf(b, "  %s\n", warnSt.Render("Remove the block? If you continue here the copies diverge, and moving back needs a comparison instead of a clean return. Press U again to remove it; any other key keeps it."))
+				case ro.Kind == "blocked" && e.Session.Subagents > 0:
+					fmt.Fprintf(b, "  %s\n", dim.Render("[U] remove block across tree…"))
 				case ro.Kind == "blocked":
 					fmt.Fprintf(b, "  %s\n", dim.Render("[U] remove block…"))
+				case ro.Word == "Unblocked" && e.Session.Subagents > 0:
+					fmt.Fprintf(b, "  %s\n", dim.Render("[U] block tree again"))
 				case ro.Word == "Unblocked":
 					fmt.Fprintf(b, "  %s\n", dim.Render("[U] block again"))
 				}
@@ -1330,6 +1401,9 @@ func (m *model) viewBrowseDetail(b *strings.Builder, w int) {
 		}
 		if m.guardNote != "" {
 			fmt.Fprintf(b, "  %s\n", dim.Render(m.guardNote))
+		}
+		if s.Subagents > 0 {
+			fmt.Fprintf(b, "  %s\n", dim.Render(fmt.Sprintf("sub-sessions: %d · [t] view tree", s.Subagents)))
 		}
 		if len(e.Returns) > 0 {
 			fmt.Fprintf(b, "  [R] move back / show destination (%d choices; same branch)\n", len(e.Returns))
@@ -1373,9 +1447,9 @@ func (m *model) viewBrowseDetail(b *strings.Builder, w int) {
 		m.viewPicker(b)
 		return
 	}
-	hint := "\n  ↑↓ move · enter bring here · i continue in · b bounded copy · c hand off · h journey · a accounts · A move account · m machines · / search · g family/repository/account · r refresh · q quit"
+	hint := "\n  ↑↓ move · enter bring here · i continue in · b bounded copy · t tree · c hand off · h journey · a accounts · A move account · m machines · / search · g family/repository/account · r refresh · q quit"
 	if m.partialCloud() != nil {
-		hint = "\n  ↑↓ move · enter resume/bring · i continue in · b bounded copy · c hand off · p paste a cloud link · f find in a cloud · m machines · / search · g family/repository/account · r refresh · q quit"
+		hint = "\n  ↑↓ move · enter resume/bring · i continue in · b bounded copy · t tree · c hand off · p paste a cloud link · f find in a cloud · m machines · / search · g family/repository/account · r refresh · q quit"
 	}
 	b.WriteString(dim.Render(hint) + "\n")
 }
@@ -1504,6 +1578,7 @@ func (m *model) viewPlanBody(b *strings.Builder) {
 		}
 		return dim.Render("off")
 	}
+	m.viewPlanTree(b, on)
 	if m.returnTo != nil {
 		if m.opts.NewReplica && !m.opts.Fork {
 			fmt.Fprintf(b, "  Move back account: %s → %s · new session on the same lineage branch; original preserved\n", p.Source.ProfileName, p.Target.ProfileName)
@@ -1668,6 +1743,13 @@ func (m *model) viewDone(b *strings.Builder) {
 		}
 	} else {
 		fmt.Fprintf(b, "\n  %s %q is prepared on %s: %d file(s), %s.\n", okSt.Render("✓"), p.Title, p.Target.Location, res.Files, move.Human(res.Bytes))
+	}
+	if res.Graph != nil && len(res.Graph.Nodes) > 1 {
+		line := fmt.Sprintf("tree: %d node(s) written", len(res.Graph.Nodes))
+		if len(res.Graph.NotePaths) > 0 {
+			line += fmt.Sprintf(" · %d shared note(s)", len(res.Graph.NotePaths))
+		}
+		fmt.Fprintf(b, "  %s\n", line)
 	}
 	if res.Secrets.Total > 0 {
 		fmt.Fprintf(b, "  %d likely secret(s)\n", res.Secrets.Total)

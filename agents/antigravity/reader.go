@@ -51,7 +51,9 @@ func (m *Module) readSteps(ctx context.Context, h agent.Host, in agent.Install, 
 			return read{}, &agent.FormatError{Path: p, Err: fmt.Errorf("%w (%v)", errFormat, err)}
 		}
 		r := read{rows: c.Rows, file: p}
-		if st, ok := storeOf(h, in, c.Header.Store); ok {
+		if st, ok := stagedStoreOf(h, p, c.Header.Store); ok {
+			r.store = &st
+		} else if st, ok := storeOf(h, in, c.Header.Store); ok {
 			r.store = &st
 		}
 		return r, nil
@@ -73,6 +75,26 @@ func (m *Module) readSteps(ctx context.Context, h agent.Host, in agent.Install, 
 	}
 	rows, err := readRows(ctx, h, st.db(h, string(s.Key.Session)))
 	return read{rows: rows, store: &st, sql: true}, err
+}
+
+func stagedStoreOf(h agent.Host, p, storeName string) (store, bool) {
+	if storeName == "" || !slicesHasStore(storeName) {
+		return store{}, false
+	}
+	pa := h.Path()
+	sessionsDir := pa.Dir(pa.Clean(p))
+	agentDir := pa.Dir(sessionsDir)
+	hopseshDir := pa.Dir(agentDir)
+	root := pa.Dir(hopseshDir)
+	if pa.Base(sessionsDir) != "sessions" || pa.Base(agentDir) != string(id) || pa.Base(hopseshDir) != "hopsesh" || root == "" || root == hopseshDir {
+		return store{}, false
+	}
+	for _, s := range storeDirs {
+		if s.name == storeName {
+			return store{Dir: pa.Join(root, storeName), Kind: s.kind}, true
+		}
+	}
+	return store{}, false
 }
 
 // readConvFile reads a conversation file.

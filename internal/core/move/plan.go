@@ -102,6 +102,7 @@ type Options struct {
 	Bounded             bool   `json:"bounded,omitempty"`    // new bounded replica on the same logical branch
 	NewReplica          bool   `json:"newReplica,omitempty"` // explicitly create a new native session; never auto-select an existing one
 	TargetProfile       string `json:"targetProfile,omitempty"`
+	TargetStore         string `json:"targetStore,omitempty"`
 	OperationID         string `json:"operationId,omitempty"`
 	TargetSession       string `json:"targetSession,omitempty"`
 	TargetDir           string // resume here (skips repository matching)
@@ -152,7 +153,16 @@ type Options struct {
 	// Limits is the history and resource policy for this operation (ir.Limits). Readers,
 	// writers and the archive see it through the operation's context.
 	Limits ir.Limits `json:"limits,omitempty"`
+
+	// Session tree transfer options.
+	WithChildren *bool    `json:"withChildren,omitempty"` // nil/true: include children; false (--root-only): root only
+	WithForks    bool     `json:"withForks,omitempty"`
+	SkipLive     bool     `json:"skipLive,omitempty"`
+	OnlyChildren []string `json:"onlyChildren,omitempty"`
 }
+
+// IncludeChildren reports whether sub-sessions and subagents travel with the root.
+func (o Options) IncludeChildren() bool { return o.WithChildren == nil || *o.WithChildren }
 
 // Via choices: the target agent's own importer, or hopsesh's conversion even when the
 // configuration prefers the importer.
@@ -231,6 +241,7 @@ type Plan struct {
 	Fetch          *FetchPlan    `json:"fetch,omitempty"`
 	Handoff        *HandoffPlan  `json:"handoff,omitempty"`
 	Hop            *HopPlan      `json:"hop,omitempty"`
+	Graph          *GraphPlan    `json:"graph,omitempty"`
 
 	ExpectedDestination    map[string]ir.Cursor `json:"expectedDestination,omitempty"`
 	ExpectedAbsent         []string             `json:"expectedAbsent,omitempty"`
@@ -245,6 +256,8 @@ type Plan struct {
 	resumeOpts             agent.ResumeOptions
 	fetchIn                *FetchInput
 	handoffIn              *HandoffInput
+	nativeForks            []*Plan
+	nativeForkInputs       []Input
 }
 
 // Endpoint describes one end for people and JSON.
@@ -285,7 +298,19 @@ func Build(ctx context.Context, in Input, opt Options) (*Plan, error) {
 		return nil, fmt.Errorf("a new session cannot also select an existing destination session")
 	}
 	in.Copies = activeCopies(ctx, in, opt)
+	srcStore, tgtStore, storeSwitch, err := resolveStores(in, opt)
+	if err != nil {
+		return nil, err
+	}
+	var otherStoreIDs map[agent.SessionID]bool
+	in.Copies, otherStoreIDs = filterCopiesByStore(in, tgtStore)
 	src, tgt := in.Source, in.Target
+	if src.Machine.Name == tgt.Machine.Name && srcStore != "" && tgtStore != "" && srcStore != tgtStore {
+		if otherStoreIDs == nil {
+			otherStoreIDs = map[agent.SessionID]bool{}
+		}
+		otherStoreIDs[in.Session.Key.Session] = true
+	}
 	copies := currentBranchCopies(in)
 	if opt.TargetSession != "" {
 		var selected []Copy
@@ -299,13 +324,14 @@ func Build(ctx context.Context, in Input, opt Options) (*Plan, error) {
 	// The session's own root, now signed in to another account than the one that ran it.
 	// An agent that resumes across accounts continues it right there; another needs a
 	// cleaned copy.
-	if ownerBoundary(in) && samePlace(in) && opt.TargetSession == "" && !opt.Bounded && !opt.Fork && !opt.NewReplica {
+	if !storeSwitch && ownerBoundary(in) && samePlace(in) && opt.TargetSession == "" && !opt.Bounded && !opt.Fork && !opt.NewReplica {
 		if tgt.Module.Spec().ResumeAcrossAccounts {
 			return resumeHere(in), nil
 		}
 		opt.NewReplica = true
 	}
-	if opt.NewReplica || opt.Bounded || profileBoundary(in) || src.Module.Spec().ID != tgt.Module.Spec().ID || len(copies) == 1 && copies[0].Summary.Key != in.Session.Key {
+	differentKey := len(copies) == 1 && copies[0].Summary.Key != in.Session.Key && !storeSwitch
+	if opt.NewReplica || opt.Bounded || profileBoundary(in) || src.Module.Spec().ID != tgt.Module.Spec().ID || differentKey {
 		return buildContinue(ctx, in, opt)
 	}
 	if opt.Worktree == "" {
@@ -347,7 +373,14 @@ func Build(ctx context.Context, in Input, opt Options) (*Plan, error) {
 	p.Target.CWD = cwd
 	destinationKey := s.Key
 	destinationKey.Profile = tgt.Install.ProfileID()
-	p.Placement = agent.Placement{Key: destinationKey, SourceID: s.Key.Session, CWD: cwd, Location: tgt.Machine.Name, Mappings: withShortNames(ctx, src, mappings(p, src, tgt)), OtherAccount: p.Options.OtherAccount}
+	if storeSwitch && len(copies) == 1 && copies[0].Summary.Key != in.Session.Key {
+		destinationKey = copies[0].Summary.Key
+		destinationKey.Profile = tgt.Install.ProfileID()
+	} else if storeSwitch && (src.Machine.Name == tgt.Machine.Name || otherStoreIDs[destinationKey.Session]) {
+		// Within one machine's shared data root, different stores cannot hold the same UUID.
+		destinationKey.Session = agent.NewSessionID(tgt.Module, tgt.Install, time.Now(), newID)
+	}
+	p.Placement = agent.Placement{Key: destinationKey, SourceID: s.Key.Session, TargetStore: tgtStore, CWD: cwd, Location: tgt.Machine.Name, Mappings: withShortNames(ctx, src, mappings(p, src, tgt)), OtherAccount: p.Options.OtherAccount}
 	if s.TitleSource == "custom" {
 		p.Placement.Name = s.Title
 	}
@@ -363,7 +396,7 @@ func Build(ctx context.Context, in Input, opt Options) (*Plan, error) {
 		p.Bytes += f.Size
 	}
 
-	if src.Machine.Name == tgt.Machine.Name && (s.CWD == cwd || tgt.Machine.Local && realIntended(s.CWD) == cwd) {
+	if !storeSwitch && src.Machine.Name == tgt.Machine.Name && (s.CWD == cwd || tgt.Machine.Local && realIntended(s.CWD) == cwd) {
 		p.Blockers = append(p.Blockers, "this session is already here, in this folder; to move it to another folder on this machine use --to <dir>")
 	}
 	if r, ok := src.Module.(agent.Reader); ok {
@@ -375,7 +408,7 @@ func Build(ctx context.Context, in Input, opt Options) (*Plan, error) {
 			lineageRefused(p, e)
 		}
 	}
-	relate(ctx, p, in, opt)
+	relate(ctx, p, in, opt, storeSwitch)
 	if p.Files, err = tgt.Module.PlanMove(src.Install, tgt.Install, s, p.bundle, p.Placement); err != nil {
 		return nil, err
 	}
@@ -440,6 +473,12 @@ func Build(ctx context.Context, in Input, opt Options) (*Plan, error) {
 		}
 	}
 	p.Resume = tgt.Module.Resume(tgt.Install, p.Placement.Key, p.Placement, p.resumeOpts)
+	if tgtStore != "" && len(p.Resume.Argv) == 0 && !p.ResumeHere {
+		appendUniqueWarning(p, storeLandingWarning(tgt.Module, tgt.Install, tgtStore))
+	}
+	if err := planNativeGraph(ctx, p, in, opt, srcHost); err != nil {
+		return nil, err
+	}
 	if argv := p.Resume.Argv; p.StartPrompt != "" && (len(argv) == 0 || argv[len(argv)-1] != p.StartPrompt) {
 		// The agent's resume takes no first message (agy -r): none is saved or passed.
 		p.resumeOpts.Prompt, p.StartPrompt = "", ""
@@ -460,7 +499,7 @@ func (p *Plan) appRemoteControl() {
 }
 
 // relate compares the incoming session with copies already here.
-func relate(ctx context.Context, p *Plan, in Input, opt Options) {
+func relate(ctx context.Context, p *Plan, in Input, opt Options, storeSwitch bool) {
 	conflict := ""
 	copies := currentBranchCopies(in)
 	if !p.Options.Fork {
@@ -490,7 +529,7 @@ func relate(ctx context.Context, p *Plan, in Input, opt Options) {
 			continue
 		}
 		if c.Live.State == agent.Live {
-			if opt.StopLocal && agent.Has(in.Target.Module, agent.CapStop) && in.Source.Machine.Name != in.Target.Machine.Name {
+			if opt.StopLocal && agent.Has(in.Target.Module, agent.CapStop) && (in.Source.Machine.Name != in.Target.Machine.Name || storeSwitch) {
 				p.StopHere = true
 			} else {
 				p.Blockers = append(p.Blockers, fmt.Sprintf("this session is open on this machine (%s); quit it first, or let hopsesh quit it (--stop-local)", nonEmpty(c.Live.Status, "live")))
@@ -807,4 +846,81 @@ func (p *Plan) ContinuationHint() string {
 		return fmt.Sprintf("Opening the prepared command sends “Continue.” to %s. Check the agent for progress.", p.Agent)
 	}
 	return fmt.Sprintf("Ready for your next message. Opening the session does not send a message. Send “Continue” or your next instruction in %s to start a turn.", p.Agent)
+}
+
+func resolveStores(in Input, opt Options) (srcStore, tgtStore string, storeSwitch bool, err error) {
+	tgtSel, ok := in.Target.Module.(agent.StoreSelector)
+	if !ok {
+		return "", "", false, nil
+	}
+	if srcSel, ok := in.Source.Module.(agent.StoreSelector); ok && in.Source.Module.Spec().ID == in.Target.Module.Spec().ID {
+		srcStore = srcSel.SessionStoreOf(in.Session)
+	}
+	tgtStore = tgtSel.TargetStoreFor(in.Target.Install, opt.App, opt.TargetStore)
+	if opt.TargetStore == "" && !opt.App && opt.TargetSession != "" {
+		for _, c := range in.Copies {
+			if c.Summary.Key.String() == opt.TargetSession || string(c.Summary.Key.Session) == opt.TargetSession {
+				if inferred := tgtSel.SessionStoreOf(c.Summary); inferred != "" {
+					tgtStore = inferred
+				}
+				break
+			}
+		}
+	}
+	if opt.TargetStore != "" {
+		valid := false
+		for _, so := range tgtSel.StoreOptions(in.Target.Install) {
+			if so.ID == tgtStore {
+				valid = true
+				break
+			}
+		}
+		if !valid {
+			return "", "", false, fmt.Errorf("unknown destination store %q for %s", opt.TargetStore, in.Target.Module.Spec().Name)
+		}
+	}
+	storeSwitch = srcStore != "" && tgtStore != "" && srcStore != tgtStore
+	return srcStore, tgtStore, storeSwitch, nil
+}
+
+func filterCopiesByStore(in Input, tgtStore string) ([]Copy, map[agent.SessionID]bool) {
+	sel, ok := in.Target.Module.(agent.StoreSelector)
+	if !ok || tgtStore == "" {
+		return in.Copies, nil
+	}
+	var matching []Copy
+	other := map[agent.SessionID]bool{}
+	for _, c := range in.Copies {
+		if sel.SessionStoreOf(c.Summary) == tgtStore {
+			matching = append(matching, c)
+		} else {
+			other[c.Summary.Key.Session] = true
+		}
+	}
+	return matching, other
+}
+
+func storeLandingWarning(mod agent.Module, in agent.Install, tgtStore string) string {
+	label := tgtStore
+	if sel, ok := mod.(agent.StoreSelector); ok {
+		for _, so := range sel.StoreOptions(in) {
+			if so.ID == tgtStore {
+				label = so.Name
+				break
+			}
+		}
+	}
+	return fmt.Sprintf("This conversation will be placed in %s, which cannot be launched from the command line; open it in %s after transfer.", label, label)
+}
+
+func appendUniqueWarning(p *Plan, msg string) {
+	if msg == "" {
+		return
+	}
+	for _, w := range p.Warnings {
+		if w == msg {
+			return
+		}
+	}
+	p.Warnings = append(p.Warnings, msg)
 }

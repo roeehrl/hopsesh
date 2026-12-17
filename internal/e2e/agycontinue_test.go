@@ -226,7 +226,17 @@ func TestUndoContinueIntoAntigravity(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if v := vendorEntries(j); len(v) != 1 || !v[0].Created || string(v[0].Key.Session) != made || v[0].Stamp == "" {
+		v := vendorEntries(j)
+		hasRoot := false
+		for _, entry := range v {
+			if !entry.Created || entry.Stamp == "" {
+				t.Fatalf("the written conversation in the journal: %+v", v)
+			}
+			if string(entry.Key.Session) == made {
+				hasRoot = true
+			}
+		}
+		if len(v) == 0 || !hasRoot {
 			t.Fatalf("the written conversation in the journal: %+v", v)
 		}
 		if used {
@@ -243,11 +253,15 @@ func TestUndoContinueIntoAntigravity(t *testing.T) {
 		} else if err := j.Undo(ctx, reach, false); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := os.Stat(agyDB(here, made)); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("undo left the conversation (used %v)", used)
-		}
-		if _, ok := agySessions(t, here, ag)[agent.SessionID(made)]; ok {
-			t.Fatalf("undo left the conversation listed (used %v)", used)
+		listed := agySessions(t, here, ag)
+		for _, entry := range v {
+			sid := string(entry.Key.Session)
+			if _, err := os.Stat(agyDB(here, sid)); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("undo left the conversation %s (used %v)", sid, used)
+			}
+			if _, ok := listed[agent.SessionID(sid)]; ok {
+				t.Fatalf("undo left the conversation %s listed (used %v)", sid, used)
+			}
 		}
 	}
 }
@@ -392,5 +406,68 @@ func TestHandoffFromAntigravity(t *testing.T) {
 	}
 	if g, _ := lineage.Read(host.LocalFS(), e.Session.Path); g == nil {
 		t.Error("no lineage beside the conversation")
+	}
+}
+
+func TestContinueClaudeInAntigravityDesktopApp(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in's presence lock is POSIX")
+	}
+	root := t.TempDir()
+	box, here := newLocation(t, "box", root), newLocation(t, "here", root)
+	seed(t, box)
+	src := list(t, box)[sid]
+	ag, cl := antigravity.New(), claude.New()
+	hereAG := agyInstall(here)
+	ctx := context.Background()
+	env := move.Env{StateDir: t.TempDir()}
+
+	in := move.Input{
+		Source:  move.Side{Machine: box.m, Module: cl, Install: box.in},
+		Session: src,
+		Target:  move.Side{Machine: here.m, Module: ag, Install: hereAG},
+	}
+	p, err := move.Build(ctx, in, move.Options{TargetDir: here.repo, TargetStore: "antigravity"})
+	if err != nil || len(p.Blockers) > 0 {
+		t.Fatalf("plan: %v %v", err, p.Blockers)
+	}
+	if len(p.Resume.Argv) != 0 {
+		t.Fatalf("expected empty Resume.Argv for desktop app store, got %v", p.Resume.Argv)
+	}
+	if len(p.Warnings) == 0 {
+		t.Fatal("expected landing warning for desktop app store")
+	}
+	res, err := move.Apply(ctx, p, in, env)
+	if err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if res.Command != "" {
+		t.Fatalf("expected empty Command for desktop app store, got %q", res.Command)
+	}
+	s := agyOnly(t, here, ag)
+	if ag.SessionStoreOf(s) != "antigravity" || len(s.Kinds) != 1 || s.Kinds[0] != "app" {
+		t.Fatalf("expected desktop app store summary, got %+v", s)
+	}
+	appDBPath := strings.ReplaceAll(agyDB(here, string(s.Key.Session)), "antigravity-cli", "antigravity")
+	db, err := sql.Open("sqlite", "file:"+appDBPath+"?mode=ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sourceVal int64
+	err = db.QueryRow(`SELECT source FROM trajectory_meta LIMIT 1`).Scan(&sourceVal)
+	db.Close()
+	if err != nil || sourceVal != pb.TrajectoryCascadeClient {
+		t.Fatalf("desktop app DB source = %d (err=%v), want %d", sourceVal, err, pb.TrajectoryCascadeClient)
+	}
+
+	j, err := journal.Load(env.StateDir, res.Journal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := j.Undo(ctx, agyReach(ag, here), false); err != nil {
+		t.Fatalf("undo: %v", err)
+	}
+	if got := agySessions(t, here, ag); len(got) != 0 {
+		t.Fatalf("undo left desktop app conversation: %+v", got)
 	}
 }

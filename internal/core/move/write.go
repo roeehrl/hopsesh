@@ -151,6 +151,7 @@ func writeFetched(ctx context.Context, p *Plan, env Env, j *journal.Journal, bas
 	if err := writeNativeReceipt(ctx, j, host.LocalFS(), side, machine, w.Path, key, m.Encode()); err != nil {
 		return err
 	}
+	appendPostTransferWarnings(ctx, side, h, key, res)
 	resume := tm.Resume(tin, key, pl, agent.ResumeOptions{})
 	ad := &Adopted{Time: now, Outcome: FetchComplete, Key: key, Path: w.Path, Restored: fp.Messages, Branch: branch, Resume: resume,
 		Command: launch.Shell(resume, "", launch.DefaultShell()), Written: true, Fidelity: string(fp.Fidelity), Changes: fp.Changes, Warnings: res.Warnings}

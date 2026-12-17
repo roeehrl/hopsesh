@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 
@@ -240,13 +241,16 @@ func (s *peerSession) login(ctx context.Context, method string, params json.RawM
 func (a *App) receiveOptions(o move.Options) move.Options {
 	d := a.DefaultOptions()
 	d.TargetProfile = o.TargetProfile
+	d.TargetStore = o.TargetStore
+	d.App = o.App
 	d.NewReplica, d.Bounded = o.NewReplica, o.Bounded
 	d.TargetDir, d.Clone, d.Worktree = o.TargetDir, o.Clone, o.Worktree
 	d.OperationID, d.TargetSession = o.OperationID, o.TargetSession
 	d.Fork, d.RemoteControl, d.Notify, d.Redact = o.Fork, o.RemoteControl, o.Notify, o.Redact
 	d.SyncCode, d.StopLocal, d.Conflict = o.SyncCode, o.StopLocal, o.Conflict
 	d.Fidelity, d.Native, d.Note, d.Go, d.CarryRules, d.Via = o.Fidelity, o.Native, o.Note, o.Go, o.CarryRules, o.Via
-	d.RuleFiles = append([]string(nil), o.RuleFiles...)
+	d.RuleFiles = slices.Clone(o.RuleFiles)
+	d.WithChildren, d.WithForks, d.SkipLive, d.OnlyChildren = o.WithChildren, o.WithForks, o.SkipLive, slices.Clone(o.OnlyChildren)
 	// How much history the destination receives is the sender's choice; memory, record,
 	// archive and file budgets are this machine's resources.
 	d.Limits.ContextBudget, d.Limits.Older = o.Limits.ContextBudget, o.Limits.Older

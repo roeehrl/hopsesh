@@ -56,133 +56,212 @@ func nativeForkManifests(ctx context.Context, hm *host.Machine, h agent.Host, mo
 	if !ok {
 		return
 	}
-	// Verification reads and hashes whole transcripts; an unchanged set is not reverified.
-	inputs, cacheable := forkInputs(ctx, hm, h, in, ss, manifests, problems)
-	if cacheable && inputs == "" {
-		return // no native forks
-	}
-	subjects := map[agent.SessionID]bool{}
-	for _, s := range ss {
-		if s.NativeParent != "" {
-			subjects[s.Key.Session] = true
-			subjects[s.NativeParent] = true
-		}
-	}
-	if r, ok := forks.get(inputs); cacheable && ok {
-		for i, s := range ss {
-			if subjects[s.Key.Session] {
-				if member, ok := r.members[s.Key.String()+"\x00"+s.Path]; ok {
-					manifests[i] = member.manifest
-					problems[i] = member.problem
-				}
-			}
-		}
-		return
-	}
-	contentReads.Add(1)
-	transient := false
-	if cacheable {
-		defer func() {
-			// Problems follow from these file versions; a failed identity or a cancelled
-			// scan may not, so those results are not kept.
-			if !transient && ctx.Err() == nil {
-				members := map[string]forkMember{}
-				for i, s := range ss {
-					if subjects[s.Key.Session] {
-						members[s.Key.String()+"\x00"+s.Path] = forkMember{manifests[i], problems[i]}
-					}
-				}
-				forks.put(inputs, forkResult{members: members})
-			}
-		}()
-	}
-	by := map[agent.SessionID]int{}
+	hasForks := false
+	by := make(map[agent.SessionID]int, len(ss))
 	for i, s := range ss {
 		by[s.Key.Session] = i
+		if s.NativeParent != "" {
+			hasForks = true
+		}
 	}
-	// A self-contained fork whose parent was deleted is a conversation of its own.
-	orphans, _ := mod.(agent.NativeForkOrphans)
-	orphaned := make([]bool, len(ss))
+	if !hasForks {
+		return
+	}
+	// Partition sessions into connected native-fork components so mutating one
+	// conversation never invalidates unrelated fork families.
+	parentUF := make([]int, len(ss))
+	for i := range parentUF {
+		parentUF[i] = i
+	}
+	find := func(x int) int {
+		for parentUF[x] != x {
+			parentUF[x] = parentUF[parentUF[x]]
+			x = parentUF[x]
+		}
+		return x
+	}
+	union := func(a, b int) {
+		ra, rb := find(a), find(b)
+		if ra != rb {
+			if ra < rb {
+				parentUF[rb] = ra
+			} else {
+				parentUF[ra] = rb
+			}
+		}
+	}
 	for i, s := range ss {
-		if _, listed := by[s.NativeParent]; listed || orphans == nil || manifests[i] != nil || problems[i] != "" || s.NativeParent == "" {
-			continue
-		}
-		if gone, err := orphans.NativeParentGone(ctx, h, in, s); err == nil && gone {
-			orphaned[i] = true
+		if s.NativeParent != "" {
+			if p, ok := by[s.NativeParent]; ok {
+				union(i, p)
+			}
 		}
 	}
-	for pass := 0; pass < len(ss); pass++ {
-		changed := false
-		for i, s := range ss {
-			if manifests[i] != nil || problems[i] != "" || s.NativeParent == "" || orphaned[i] {
-				continue
-			}
-			parent, ok := by[s.NativeParent]
-			if !ok {
-				problems[i] = "native fork parent is unavailable; ancestry cannot be verified"
-				continue
-			}
-			pm := manifests[parent].Clone()
-			if pm == nil && ss[parent].NativeParent != "" {
-				continue
-			}
-			endpoint, err := hm.PrepareIdentity(ctx)
-			if err != nil {
-				transient = true
-				problems[i] = err.Error()
-				continue
-			}
-			parentSeg, err := reader.Read(ctx, h, in, ss[parent], ir.Cursor{})
-			if err != nil {
-				problems[i] = err.Error()
-				continue
-			}
-			if pm == nil {
-				pm = lineage.NewNative(endpoint, ss[parent].Key)
-			}
-			pid, _, err := pm.ObserveBinding(lineage.Replica{Key: ss[parent].Key, Endpoint: endpoint, Binding: in.BindingID(), Location: hm.Name, AgentVersion: ss[parent].AgentVersion, Time: parentSeg.Header.Created}, &parentSeg)
-			if err != nil {
-				problems[i] = err.Error()
-				continue
-			}
-			// A parent whose graph cannot be written cannot carry a fork's ancestry either:
-			// say so now, before reading both rollouts to verify the fork.
-			if err := pm.Writable(); err != nil {
-				problems[i] = fmt.Sprintf("native fork ancestry: %v", err)
-				continue
-			}
-			previous := manifests[parent]
-			manifests[parent] = pm // a clone of its own (above)
+	compHasFork := map[int]bool{}
+	compsByRoot := map[int][]int{}
+	for i, s := range ss {
+		r := find(i)
+		compsByRoot[r] = append(compsByRoot[r], i)
+		if s.NativeParent != "" {
+			compHasFork[r] = true
+		}
+	}
+	var familyRoots []int
+	for r, has := range compHasFork {
+		if has {
+			familyRoots = append(familyRoots, r)
+		}
+	}
+	if len(familyRoots) == 0 {
+		return
+	}
 
-			proof, err := verifier.VerifyNativeFork(ctx, h, in, ss[parent], s)
-			if err != nil {
-				problems[i] = err.Error()
-				continue
-			}
-			seg, err := reader.Read(ctx, h, in, s, ir.Cursor{})
-			if err != nil {
-				problems[i] = err.Error()
-				continue
-			}
-			m, err := pm.AdoptNativeFork(pid, lineage.Replica{Key: s.Key, Endpoint: endpoint, Binding: in.BindingID(), Location: hm.Name, AgentVersion: s.AgentVersion, Time: seg.Header.Created}, proof, &seg)
-			if err != nil {
-				problems[i] = fmt.Sprintf("native fork ancestry: %v", err)
-				if pm.Writable() != nil || errors.Is(err, lineage.ErrTooLarge) {
-					manifests[parent] = previous
+	orphans, _ := mod.(agent.NativeForkOrphans)
+	segVerifier, hasSegVerifier := mod.(agent.NativeForkSegmentVerifier)
+	orphaned := make([]bool, len(ss))
+	countedMiss := false
+
+	for _, rootIdx := range familyRoots {
+		comp := compsByRoot[rootIdx]
+		familyID, fp, cacheable := forkFamilyInputs(ctx, hm, h, in, ss, by, comp, manifests, problems)
+		if cacheable {
+			if cached, ok := forkFamilies.get(familyID); ok && cached.fingerprint == fp {
+				for _, idx := range comp {
+					k := ss[idx].Key.String() + "\x00" + ss[idx].Path
+					if member, ok := cached.members[k]; ok {
+						manifests[idx] = member.manifest.Clone()
+						problems[idx] = member.problem
+					}
 				}
 				continue
 			}
-			manifests[i] = m
-			changed = true
 		}
-		if !changed {
-			break
+		if !countedMiss {
+			contentReads.Add(1)
+			countedMiss = true
 		}
-	}
-	for i, s := range ss {
-		if s.NativeParent != "" && manifests[i] == nil && problems[i] == "" && !orphaned[i] {
-			problems[i] = "native fork ancestry is unresolved or cyclic; preserve a separate branch"
-		}
-	}
 
+		// Verify only this missed family, caching decoded segments strictly for the
+		// duration of this family's verification pass.
+		for _, idx := range comp {
+			s := ss[idx]
+			if _, listed := by[s.NativeParent]; listed || orphans == nil || manifests[idx] != nil || problems[idx] != "" || s.NativeParent == "" {
+				continue
+			}
+			if gone, err := orphans.NativeParentGone(ctx, h, in, s); err == nil && gone {
+				orphaned[idx] = true
+			}
+		}
+
+		familyTransient := false
+		segments := make(map[int]ir.Segment, len(comp))
+		readSeg := func(idx int) (ir.Segment, error) {
+			if seg, ok := segments[idx]; ok {
+				return seg, nil
+			}
+			seg, err := reader.Read(ctx, h, in, ss[idx], ir.Cursor{})
+			if err != nil {
+				return ir.Segment{}, err
+			}
+			segments[idx] = seg
+			return seg, nil
+		}
+
+		for pass := 0; pass < len(comp); pass++ {
+			changed := false
+			for _, i := range comp {
+				s := ss[i]
+				if manifests[i] != nil || problems[i] != "" || s.NativeParent == "" || orphaned[i] {
+					continue
+				}
+				parent, ok := by[s.NativeParent]
+				if !ok {
+					problems[i] = "native fork parent is unavailable; ancestry cannot be verified"
+					continue
+				}
+				pm := manifests[parent].Clone()
+				if pm == nil && ss[parent].NativeParent != "" {
+					continue
+				}
+				endpoint, err := hm.PrepareIdentity(ctx)
+				if err != nil {
+					familyTransient = true
+					problems[i] = err.Error()
+					continue
+				}
+				parentSeg, err := readSeg(parent)
+				if err != nil {
+					problems[i] = err.Error()
+					continue
+				}
+				if pm == nil {
+					pm = lineage.NewNative(endpoint, ss[parent].Key)
+				}
+				pid, _, err := pm.ObserveBinding(lineage.Replica{Key: ss[parent].Key, Endpoint: endpoint, Binding: in.BindingID(), Location: hm.Name, AgentVersion: ss[parent].AgentVersion, Time: parentSeg.Header.Created}, &parentSeg)
+				if err != nil {
+					problems[i] = err.Error()
+					continue
+				}
+				// A parent whose graph cannot be written cannot carry a fork's ancestry either:
+				// say so now, before reading both rollouts to verify the fork.
+				if err := pm.Writable(); err != nil {
+					problems[i] = fmt.Sprintf("native fork ancestry: %v", err)
+					continue
+				}
+				previous := manifests[parent]
+				manifests[parent] = pm // a clone of its own (above)
+
+				var (
+					seg   ir.Segment
+					proof []agent.NativeInheritance
+				)
+				if hasSegVerifier {
+					seg, err = readSeg(i)
+					if err != nil {
+						problems[i] = err.Error()
+						continue
+					}
+					proof, err = segVerifier.VerifyNativeForkSegments(ctx, h, in, ss[parent], s, parentSeg, seg)
+				} else {
+					proof, err = verifier.VerifyNativeFork(ctx, h, in, ss[parent], s)
+					if err == nil {
+						seg, err = readSeg(i)
+					}
+				}
+				if err != nil {
+					problems[i] = err.Error()
+					continue
+				}
+				m, err := pm.AdoptNativeFork(pid, lineage.Replica{Key: s.Key, Endpoint: endpoint, Binding: in.BindingID(), Location: hm.Name, AgentVersion: s.AgentVersion, Time: seg.Header.Created}, proof, &seg)
+				if err != nil {
+					problems[i] = fmt.Sprintf("native fork ancestry: %v", err)
+					if pm.Writable() != nil || errors.Is(err, lineage.ErrTooLarge) {
+						manifests[parent] = previous
+					}
+					continue
+				}
+				manifests[i] = m
+				changed = true
+			}
+			if !changed {
+				break
+			}
+		}
+		for _, i := range comp {
+			s := ss[i]
+			if s.NativeParent != "" && manifests[i] == nil && problems[i] == "" && !orphaned[i] {
+				problems[i] = "native fork ancestry is unresolved or cyclic; preserve a separate branch"
+			}
+		}
+		if cacheable && !familyTransient && ctx.Err() == nil {
+			members := make(map[string]forkMember, len(comp))
+			for _, idx := range comp {
+				members[ss[idx].Key.String()+"\x00"+ss[idx].Path] = forkMember{
+					manifest: manifests[idx].Clone(),
+					problem:  problems[idx],
+				}
+			}
+			forkFamilies.put(familyID, forkFamilyEntry{fingerprint: fp, members: members})
+		}
+	}
 }

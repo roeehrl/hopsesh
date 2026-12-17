@@ -119,6 +119,8 @@ hopsesh ls
   --no-git
   --no-local
   --repo string
+  --tree
+  --with-forks
 hopsesh notices
 hopsesh notices install
   --agent string
@@ -152,6 +154,7 @@ hopsesh plan
   --brief-file string
   --bundle
   --carry-rules
+  --children strings
   --cleanup string
   --clone
   --code-only
@@ -177,7 +180,9 @@ hopsesh plan
   --redact
   --replace
   --repos string
+  --root-only
   --run
+  --skip-live
   --starting-diff
   --stop-local
   --target-profile string
@@ -186,6 +191,8 @@ hopsesh plan
   --to string
   --untracked stringArray
   --via string
+  --with-children
+  --with-forks
   --worktree string
   --yes
 hopsesh pull
@@ -193,6 +200,7 @@ hopsesh pull
   --append
   --bounded
   --carry-rules
+  --children strings
   --clone
   --code-only
   --context-budget int
@@ -215,18 +223,23 @@ hopsesh pull
   --redact
   --replace
   --repos string
+  --root-only
   --run
+  --skip-live
   --stop-local
   --target-profile string
   --target-session string
   --terminal string
   --to string
   --via string
+  --with-children
+  --with-forks
   --worktree string
   --yes
 hopsesh push
   --bounded
   --carry-rules
+  --children strings
   --clone
   --dry-run
   --fidelity string
@@ -244,10 +257,14 @@ hopsesh push
   --rc
   --redact
   --replace
+  --root-only
+  --skip-live
   --target-profile string
   --target-session string
   --to string
   --via string
+  --with-children
+  --with-forks
   --worktree string
   --yes
 hopsesh receive
@@ -284,6 +301,7 @@ hopsesh trust
 hopsesh unblock
   --json
   --restore
+  --tree
   --yes
 hopsesh undo
   --force

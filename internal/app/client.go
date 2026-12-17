@@ -142,6 +142,18 @@ func (s *clientSession) handle(ctx context.Context, c *clientapi.Conn, id json.R
 			return nil, err
 		}
 		return s.setup(ctx, c, id, p)
+	case clientapi.MethodTree:
+		var p clientapi.TreeParams
+		if err := read(&p); err != nil {
+			return nil, err
+		}
+		return s.tree(ctx, p)
+	case clientapi.MethodUnblockTree:
+		var p clientapi.UnblockTreeParams
+		if err := read(&p); err != nil {
+			return nil, err
+		}
+		return s.unblockTree(ctx, p)
 	}
 	return nil, clientapi.Errorf(clientapi.CodeUnknown, "this hopsesh does not know %q", method)
 }
@@ -157,7 +169,7 @@ func (s *clientSession) hello(ctx context.Context) clientapi.HelloResult {
 		}
 		m.Close()
 	}
-	features := []string{clientapi.FeatureCatalogWatch, clientapi.FeaturePush, clientapi.FeatureOwners, clientapi.FeatureNotes, clientapi.FeatureSetup}
+	features := []string{clientapi.FeatureCatalogWatch, clientapi.FeaturePush, clientapi.FeatureOwners, clientapi.FeatureNotes, clientapi.FeatureSetup, clientapi.FeatureSessionGraphs}
 	if s.a.Login != nil {
 		features = append(features, clientapi.FeatureTerminal)
 	}
@@ -257,27 +269,32 @@ func clientKey(k agent.SessionKey) clientapi.SessionKey {
 	return clientapi.SessionKey{Agent: string(k.Agent), Profile: k.Profile, Session: string(k.Session)}
 }
 
+func clientLiveOf(lv agent.LiveInfo) clientapi.Live {
+	out := clientapi.Live{State: string(lv.State), Status: lv.Status, App: lv.App,
+		RemoteControl: lv.RemoteControl, RemoteURL: lv.RemoteURL}
+	if out.State == "" {
+		out.State = string(agent.Unknown)
+	}
+	for _, p := range lv.Procs {
+		out.PIDs = append(out.PIDs, p.PID)
+	}
+	if len(out.PIDs) == 0 && lv.PID > 0 {
+		out.PIDs = []int{lv.PID}
+	}
+	return out
+}
+
 func clientSessionOf(e Entry, endpoint string, owner *OwnerRecord) clientapi.Session {
 	s := clientapi.Session{Ref: clientRef(e.Machine, e.Session.Key), Key: clientKey(e.Session.Key), Machine: e.Machine,
 		Cloud: e.Location.IsCloud(), AgentName: e.AgentName, Title: titleOrPrompt(e.Session), Dir: e.Session.CWD,
-		Branch: e.Session.GitBranch, Activity: e.Session.LastActivity, Cached: e.Cached}
+		Branch: e.Session.GitBranch, Activity: e.Session.LastActivity, Cached: e.Cached, Subagents: e.Session.Subagents}
 	if !s.Cloud {
 		s.Endpoint = endpoint
 	}
 	if e.Git != nil && e.Git.Branch != "" {
 		s.Branch = e.Git.Branch
 	}
-	s.Live = clientapi.Live{State: string(e.Live.State), Status: e.Live.Status, App: e.Live.App,
-		RemoteControl: e.Live.RemoteControl, RemoteURL: e.Live.RemoteURL}
-	if s.Live.State == "" {
-		s.Live.State = string(agent.Unknown)
-	}
-	for _, p := range e.Live.Procs {
-		s.Live.PIDs = append(s.Live.PIDs, p.PID)
-	}
-	if len(s.Live.PIDs) == 0 && e.Live.PID > 0 {
-		s.Live.PIDs = []int{e.Live.PID}
-	}
+	s.Live = clientLiveOf(e.Live)
 	if g := e.Lineage; g != nil {
 		if _, id, ok := g.Find(e.Session.Key, e.Machine); ok {
 			s.Replica = string(id)
@@ -312,8 +329,8 @@ func titleOrPrompt(s agent.Summary) string {
 // watchRemoteEvery.
 const (
 	watchLocalEvery  = 2 * time.Second
-	watchLocalPoll   = 3 * time.Second
-	watchRemoteEvery = time.Minute
+	watchLocalPoll   = 15 * time.Second
+	watchRemoteEvery = 5 * time.Minute
 )
 
 // watch answers with the catalog as it is now, then sends catalog.changed with the whole
@@ -517,6 +534,7 @@ func (s *clientSession) plan(ctx context.Context, p clientapi.PlanParams) (*clie
 	cp.e = e
 	opts := s.a.DefaultOptions()
 	opts.Fork, opts.TargetDir, opts.Clone, opts.StopLocal, opts.CarryRules = p.Fork, p.Dir, p.Clone, p.StopOpen, p.CarryRules
+	opts.WithChildren, opts.WithForks, opts.SkipLive, opts.OnlyChildren = p.WithChildren, p.WithForks, p.SkipLive, p.OnlyChildren
 	switch p.Conflict {
 	case "", move.ConflictReplace, move.ConflictKeepBoth:
 		opts.Conflict = p.Conflict
@@ -569,6 +587,32 @@ func clientPlanOf(cp *clientPlan) *clientapi.Plan {
 	}
 	if cp.owner != nil {
 		out.Owner = &clientapi.Owner{Name: cp.owner.Owner, PID: cp.owner.PID, Stop: cp.owner.Stop}
+	}
+	if p.Graph != nil {
+		pg := &clientapi.PlanGraph{RootID: string(p.Graph.RootID), SharedNotes: slices.Clone(p.Graph.SharedNotes)}
+		pg.Nodes = make([]clientapi.PlanGraphNode, 0, len(p.Graph.Nodes))
+		for _, n := range p.Graph.Nodes {
+			pg.Nodes = append(pg.Nodes, clientapi.PlanGraphNode{
+				SourceID:       string(n.SourceID),
+				TargetID:       string(n.TargetID),
+				ParentSourceID: string(n.ParentSourceID),
+				Edge:           string(n.Edge),
+				Depth:          n.Depth,
+				Name:           n.Name,
+				Title:          n.Title,
+				Role:           n.Role,
+				Dir:            n.SourceCWD,
+				TargetDir:      n.TargetCWD,
+				Branch:         n.GitBranch,
+				Status:         n.Status,
+				Live:           n.Live,
+				Skipped:        n.Skipped,
+				SkipReason:     n.SkipReason,
+				Action:         n.Action,
+				AddedDirs:      slices.Clone(n.AddedDirs),
+			})
+		}
+		out.Graph = pg
 	}
 	return out
 }
@@ -688,6 +732,22 @@ func receiptOf(cp *clientPlan, res *move.Result) *clientapi.Receipt {
 	if res != nil {
 		r.Journal, r.Command, r.Files, r.Bytes, r.Cloned, r.Worktree = res.Journal, res.Command, res.Files, res.Bytes, res.Cloned, res.Worktree
 		r.Pushed, r.Stopped, r.Warnings = res.Pushed, res.Stopped, res.Warnings
+		if res.Graph != nil {
+			rg := &clientapi.ReceiptGraph{NotePaths: slices.Clone(res.Graph.NotePaths)}
+			rg.Nodes = make([]clientapi.ReceiptGraphNode, 0, len(res.Graph.Nodes))
+			for _, n := range res.Graph.Nodes {
+				rg.Nodes = append(rg.Nodes, clientapi.ReceiptGraphNode{
+					SourceID: string(n.SourceID),
+					TargetID: string(n.TargetID),
+					Edge:     string(n.Edge),
+					Title:    n.Title,
+					Dir:      n.CWD,
+					Action:   n.Action,
+					Path:     n.Path,
+				})
+			}
+			r.Graph = rg
+		}
 	}
 	return r
 }
@@ -773,4 +833,81 @@ func (s *clientSession) setup(ctx context.Context, c *clientapi.Conn, rid json.R
 		r.Steps = append(r.Steps, stepOf(st))
 	}
 	return r, nil
+}
+
+func (s *clientSession) tree(ctx context.Context, p clientapi.TreeParams) (*clientapi.SessionTree, error) {
+	machine, _, ok := strings.Cut(p.Session, ":")
+	if !ok || machine == "" {
+		return nil, clientapi.Errorf(clientapi.CodeBadRequest, "a session ref is <machine>:<agent>/<session>, from the catalog")
+	}
+	inv := s.a.Scan(ctx, ScanOptions{SkipGit: true, Hosts: []string{machine}})
+	defer inv.Close()
+	e, err := findClientRef(inv, p.Session)
+	if err != nil {
+		return nil, err
+	}
+	gs, err := s.a.DiscoverTree(ctx, inv, e, agent.GraphOptions{IncludeChildren: true, IncludeForks: p.IncludeForks})
+	if err != nil {
+		return nil, err
+	}
+	depths := GraphNodeDepths(gs.Nodes)
+	out := &clientapi.SessionTree{
+		Root:      clientKey(e.Session.Key),
+		Nodes:     make([]clientapi.TreeNode, 0, len(gs.Nodes)),
+		NotePaths: slices.Clone(gs.NotePaths),
+	}
+	for _, n := range gs.Nodes {
+		out.Nodes = append(out.Nodes, clientapi.TreeNode{
+			ID:        string(n.Key.Session),
+			ParentID:  string(n.ParentID),
+			Edge:      string(n.Edge),
+			Depth:     depths[n.Key.Session],
+			Name:      n.Name,
+			Title:     nonEmptyStr(titleOrPrompt(n.Summary), nonEmptyStr(n.Title, nonEmptyStr(n.Name, string(n.Key.Session)))),
+			Role:      n.Role,
+			TypeName:  n.TypeName,
+			DesktopID: n.DesktopID,
+			Dir:       nonEmptyStr(n.Workspace.CWD, n.Summary.CWD),
+			Branch:    nonEmptyStr(n.Workspace.GitBranch, n.Summary.GitBranch),
+			AddedDirs: slices.Clone(n.Workspace.AddedDirs),
+			Status:    n.Status,
+			Live:      clientLiveOf(n.Live),
+		})
+	}
+	return out, nil
+}
+
+func (s *clientSession) unblockTree(ctx context.Context, p clientapi.UnblockTreeParams) (*clientapi.UnblockTreeResult, error) {
+	machine, _, ok := strings.Cut(p.Session, ":")
+	if !ok || machine == "" {
+		return nil, clientapi.Errorf(clientapi.CodeBadRequest, "a session ref is <machine>:<agent>/<session>, from the catalog")
+	}
+	if machine != LocalName() {
+		return nil, clientapi.Errorf(clientapi.CodeUnsupported, "session.unblockTree only unblocks copies on this machine; ask hopsesh on %s", machine)
+	}
+	inv := s.a.Scan(ctx, ScanOptions{SkipGit: true, Hosts: []string{LocalName()}})
+	defer inv.Close()
+	e, err := findClientRef(inv, p.Session)
+	if err != nil {
+		return nil, err
+	}
+	var out clientapi.UnblockTreeResult
+	if p.Restore {
+		keys, err := s.a.RestoreTreeBlock(ctx, inv, e)
+		if err != nil {
+			return nil, err
+		}
+		for _, k := range keys {
+			out.Restored = append(out.Restored, clientKey(k))
+		}
+		return &out, nil
+	}
+	keys, err := s.a.ReleaseTree(ctx, inv, e)
+	if err != nil {
+		return nil, err
+	}
+	for _, k := range keys {
+		out.Released = append(out.Released, clientKey(k))
+	}
+	return &out, nil
 }

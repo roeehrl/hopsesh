@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"io"
 	"strings"
 	"text/tabwriter"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/roeehrl/hopsesh/internal/core/move"
 	"github.com/roeehrl/hopsesh/internal/core/registry"
 	"github.com/roeehrl/hopsesh/sdk/agent"
+	"github.com/roeehrl/hopsesh/sdk/ir"
 )
 
 func lsCmd() *cobra.Command {
@@ -38,6 +40,8 @@ shows the cloud sessions only, with the local sessions their vendor mirrors.`,
 			limit, _ := cmd.Flags().GetInt("limit")
 			cloudOnly, _ := cmd.Flags().GetBool("cloud")
 			env, _ := cmd.Flags().GetString("env")
+			treeView, _ := cmd.Flags().GetBool("tree")
+			withForks, _ := cmd.Flags().GetBool("with-forks")
 			groupBy, _ := cmd.Flags().GetString("group-by")
 			if groupBy != "repository" && groupBy != "family" && groupBy != "account" {
 				return fmt.Errorf("group-by must be repository, family or account")
@@ -68,10 +72,45 @@ shows the cloud sessions only, with the local sessions their vendor mirrors.`,
 				case host != "" && host != "local" && host != "." && e.Machine != host && !(cloudOnly && mirrored):
 				case agentID != "" && string(e.Agent) != agentID:
 				case liveOnly && e.Live.State != agent.Live:
-				case repo != "" && !strings.Contains(strings.ToLower(identity(e)+" "+e.Session.CWD), strings.ToLower(repo)):
+				case !treeView && repo != "" && !strings.Contains(strings.ToLower(identity(e)+" "+e.Session.CWD), strings.ToLower(repo)):
 				case env != "" && (e.Cloud == nil || e.Cloud.Env != env && !strings.EqualFold(e.Cloud.EnvLabel, env)):
 				default:
 					kept = append(kept, e)
+				}
+			}
+			var trees map[string]agent.GraphSummary
+			if treeView {
+				ctx, cancel := ctxTimeout(1)
+				trees = r.app.DiscoverTrees(ctx, inv, kept, agent.GraphOptions{IncludeChildren: true, IncludeForks: withForks})
+				cancel()
+				if repo != "" {
+					filtered := kept[:0]
+					for _, e := range kept {
+						tr := trees[app.EntryIdentity(e.Machine, e.Session.Key.String())]
+						if treeMatchesRepo(e, tr, repo) {
+							filtered = append(filtered, e)
+						}
+					}
+					kept = filtered
+				}
+				childOfKept := map[string]bool{}
+				for _, e := range kept {
+					tr := trees[app.EntryIdentity(e.Machine, e.Session.Key.String())]
+					for _, n := range tr.Nodes {
+						if n.Key == e.Session.Key {
+							continue
+						}
+						childOfKept[app.EntryIdentity(e.Machine, n.Key.String())] = true
+					}
+				}
+				if len(childOfKept) > 0 {
+					rootsOnly := kept[:0]
+					for _, e := range kept {
+						if !childOfKept[app.EntryIdentity(e.Machine, e.Session.Key.String())] {
+							rootsOnly = append(rootsOnly, e)
+						}
+					}
+					kept = rootsOnly
 				}
 			}
 			inv.Entries = kept
@@ -112,6 +151,16 @@ shows the cloud sessions only, with the local sessions their vendor mirrors.`,
 				}
 				if waiting != nil {
 					out["waiting"] = waiting
+				}
+				if treeView {
+					selectedTrees := map[string]agent.GraphSummary{}
+					for _, e := range kept {
+						id := app.EntryIdentity(e.Machine, e.Session.Key.String())
+						if tr, ok := trees[id]; ok {
+							selectedTrees[id] = tr
+						}
+					}
+					out["trees"] = selectedTrees
 				}
 				return r.emitJSON(out)
 			}
@@ -197,6 +246,11 @@ shows the cloud sessions only, with the local sessions their vendor mirrors.`,
 					if mr := s.Mirror; mr != nil {
 						fmt.Fprintf(tw, "  \t\t  mirrored on %s\t\t\t\t\t%s\n", mr.Cloud, mr.URL)
 					}
+					if treeView {
+						if tr, ok := trees[app.EntryIdentity(e.Machine, s.Key.String())]; ok && (len(tr.Nodes) > 1 || len(tr.NotePaths) > 0) {
+							renderTreeRows(tw, tr)
+						}
+					}
 				}
 				tw.Flush()
 				r.printf("\n")
@@ -221,8 +275,94 @@ shows the cloud sessions only, with the local sessions their vendor mirrors.`,
 	cmd.Flags().Bool("cloud", false, "only cloud sessions (and the local sessions their vendor mirrors)")
 	cmd.Flags().String("env", "", "only cloud sessions run in this environment (its id or name)")
 	cmd.Flags().Int("limit", 8, "sessions shown per group (0 = all)")
+	cmd.Flags().Bool("tree", false, "show child sub-sessions, subagents, and forks beneath each session")
+	cmd.Flags().Bool("with-forks", false, "include native and desktop user forks in --tree output")
 	cmd.Flags().Bool("json", false, "output JSON")
 	return cmd
+}
+
+func treeMatchesRepo(e app.Entry, tr agent.GraphSummary, repo string) bool {
+	q := strings.ToLower(repo)
+	if strings.Contains(strings.ToLower(identity(e)+" "+e.Session.CWD), q) {
+		return true
+	}
+	for _, n := range tr.Nodes {
+		if strings.Contains(strings.ToLower(n.Workspace.CWD), q) ||
+			strings.Contains(strings.ToLower(n.Workspace.OriginCWD), q) ||
+			strings.Contains(strings.ToLower(n.Workspace.WorktreeRoot), q) {
+			return true
+		}
+		for _, ad := range n.Workspace.AddedDirs {
+			if strings.Contains(strings.ToLower(ad), q) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func edgeBadge(edge ir.EdgeKind) string {
+	switch edge {
+	case ir.EdgeSpawned:
+		return "side-session"
+	case ir.EdgeSubagent:
+		return "subagent"
+	case ir.EdgeFork:
+		return "fork"
+	case ir.EdgeTeammate:
+		return "teammate"
+	default:
+		return "child"
+	}
+}
+
+func renderTreeRows(tw io.Writer, tr agent.GraphSummary) {
+	if len(tr.Nodes) == 0 {
+		return
+	}
+	rootWS := tr.Nodes[0].Workspace.CWD
+	byParent := map[agent.SessionID][]agent.GraphNodeSummary{}
+	for _, n := range tr.Nodes[1:] {
+		byParent[n.ParentID] = append(byParent[n.ParentID], n)
+	}
+	hasNotes := len(tr.NotePaths) > 0
+	var walk func(parent agent.SessionID, prefix string, isRoot bool)
+	walk = func(parent agent.SessionID, prefix string, isRoot bool) {
+		kids := byParent[parent]
+		for i, k := range kids {
+			last := i == len(kids)-1 && !(isRoot && hasNotes)
+			branch := "├─ "
+			childPrefix := prefix + "│  "
+			if last {
+				branch = "└─ "
+				childPrefix = prefix + "   "
+			}
+			label := truncate(nonEmpty(k.Title, nonEmpty(k.Name, string(k.Key.Session))), 36)
+			state := k.Status
+			if k.Live.State == agent.Live {
+				state = "live"
+			}
+			age := ""
+			if !k.Summary.LastActivity.IsZero() {
+				age = ago(k.Summary.LastActivity)
+			}
+			loc := k.Workspace.GitBranch
+			if k.Workspace.CWD != "" && k.Workspace.CWD != rootWS {
+				if loc != "" {
+					loc = k.Workspace.CWD + " (" + loc + ")"
+				} else {
+					loc = k.Workspace.CWD
+				}
+			}
+			fmt.Fprintf(tw, "  \t\t  %s[%s] %s\t%s\t%s\t\t%s\t%s\n",
+				prefix+branch, edgeBadge(k.Edge), label, state, age, shortID(k.Key.Session), truncate(loc, 44))
+			walk(k.Key.Session, childPrefix, false)
+		}
+	}
+	walk(tr.Root.Session, "", true)
+	if hasNotes {
+		fmt.Fprintf(tw, "  \t\t  └─ [notes] %d shared note(s)\t\t\t\t\t\n", len(tr.NotePaths))
+	}
 }
 
 func agentIDs() []string {

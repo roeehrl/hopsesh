@@ -93,7 +93,7 @@ func (*Module) Spec() agent.Spec {
 			"darwin": desktopApps,
 		}},
 		Kinds: []agent.SessionKind{
-			{ID: kindApp, Name: "Antigravity app conversations", Note: "Conversations of the Antigravity desktop app, which keeps them apart from agy's."},
+			{ID: kindApp, Name: "Antigravity app conversations", Note: "Conversations of the Antigravity desktop app, which keeps them apart from agy's.", DefaultOn: true},
 			{ID: kindIDE, Name: "Antigravity IDE conversations", Note: "Conversations of the Antigravity IDE, which keeps them apart from agy's."},
 		},
 	}

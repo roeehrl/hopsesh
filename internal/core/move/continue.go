@@ -75,6 +75,11 @@ func buildContinue(ctx context.Context, in Input, opt Options) (*Plan, error) {
 		opt.OtherAccount = true
 	}
 	s := in.Session
+	_, tgtStore, _, err := resolveStores(in, opt)
+	if err != nil {
+		return nil, err
+	}
+	in.Copies, _ = filterCopiesByStore(in, tgtStore)
 	spec := tgt.Module.Spec()
 	if opt.Via == ViaImport {
 		if agent.IsVirtual(src.Module) {
@@ -100,7 +105,7 @@ func buildContinue(ctx context.Context, in Input, opt Options) (*Plan, error) {
 		cwd = realIntended(cwd)
 	}
 	p.Target.CWD = cwd
-	p.Placement = agent.Placement{Key: agent.SessionKey{Agent: spec.ID, Profile: tgt.Install.ProfileID(), Session: agent.NewSessionID(tgt.Module, tgt.Install, time.Now(), newID)}, SourceID: s.Key.Session,
+	p.Placement = agent.Placement{Key: agent.SessionKey{Agent: spec.ID, Profile: tgt.Install.ProfileID(), Session: agent.NewSessionID(tgt.Module, tgt.Install, time.Now(), newID)}, SourceID: s.Key.Session, TargetStore: tgtStore,
 		CWD: cwd, OtherAccount: opt.OtherAccount, Location: tgt.Machine.Name, Mappings: withShortNames(ctx, src, continueMappings(p, src, tgt))}
 
 	srcHost, err := src.Machine.For(ctx, src.Module.Spec(), src.Install, nil)
@@ -171,6 +176,25 @@ func buildContinue(ctx context.Context, in Input, opt Options) (*Plan, error) {
 	}
 	if cp.AppendTo != nil && capacity.Existing > capacity.EffectiveWindow()*7/10 {
 		p.Warnings = append(p.Warnings, "The original is near its context limit. It may need the agent's own compaction before answering; complete conversation history remains preserved.")
+	}
+	if opt.Via != ViaImport && (opt.IncludeChildren() || opt.WithForks) {
+		if gd, ok := src.Module.(agent.GraphDiscoverer); ok {
+			if gr, okR := src.Module.(agent.GraphReader); okR {
+				if _, okGW := tgt.Module.(agent.GraphWriter); okGW {
+					gs, err := gd.DiscoverGraph(ctx, srcHost, src.Install, s, agent.GraphOptions{
+						IncludeChildren: opt.IncludeChildren(),
+						IncludeForks:    opt.WithForks,
+						OnlyChildren:    opt.OnlyChildren,
+					})
+					if err != nil {
+						return nil, fmt.Errorf("discovering session tree: %w", err)
+					}
+					if len(gs.Nodes) > 1 || len(gs.NotePaths) > 0 {
+						return buildGraphContinue(ctx, p, in, opt, srcHost, targetHost, gs, gr, &seg, fullNodes, capacity)
+					}
+				}
+			}
+		}
 	}
 	prof := writer.Profile(tgt.Install)
 	var redact func([]byte) ([]byte, int)
@@ -250,6 +274,9 @@ func buildContinue(ctx context.Context, in Input, opt Options) (*Plan, error) {
 		}
 	}
 	p.Resume = tgt.Module.Resume(tgt.Install, p.Placement.Key, p.Placement, p.resumeOpts)
+	if tgtStore != "" && len(p.Resume.Argv) == 0 {
+		appendUniqueWarning(p, storeLandingWarning(tgt.Module, tgt.Install, tgtStore))
+	}
 	planNative(ctx, p, in, opt)
 	if cp.Via == ViaImport && !(src.Machine.Local && src.Machine.Name == tgt.Machine.Name) && p.native == nil {
 		p.Blockers = append(p.Blockers, fmt.Sprintf("--via import reads the session on this machine, so %s must be installed here to keep its copy here first", src.Module.Spec().Name))
@@ -579,7 +606,7 @@ func importThen(ctx context.Context, p *Plan, in Input, h agent.Host, j *journal
 	}
 	idReplica := p.manifest.Upsert(lineage.Replica{Endpoint: in.Target.Machine.Facts.Endpoint, Binding: in.Target.Install.BindingID(), Key: s.Key, Line: p.targetLine, Location: p.Target.Location, AgentVersion: in.Target.Install.Version, Time: seg.Header.Created})
 	p.manifest.ReplaceProjection(idReplica, seg.Cursor, projection, p.sourceState.Heads, []string{"vendor import; per-turn fidelity not verified"})
-	req := ir.WriteRequest{OperationID: p.OperationID, Mode: ir.WriteAppend, SessionID: string(id), Expect: seg.Cursor, Header: cp.header, Items: cp.items}
+	req := ir.WriteRequest{OperationID: p.OperationID, Mode: ir.WriteAppend, SessionID: string(id), TargetStore: p.Placement.TargetStore, Expect: seg.Cursor, Header: cp.header, Items: cp.items}
 	if err = operationRequest(env, p, req, nativeDst, ir.Cursor{}); err != nil {
 		return ir.WriteResult{}, err
 	}
@@ -658,6 +685,10 @@ func applyContinue(ctx context.Context, p *Plan, in Input, env Env) (*Result, er
 	if err != nil {
 		return res, err
 	}
+	if p.Graph != nil {
+		return applyGraphContinue(ctx, p, in, env, j, h, res, step)
+	}
+	emitProgress(ctx, env, ProgressUpdate{Label: "preserving portable archive", Phase: "archive", Percent: 15})
 	if err := agent.CheckSpace(h.FS(), cp.Report.Archive, int64(len(cp.archive))); err != nil {
 		return nil, err
 	}
@@ -686,7 +717,7 @@ func applyContinue(ctx context.Context, p *Plan, in Input, env Env) (*Result, er
 	if cp.Via == ViaImport {
 		w, err = importThen(ctx, p, in, h, j, env, nativeDst, step)
 	} else {
-		req := ir.WriteRequest{OperationID: p.OperationID, Mode: ir.WriteNew, SessionID: string(p.Placement.Key.Session), Header: cp.header, Items: cp.items}
+		req := ir.WriteRequest{OperationID: p.OperationID, Mode: ir.WriteNew, SessionID: string(p.Placement.Key.Session), TargetStore: p.Placement.TargetStore, Header: cp.header, Items: cp.items}
 		if cp.Relation == RelationAppend {
 			req.Mode, req.Expect = ir.WriteAppend, cp.expect
 		}
@@ -698,6 +729,7 @@ func applyContinue(ctx context.Context, p *Plan, in Input, env Env) (*Result, er
 			return res, err
 		}
 		step(fmt.Sprintf("writing the session for %s", tgt.Module.Spec().Name))
+		emitProgress(ctx, env, ProgressUpdate{Label: fmt.Sprintf("writing the session for %s", tgt.Module.Spec().Name), Phase: "write", Percent: 45})
 		w, err = tgt.Module.(agent.Writer).Write(ctx, h, tgt.Install, req)
 		if err == nil {
 			err = recordVendorWritten(ctx, j, tgt, h, p.Placement.Key, req, w)
@@ -719,6 +751,7 @@ func applyContinue(ctx context.Context, p *Plan, in Input, env Env) (*Result, er
 	env.Audit.Write(audit.Entry{Action: "continue.write", Host: p.Source.Location, Session: p.Placement.Key.String(),
 		Detail: map[string]any{"from": p.Key.String(), "path": w.Path, "bytes": res.Bytes, "relation": cp.Relation, "via": cp.Via, "journal": j.ID}})
 
+	emitProgress(ctx, env, ProgressUpdate{Label: "recording lineage receipts", Phase: "lineage", Percent: 85})
 	if err := recordContinuation(ctx, p, in, j, w, nativeDst, nativeHead, res); err != nil {
 		return res, err
 	}
@@ -736,6 +769,7 @@ func applyContinue(ctx context.Context, p *Plan, in Input, env Env) (*Result, er
 	if err := j.SealWith(ctx, reachOf(ctx, p, in)); err != nil {
 		res.Warnings = append(res.Warnings, "could not record what this changed, for a safe undo: "+err.Error())
 	}
+	emitProgress(ctx, env, ProgressUpdate{Label: "done", Phase: "done", Percent: 100})
 	step("done")
 	return res, nil
 }

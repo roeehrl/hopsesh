@@ -126,9 +126,10 @@ type CodeData struct {
 
 // KindData is agent.SessionKind: sessions hidden unless the user shows them.
 type KindData struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-	Note string `json:"note"`
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Note      string `json:"note"`
+	DefaultOn bool   `json:"defaultOn,omitempty"`
 }
 
 // Data returns s as data. Lists and maps are never null, so a reader can iterate them.
@@ -142,7 +143,7 @@ func Data(s agent.Spec) SpecData {
 		SQLFiles: list(s.SQLFiles), SQLTables: list(s.SQLTables), SQLDenied: list(s.SQLDenied),
 	}
 	for _, k := range s.Kinds {
-		d.Kinds = append(d.Kinds, KindData{ID: k.ID, Name: k.Name, Note: k.Note})
+		d.Kinds = append(d.Kinds, KindData{ID: k.ID, Name: k.Name, Note: k.Note, DefaultOn: k.DefaultOn})
 	}
 	d.Plans = s.Plans
 	if x := s.Desktop; x != nil {

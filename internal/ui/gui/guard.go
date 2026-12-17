@@ -602,6 +602,56 @@ func (a *App) RestoreBlock(machine, key string) error {
 	return core.RestoreBlock(e.Session.Key)
 }
 
+func (a *App) localTreeEntry(ctx context.Context, core *app.App, machine, key string) (*app.Inventory, app.Entry, error) {
+	a.mu.Lock()
+	e, err := a.find(machine, key)
+	a.mu.Unlock()
+	if err != nil {
+		return nil, app.Entry{}, err
+	}
+	if e.Machine != app.LocalName() {
+		return nil, app.Entry{}, errors.New("the original is on " + e.Machine + ": manage its block in hopsesh there")
+	}
+	fresh := core.Scan(ctx, app.ScanOptions{SkipGit: true, Hosts: []string{app.LocalName()}})
+	for _, cand := range fresh.Entries {
+		if cand.Machine == e.Machine && cand.Session.Key == e.Session.Key {
+			e = cand
+			break
+		}
+	}
+	return fresh, e, nil
+}
+
+// ReleaseTree removes movement blocks across a session tree on this machine and
+// returns how many sessions were unblocked.
+func (a *App) ReleaseTree(machine, key string) (int, error) {
+	core := a.snapshot()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	fresh, e, err := a.localTreeEntry(ctx, core, machine, key)
+	if err != nil {
+		return 0, err
+	}
+	defer fresh.Close()
+	keys, err := core.ReleaseTree(ctx, fresh, e)
+	return len(keys), err
+}
+
+// RestoreTreeBlock puts removed movement blocks back across a session tree on this
+// machine and returns how many sessions were updated.
+func (a *App) RestoreTreeBlock(machine, key string) (int, error) {
+	core := a.snapshot()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	fresh, e, err := a.localTreeEntry(ctx, core, machine, key)
+	if err != nil {
+		return 0, err
+	}
+	defer fresh.Close()
+	keys, err := core.RestoreTreeBlock(ctx, fresh, e)
+	return len(keys), err
+}
+
 // refuseOldCopy refuses to continue, move or plan from e when it is a copy a move left
 // behind (app.OldCopy): its session goes on where it moved. The window offers to continue
 // it anyway, confirmed, instead (ContinueOriginalAnyway, or ReleaseOriginal here).

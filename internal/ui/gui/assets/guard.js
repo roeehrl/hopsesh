@@ -353,4 +353,13 @@ export async function removeBlock(e, onDone) {
 export async function restoreBlock(e, onDone) {
   try { await api("RestoreBlock", e.machine, e.key); toast("Block restored"); onDone?.(); } catch (err) { fail(err); }
 }
+export async function removeTreeBlock(e, onDone) {
+  const yes = await ask({ title: "Remove the block across this session tree?", ok: "Remove tree block", danger: true,
+    body: `The active tree ${activeAt(e)} stays the one to continue. Removing the block across this copy and its sub-sessions lets you continue here, causing copies to diverge.` });
+  if (!yes) return;
+  try { const n = await api("ReleaseTree", e.machine, e.key); toast(`Block removed across ${n} session${n === 1 ? "" : "s"} in tree`); onDone?.(); } catch (err) { fail(err); }
+}
+export async function restoreTreeBlock(e, onDone) {
+  try { const n = await api("RestoreTreeBlock", e.machine, e.key); toast(`Block restored across ${n} session${n === 1 ? "" : "s"} in tree`); onDone?.(); } catch (err) { fail(err); }
+}
 export const guardMode = () => state.info?.defaults?.original || "block";

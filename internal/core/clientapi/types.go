@@ -82,6 +82,51 @@ type Session struct {
 	MovedTo *Hop `json:"movedTo,omitempty"`
 	// Owner is the program running it, from its owner record (see docs/client-api.md).
 	Owner *Owner `json:"owner,omitempty"`
+	// Subagents is the count of discovered child sub-sessions/subagents under this root.
+	Subagents int `json:"subagents,omitempty"`
+}
+
+// TreeParams asks for the session tree rooted at a session in the catalog.
+type TreeParams struct {
+	Session      string `json:"session"`
+	IncludeForks bool   `json:"includeForks,omitempty"`
+}
+
+// TreeNode is one node in a session tree returned by session.tree.
+type TreeNode struct {
+	ID        string   `json:"id"`
+	ParentID  string   `json:"parentId,omitempty"`
+	Edge      string   `json:"edge,omitempty"`
+	Depth     int      `json:"depth,omitempty"`
+	Name      string   `json:"name,omitempty"`
+	Title     string   `json:"title,omitempty"`
+	Role      string   `json:"role,omitempty"`
+	TypeName  string   `json:"typeName,omitempty"`
+	DesktopID string   `json:"desktopId,omitempty"`
+	Dir       string   `json:"dir,omitempty"`
+	Branch    string   `json:"branch,omitempty"`
+	AddedDirs []string `json:"addedDirs,omitempty"`
+	Status    string   `json:"status,omitempty"`
+	Live      Live     `json:"live"`
+}
+
+// SessionTree describes the hierarchy rooted at a session.
+type SessionTree struct {
+	Root      SessionKey `json:"root"`
+	Nodes     []TreeNode `json:"nodes"`
+	NotePaths []string   `json:"notePaths,omitempty"`
+}
+
+// UnblockTreeParams removes or restores the movement block across a session tree on this machine.
+type UnblockTreeParams struct {
+	Session string `json:"session"`
+	Restore bool   `json:"restore,omitempty"`
+}
+
+// UnblockTreeResult lists the session keys affected by session.unblockTree.
+type UnblockTreeResult struct {
+	Released []SessionKey `json:"released,omitempty"`
+	Restored []SessionKey `json:"restored,omitempty"`
 }
 
 // Live is whether the session is open now.
@@ -157,7 +202,39 @@ type PlanParams struct {
 	Worktree string `json:"worktree,omitempty"`
 	// CarryRules adds the user's instructions for every project of the session's agent to
 	// the briefing, when it is continued in another agent.
-	CarryRules bool `json:"carryRules,omitempty"`
+	CarryRules   bool     `json:"carryRules,omitempty"`
+	WithChildren *bool    `json:"withChildren,omitempty"`
+	WithForks    bool     `json:"withForks,omitempty"`
+	SkipLive     bool     `json:"skipLive,omitempty"`
+	OnlyChildren []string `json:"onlyChildren,omitempty"`
+}
+
+// PlanGraphNode describes one node inside a planned session tree transfer.
+type PlanGraphNode struct {
+	SourceID       string   `json:"sourceId"`
+	TargetID       string   `json:"targetId,omitempty"`
+	ParentSourceID string   `json:"parentSourceId,omitempty"`
+	Edge           string   `json:"edge,omitempty"`
+	Depth          int      `json:"depth,omitempty"`
+	Name           string   `json:"name,omitempty"`
+	Title          string   `json:"title,omitempty"`
+	Role           string   `json:"role,omitempty"`
+	Dir            string   `json:"dir,omitempty"`
+	TargetDir      string   `json:"targetDir,omitempty"`
+	Branch         string   `json:"branch,omitempty"`
+	Status         string   `json:"status,omitempty"`
+	Live           bool     `json:"live,omitempty"`
+	Skipped        bool     `json:"skipped,omitempty"`
+	SkipReason     string   `json:"skipReason,omitempty"`
+	Action         string   `json:"action,omitempty"`
+	AddedDirs      []string `json:"addedDirs,omitempty"`
+}
+
+// PlanGraph describes the session tree that a plan will transfer.
+type PlanGraph struct {
+	RootID      string          `json:"rootId"`
+	Nodes       []PlanGraphNode `json:"nodes"`
+	SharedNotes []string        `json:"sharedNotes,omitempty"`
 }
 
 // Plan is what a move or continuation would do. Nothing has changed yet.
@@ -180,6 +257,7 @@ type Plan struct {
 	Protected bool       `json:"protected"`        // the original will be blocked from going on
 	Owner     *Owner     `json:"owner,omitempty"`  // another program runs the original: it must stop it first
 	Live      bool       `json:"live,omitempty"`   // the original is open now
+	Graph     *PlanGraph `json:"graph,omitempty"`  // session tree nodes and shared notes when transferring a tree
 }
 
 // Note levels.
@@ -271,7 +349,25 @@ type Receipt struct {
 	Worktree string   `json:"worktree,omitempty"`
 	Pushed   string   `json:"pushed,omitempty"`  // the branch pushed first
 	Stopped  bool     `json:"stopped,omitempty"` // the original was stopped
-	Warnings []string `json:"warnings,omitempty"`
+	Warnings []string      `json:"warnings,omitempty"`
+	Graph    *ReceiptGraph `json:"graph,omitempty"`
+}
+
+// ReceiptGraphNode records one node written during a tree transfer.
+type ReceiptGraphNode struct {
+	SourceID string `json:"sourceId"`
+	TargetID string `json:"targetId"`
+	Edge     string `json:"edge,omitempty"`
+	Title    string `json:"title,omitempty"`
+	Dir      string `json:"dir,omitempty"`
+	Action   string `json:"action,omitempty"`
+	Path     string `json:"path,omitempty"`
+}
+
+// ReceiptGraph describes all nodes and shared notes written during a tree transfer.
+type ReceiptGraph struct {
+	Nodes     []ReceiptGraphNode `json:"nodes"`
+	NotePaths []string           `json:"notePaths,omitempty"`
 }
 
 // UndoParams reverses an applied plan.

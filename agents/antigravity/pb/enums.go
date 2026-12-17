@@ -45,9 +45,10 @@ func Enums() []EnumSpec {
 			"CORTEX_TRAJECTORY_TYPE_CASCADE": TrajectoryCascade,
 		}},
 		{Name: "exa.cortex_pb.CortexTrajectorySource", Values: map[string]int32{
-			"CORTEX_TRAJECTORY_SOURCE_SUBAGENT": TrajectorySubagent,
-			"CORTEX_TRAJECTORY_SOURCE_CLI":      TrajectoryCLI,
-			"CORTEX_TRAJECTORY_SOURCE_JETBOX":   TrajectoryApp,
+			"CORTEX_TRAJECTORY_SOURCE_CASCADE_CLIENT": TrajectoryCascadeClient,
+			"CORTEX_TRAJECTORY_SOURCE_SUBAGENT":       TrajectorySubagent,
+			"CORTEX_TRAJECTORY_SOURCE_CLI":            TrajectoryCLI,
+			"CORTEX_TRAJECTORY_SOURCE_JETBOX":         TrajectoryApp,
 		}},
 		{Name: "exa.cortex_pb.CascadeRunStatus", ByName: true, Values: map[string]int32{
 			"CASCADE_RUN_STATUS_IDLE":      1,
@@ -67,8 +68,9 @@ const (
 	SourceModel = 2
 	SourceUser  = 4 // CORTEX_STEP_SOURCE_USER_EXPLICIT: the person typed it
 
-	TrajectoryCascade  = 4
-	TrajectorySubagent = 16
-	TrajectoryCLI      = 17
-	TrajectoryApp      = 18
+	TrajectoryCascade       = 4
+	TrajectoryCascadeClient = 1
+	TrajectorySubagent      = 16
+	TrajectoryCLI           = 17
+	TrajectoryApp           = 18
 )

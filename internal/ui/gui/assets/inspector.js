@@ -370,6 +370,94 @@ function history(e) {
         h("div", {}, h("div", {}, x.what), x.loss?.length ? h("div", {class:"muted",style:"font-size:12px"}, `Fidelity: ${x.loss.join("; ")}`) : null, h("div", { class: "muted", style: "font-size:11px" }, when(x.when)))))] : null);
 }
 
+const subsessionsCache = new Map();
+const subEdgeWord = (edge) => ({ subagent: "subagent", "side-session": "side-session", fork: "branch", teammate: "teammate" }[edge] || edge || "sub-session");
+
+function subsessions(e) {
+  const forks = e.forkDestinations || [];
+  if (e.cloud || (!(e.subagents > 0) && !(e.forks > 0) && !e.parentKey && !e.nativeParent && !e.parentSession && !forks.length)) return null;
+  const k = `${e.machine}\u0000${e.key}\u0000${e.lastActive || ""}\u0000${e.subagents}\u0000${e.forks || 0}\u0000${forks.length}`;
+  const body = h("div", { class: "ins-subsessions" });
+  const forkMap = new Map(forks.map((f) => [f.machine + "\u0000" + f.key, f]));
+  const forkByKey = new Map(forks.map((f) => [f.key, f]));
+  const jumpRow = (machine, key, title) => {
+    const dest = copyEntry(machine, key) || { machine, key, title };
+    selectDestination(dest);
+  };
+  const draw = (res) => {
+    const items = [];
+    if (e.parentKey || e.nativeParent || e.parentSession) {
+      const label = (e.nativeParent || (e.journey?.fork && !e.parentSession)) ? "branched from" : "spawned from";
+      const pTitle = e.parentTitle || e.nativeParent || e.parentSession;
+      items.push(h("div", { class: "tree-child" },
+        h("span", { class: "edge-badge" }, label),
+        e.parentKey
+          ? h("button", { type: "button", class: "link tc-jump", title: pTitle, onclick: () => jumpRow(e.machine, e.parentKey, pTitle) }, pTitle)
+          : h("span", { class: "tc-title", title: pTitle }, pTitle)));
+    }
+    const rawNodes = (res?.nodes || []).slice(1);
+    const seenKeys = new Set();
+    for (const n of rawNodes) {
+      if (n.key) seenKeys.add(n.key);
+      const fd = n.key ? (forkMap.get(e.machine + "\u0000" + n.key) || forkByKey.get(n.key)) : null;
+      const targetKey = fd?.key || n.key;
+      const targetMachine = fd?.machine || e.machine;
+      const title = n.title || fd?.title || n.name || n.id;
+      const whereMeta = fd ? [fd.agent !== e.agent ? fd.agentName : "", fd.storeLabel && fd.storeLabel !== e.storeLabel ? fd.storeLabel : "", fd.machine !== e.machine ? fd.machine : ""].filter(Boolean).join(" · ") : "";
+      items.push(h("div", { class: "tree-child", style: `--depth:${Math.min(n.depth || 1, 4)}` },
+        h("span", { class: "edge-badge" }, subEdgeWord(n.edge)),
+        targetKey
+          ? h("button", { type: "button", class: "link tc-jump", title, onclick: () => jumpRow(targetMachine, targetKey, title) }, title)
+          : h("span", { class: "tc-title", title }, title),
+        n.live ? h("span", { class: "dot working", title: "Open now" }) : null,
+        whereMeta ? h("span", { class: "chip mini-store" }, whereMeta) : null,
+        (n.cwd || n.gitBranch) ? h("span", { class: "tc-meta mono muted" }, [n.gitBranch, n.cwd && n.cwd !== e.cwd ? n.cwd : ""].filter(Boolean).join(" · ")) : null));
+    }
+    for (const fd of forks) {
+      if (seenKeys.has(fd.key)) continue;
+      const whereMeta = [fd.agent !== e.agent ? fd.agentName : "", fd.storeLabel && fd.storeLabel !== e.storeLabel ? fd.storeLabel : "", fd.machine !== e.machine ? fd.machine : ""].filter(Boolean).join(" · ");
+      items.push(h("div", { class: "tree-child", style: "--depth:1" },
+        h("span", { class: "edge-badge" }, subEdgeWord(fd.kind)),
+        h("button", { type: "button", class: "link tc-jump", title: fd.title || fd.key, onclick: () => jumpRow(fd.machine, fd.key, fd.title) }, fd.title || fd.key),
+        whereMeta ? h("span", { class: "chip mini-store" }, whereMeta) : null));
+    }
+    if (res?.error && !items.length) {
+      fill(body, h("span", { class: "err", style: "font-size:12px" }, res.error));
+      return;
+    }
+    if (!items.length && !(res?.notePaths || []).length) {
+      fill(body, h("span", { class: "muted", style: "font-size:12px" }, "No sub-sessions or branches found."));
+      return;
+    }
+    fill(body,
+      items,
+      res?.notePaths?.length ? h("div", { class: "muted", style: "font-size:11.5px;margin-top:4px" }, `Shared notes: ${res.notePaths.join(", ")}`) : null);
+  };
+  const load = async () => {
+    if (subsessionsCache.has(k)) { draw(subsessionsCache.get(k)); return; }
+    if (!(e.subagents > 0) && !(e.forks > 0)) { draw({ nodes: [], notePaths: [] }); return; }
+    if (forks.length || e.parentKey) draw({ nodes: [], notePaths: [] });
+    else fill(body, h("span", { class: "muted", style: "font-size:12px" }, "Loading sub-sessions…"));
+    try {
+      const res = await api("SessionTree", e.machine, e.key, true);
+      subsessionsCache.set(k, res);
+      if (body.isConnected) draw(res);
+    } catch (err) {
+      const failRes = { error: cap(errText(err)) };
+      subsessionsCache.set(k, failRes);
+      if (body.isConnected) draw(failRes);
+    }
+  };
+  const totalCount = (e.subagents || 0) + (e.forks || 0) || forks.length || (e.parentKey ? 1 : 0);
+  const sec = section("subsessions", "Sub-sessions & branches", true, totalCount ? h("span", { class: "chip disc-n" }, String(totalCount)) : null, body);
+  const toggle = sec.querySelector(".disc-h");
+  toggle?.addEventListener("click", () => {
+    if (toggle.getAttribute("aria-expanded") === "true") load();
+  });
+  if (sectionOpen("subsessions", true)) load();
+  return sec;
+}
+
 function details(e) {
   const kv = (label, value) => value ? [h("dt", {}, label), h("dd", {}, value)] : null;
   const id = e.cloud ? e.cloud.id : e.session || e.key.split("/").pop();
@@ -379,6 +467,9 @@ function details(e) {
     kv("File", e.path && !agentInfo(e.agent)?.virtual ? path(e.path, 11) : null),
     kv("Size", sizeOf(e) || null),
     kv("Agent", [e.agentName, e.agentVersion ? " " + e.agentVersion : ""].join("")),
+    kv("Store", e.storeLabel || null),
+    kv("Parent", e.parentKey ? h("button", { type: "button", class: "link", onclick: () => selectDestination({ machine: e.machine, key: e.parentKey, title: e.parentTitle }) }, e.parentTitle || e.parentKey)
+      : (e.nativeParent || e.parentSession || null)),
     kv("Machine", e.cloud ? cloudTitle(e.machine) : e.machine === here() ? `${e.machine} (${sys.here})` : e.machine),
     kv("Last active", e.lastActive ? when(e.lastActive) : null)));
 }
@@ -411,7 +502,7 @@ export function inspector(e, previous=null) {
   const journey = () => { setSection("copies", true); refresh(e); $("#sec-copies")?.scrollIntoView({block:"nearest"}); };
   return h("aside", { class: "inspector", id: "inspector", "aria-label": e.cloud ? `Cloud ${e.cloud.noun || "session"} details` : "Session details", "data-key": e.machine + "\u0000" + e.key, "data-signature":signature, "data-conversation-key":conversationKey },
     header(e, journey), actionRow(e, m), oldCopiesSection(e, selectDestination), isOldCopy(e) ? null : movementNotice(e, selectDestination, journey),
-    returnSection(m), openIn(e, m), retained || conversation(e), repository(e), history(e), details(e), e.cloud ? cloudNotes(e) : null);
+    returnSection(m), openIn(e, m), retained || conversation(e), repository(e), subsessions(e), history(e), details(e), e.cloud ? cloudNotes(e) : null);
 }
 
 function returnSection(m) {

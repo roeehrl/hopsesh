@@ -343,3 +343,54 @@ func TestFieldBytesAndSetBytes(t *testing.T) {
 		t.Fatal("set bytes on a varint")
 	}
 }
+
+func TestReadGenericInvokeSubagentAndSpec(t *testing.T) {
+	traj := new(Builder).
+		String(5, "parent-uuid").
+		String(6, "root-uuid").
+		Varint(17, 1).
+		Message(8, new(Builder).String(1, "research").String(2, "Echo Tester").String(3, "Reply PONG").Varint(4, 1)).
+		Encode()
+	tr, err := ReadTrajectory(traj)
+	if err != nil {
+		t.Fatalf("ReadTrajectory: %v", err)
+	}
+	if tr.SubagentType != "research" || tr.SubagentRole != "Echo Tester" || tr.SubagentPrompt != "Reply PONG" || !tr.SubagentInherit {
+		t.Fatalf("unexpected subagent_spec in trajectory: %+v", tr)
+	}
+
+	inv := new(Builder).
+		Message(1, new(Builder).String(1, "research").String(2, "Echo Tester").String(3, "Reply PONG")).
+		Message(2, new(Builder).String(1, "sub-conv-1").String(2, "file:///Users/alice/src/demo/.gemini/brain/sub-conv-1/transcript.jsonl")).
+		Encode()
+	anyVal := new(Builder).
+		String(1, "type.googleapis.com/exa.cortex.core.tools.InvokeSubagent").
+		Raw(2, inv)
+	res := new(Builder).
+		String(1, `Created subagent {"conversationId":"sub-conv-1"}`).
+		Message(6, anyVal)
+	step := new(Builder).
+		Varint(1, StepGeneric).
+		Varint(4, 3).
+		Message(140, new(Builder).Message(2, res)).
+		Encode()
+
+	st, err := ReadStep(step)
+	if err != nil {
+		t.Fatalf("ReadStep: %v", err)
+	}
+	if st.Subagent == nil || st.Subagent.TypeName != "research" || st.Subagent.Role != "Echo Tester" || st.Subagent.Prompt != "Reply PONG" {
+		t.Fatalf("unexpected decoded SubagentRun: %+v", st.Subagent)
+	}
+	if len(st.Subagent.Conversations) != 1 || st.Subagent.Conversations[0] != "sub-conv-1" {
+		t.Fatalf("expected conversation sub-conv-1, got %+v", st.Subagent.Conversations)
+	}
+
+	out, err := Rewrite(step, StepMessage, mapper("/Users/alice/src/demo", "/home/bob/demo", "file:///Users/alice/src/demo", "file:///home/bob/demo"))
+	if err != nil {
+		t.Fatalf("Rewrite failed on Generic InvokeSubagent: %v", err)
+	}
+	if !bytes.Contains(out, []byte("file:///home/bob/demo/.gemini/brain/sub-conv-1/transcript.jsonl")) {
+		t.Fatalf("expected log_absolute_uri rewritten inside Any value")
+	}
+}

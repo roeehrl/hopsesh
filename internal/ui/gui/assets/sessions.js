@@ -392,6 +392,144 @@ function cloudNotices(c) {
 
 // ---- Rows ----
 
+const expandedTrees = new Set();
+const treeCache = new Map();
+const treeLoading = new Set();
+
+const treeEdgeLabel = (edge) => ({ subagent: "subagent", "side-session": "side-session", fork: "branch", teammate: "teammate" }[edge] || edge || "sub-session");
+
+function clipChip(s, maxLen = 24) {
+  if (!s || s.length <= maxLen) return s || "";
+  return s.slice(0, maxLen - 1) + "…";
+}
+
+function treeSummaryLabel(e) {
+  const subs = e.subagents || 0;
+  const forks = e.forks || (e.forkDestinations || []).filter((f) => f.kind === "fork").length;
+  if (subs > 0 && forks > 0) return `${subs} sub · ${count(forks, "branch", "branches")}`;
+  if (subs > 0) return count(subs, "sub-session");
+  if (forks > 0) return count(forks, "branch", "branches");
+  const dests = e.forkDestinations || [];
+  return dests.length ? count(dests.length, "sub-session") : "";
+}
+
+function hasTreeBadge(e) {
+  return !e.cloud && ((e.subagents > 0) || (e.forks > 0) || (e.forkDestinations || []).length > 0);
+}
+
+async function toggleTree(e) {
+  const k = entryKey(e);
+  if (expandedTrees.has(k)) {
+    expandedTrees.delete(k);
+    render();
+    return;
+  }
+  expandedTrees.add(k);
+  if ((e.subagents > 0 || e.forks > 0) && !treeCache.has(k) && !treeLoading.has(k)) {
+    treeLoading.add(k);
+    render();
+    try {
+      const res = await api("SessionTree", e.machine, e.key, true);
+      treeCache.set(k, res);
+    } catch (err) {
+      treeCache.set(k, { error: cap(errText(err)), nodes: [] });
+    } finally {
+      treeLoading.delete(k);
+      if (current === "sessions") render();
+    }
+    return;
+  }
+  render();
+}
+
+function treeChip(e) {
+  if (!hasTreeBadge(e)) return null;
+  const open = expandedTrees.has(entryKey(e));
+  const label = treeSummaryLabel(e);
+  return h("button", {
+    type: "button",
+    class: "chip tree-chip keep",
+    tabindex: "-1",
+    "aria-expanded": open ? "true" : "false",
+    "aria-label": `${open ? "Hide" : "Show"} ${label} of ${e.title}`,
+    onclick: (ev) => { ev.stopPropagation(); toggleTree(e); },
+  }, h("span", { "aria-hidden": "true" }, open ? "▾" : "▸"), h("span", { class: "chip-t" }, label));
+}
+
+function parentChip(e) {
+  if (e.cloud || (!e.parentKey && !e.nativeParent && !e.parentSession)) return null;
+  const isFork = !!(e.nativeParent || (e.journey?.fork && !e.parentSession));
+  const kindWord = isFork ? "branch of " : "sub-session of ";
+  const pTitle = e.parentTitle || (e.nativeParent || e.parentSession || "").slice(0, 8);
+  return h("button", {
+    type: "button",
+    class: "chip parent-chip keep",
+    tabindex: "-1",
+    title: e.parentKey ? `Show parent session “${pTitle}”` : `Parent session ${e.nativeParent || e.parentSession}`,
+    onclick: (ev) => {
+      ev.stopPropagation();
+      if (e.parentKey) {
+        showEntry({ machine: e.machine, key: e.parentKey });
+        reveal();
+      }
+    },
+  }, h("span", { class: "chip-t" }, `↳ ${kindWord}${clipChip(pTitle)}`));
+}
+
+function treeChildren(e) {
+  if (!hasTreeBadge(e)) return null;
+  const k = entryKey(e);
+  if (!expandedTrees.has(k)) return null;
+  const res = treeCache.get(k);
+  const forks = e.forkDestinations || [];
+  const forkMap = new Map(forks.map((f) => [f.machine + "\u0000" + f.key, f]));
+  const forkByKey = new Map(forks.map((f) => [f.key, f]));
+  const body = [];
+  if (!res && treeLoading.has(k) && !forks.length) {
+    body.push(h("div", { class: "tree-child muted" }, "Loading sub-sessions…"));
+  } else if (res?.error && !forks.length) {
+    body.push(h("div", { class: "tree-child err" }, res.error));
+  } else {
+    const nodes = (res?.nodes || []).slice(1);
+    const seenKeys = new Set();
+    const knownEntries = new Map(entries().map((x) => [x.machine + "\u0000" + x.key, x]));
+    const jumpNode = (machine, key) => {
+      showEntry({ machine, key });
+      reveal();
+    };
+    for (const n of nodes) {
+      if (n.key) seenKeys.add(n.key);
+      const fd = n.key ? (forkMap.get(e.machine + "\u0000" + n.key) || forkByKey.get(n.key)) : null;
+      const targetKey = fd?.key || n.key;
+      const targetMachine = fd?.machine || e.machine;
+      const clickable = !!(fd || (targetKey && (knownEntries.has(targetMachine + "\u0000" + targetKey) || copyEntry(targetMachine, targetKey))));
+      const title = n.title || fd?.title || n.name || n.id;
+      const whereMeta = fd ? [fd.agent !== e.agent ? fd.agentName : "", fd.storeLabel && fd.storeLabel !== e.storeLabel ? fd.storeLabel : "", fd.machine !== e.machine ? fd.machine : ""].filter(Boolean).join(" · ") : "";
+      body.push(h("div", { class: "tree-child", style: `--depth:${Math.min(n.depth || 1, 4)}` },
+        h("span", { class: "edge-badge" }, treeEdgeLabel(n.edge)),
+        clickable
+          ? h("button", { type: "button", class: "link tc-jump", title, onclick: (ev) => { ev.stopPropagation(); jumpNode(targetMachine, targetKey); } }, title)
+          : h("span", { class: "tc-title", title }, title),
+        n.live ? h("span", { class: "dot working", title: "Open now" }) : null,
+        whereMeta ? h("span", { class: "chip mini-store" }, whereMeta) : null,
+        (n.cwd || n.gitBranch) ? h("span", { class: "tc-meta mono muted" }, [n.gitBranch, n.cwd && n.cwd !== e.cwd ? n.cwd : ""].filter(Boolean).join(" · ")) : null));
+    }
+    for (const fd of forks) {
+      if (seenKeys.has(fd.key)) continue;
+      const whereMeta = [fd.agent !== e.agent ? fd.agentName : "", fd.storeLabel && fd.storeLabel !== e.storeLabel ? fd.storeLabel : "", fd.machine !== e.machine ? fd.machine : ""].filter(Boolean).join(" · ");
+      body.push(h("div", { class: "tree-child", style: "--depth:1" },
+        h("span", { class: "edge-badge" }, treeEdgeLabel(fd.kind)),
+        h("button", { type: "button", class: "link tc-jump", title: fd.title || fd.key, onclick: (ev) => { ev.stopPropagation(); jumpNode(fd.machine, fd.key); } }, fd.title || fd.key),
+        whereMeta ? h("span", { class: "chip mini-store" }, whereMeta) : null));
+    }
+    if (!body.length && !res?.notePaths?.length) body.push(h("div", { class: "tree-child muted" }, "No sub-sessions found."));
+    if (res?.notePaths?.length) {
+      body.push(h("div", { class: "tree-child muted" }, `${count(res.notePaths.length, "shared note")}: ${res.notePaths.join(", ")}`));
+    }
+  }
+  return h("div", { class: "tree-children", "data-tree-for": k, role: "group", "aria-label": `Sub-sessions of ${e.title}` }, body);
+}
+
 // chipFor is a presence chip: the place's picture and words, an amber dot when it waits.
 function chipFor(e, p) {
   const words = p.kind === "hopsesh" ? count(p.count, "tab") : placeName(p, e) + (p.count > 1 ? ` ×${p.count}` : "");
@@ -461,7 +599,12 @@ function row(e, level) {
  const chips = presenceChips(e);
 if(accountShown(e)) chips.push(h("span", {class:"chip account-chip"+(e.owner?.recorded?"":" unrecorded"),title:accountTitle(e)},h("span",{class:"chip-t"},accountShown(e))));
   if (e.cloud) chips.push(cloudChip(e.machine));
-  for (const k of e.kinds || []) chips.push(h("span", { class: "chip kind-chip", title: k.name.replace(/s$/, "") }, k.id));
+  for (const k of e.kinds || []) if (!e.storeLabel || k.id !== "app") chips.push(h("span", { class: "chip kind-chip", title: k.name.replace(/s$/, "") }, k.id));
+  if (e.storeLabel) chips.push(h("span", { class: "chip store-chip keep", title: `Stored in ${e.storeLabel}` }, h("span", { class: "chip-t" }, e.storeLabel)));
+  const pc = parentChip(e);
+  if (pc) chips.push(pc);
+  const tc = treeChip(e);
+  if (tc) chips.push(tc);
   // An old copy (the copy a move left behind) says where it went and what to watch for
   // instead of its role; the active copy carries one chip for its old copies' worst.
   const away = isOldCopy(e);
@@ -551,7 +694,7 @@ function body(shown, inScope) {
       h("button", { class: "link", onclick: () => { clearFilters(); if (list.text) { list.text = ""; $("#list-filter").value = ""; refreshList(); } } }, "Clear filters")));
     return h("div", { class: "empty" }, state.scope.kind === "needs" ? "Nothing needs you right now." : "No sessions here.");
   }
-  return [statusHeader(list.density === "compact"), tree(groupsOf(shown), row, state.sel ? state.sel.machine + "\u0000" + state.sel.key : "")];
+  return [statusHeader(list.density === "compact"), tree(groupsOf(shown), row, state.sel ? state.sel.machine + "\u0000" + state.sel.key : "", treeChildren)];
 }
 
 // refreshList draws the list again (a filter, the display, a group) and keeps the
@@ -587,7 +730,7 @@ function reconcileList(old, next, rows = null, usedRows = new Set()) {
   if (!structural) return next;
   for (const a of [...old.attributes]) if (!next.hasAttribute(a.name)) old.removeAttribute(a.name);
   for (const a of next.attributes) if (old.getAttribute(a.name) !== a.value) old.setAttribute(a.name,a.value);
-  const key = n => n.nodeType === 1 ? n.dataset.key || n.dataset.gkey : null;
+  const key = n => n.nodeType === 1 ? n.dataset.key || n.dataset.gkey || (n.dataset.treeFor ? "t\u0000" + n.dataset.treeFor : null) : null;
   const children = [...old.childNodes], used = new Set();
   let at = old.firstChild;
   for (const n of [...next.childNodes]) {
@@ -852,6 +995,7 @@ function mergeLocalScan(previous, scan) {
 export function acceptScan(scan){
  if(scan?.revision && state.scan?.revision && scan.revision<=state.scan.revision)return false;
  const partial=scan.discovering||scan.cached;
+ if(!partial)treeCache.clear();
  if(partial&&(readOnce||state.scan?.cached)) {
   const merged=mergeLocalScan(state.scan,scan);
   if(!merged)return false;

@@ -40,7 +40,7 @@ function commands() {
     { label: "Display options", hint: keys("mod+J"), run: () => listCommand("display") },
     { label: "Filter sessions…", hint: sys.mac ? "⇧⌘F" : "Ctrl+Shift+F", run: () => listCommand("filter") },
     { label: "Clear filters", run: () => listCommand("clear-filters") },
-    ...[["repository", "Repository"], ["location", "Location"], ["agent", "Agent"], ["status", "Status"], ["last-active", "Last active"], ["none", "None"]]
+    ...[["family", "Conversation family"], ["tree", "Session tree"], ["repository", "Repository"], ["location", "Location"], ["agent", "Agent"], ["status", "Status"], ["last-active", "Last active"], ["none", "None"]]
       .map(([v, n]) => ({ label: `Group by: ${n}`, sub: list.groupBy === v ? "now" : "", run: () => listCommand("group:" + v) })),
     ...[["last-active", "Last active"], ["title", "Title"], ["status", "Status"], ["size", "Size"]]
       .map(([v, n]) => ({ label: `Sort by: ${n}`, sub: list.sortBy === v ? "now" : "", run: () => listCommand("sort:" + v) })),

@@ -58,6 +58,18 @@ func addPullFlags(cmd *cobra.Command) {
 	f.Bool("dry-run", false, "show the plan and stop")
 	f.Bool("yes", false, "do not ask for confirmation")
 	f.Bool("json", false, "output JSON")
+	addTreeTransferFlags(f)
+}
+
+func addTreeTransferFlags(f interface {
+	Bool(string, bool, string) *bool
+	StringSlice(string, []string, string) *[]string
+}) {
+	f.Bool("with-children", true, "include child sub-sessions, subagents, and teammates when moving or continuing")
+	f.Bool("root-only", false, "transfer only the root session without child sub-sessions or subagents")
+	f.Bool("with-forks", false, "include linked native and desktop user forks in a session tree transfer")
+	f.Bool("skip-live", false, "skip currently open child sub-sessions instead of blocking the transfer")
+	f.StringSlice("children", nil, "only include these child sub-sessions or forks (id, prefix, name, or title)")
 }
 
 func (r *run) pullOptions(cmd *cobra.Command) (move.Options, error) {
@@ -130,6 +142,25 @@ func (r *run) pullOptions(cmd *cobra.Command) (move.Options, error) {
 			return o, err
 		}
 		o.Note = strings.TrimSpace(string(b))
+	}
+	withChildren := true
+	if f.Lookup("with-children") != nil {
+		withChildren, _ = f.GetBool("with-children")
+	}
+	if f.Lookup("root-only") != nil {
+		if rootOnly, _ := f.GetBool("root-only"); rootOnly {
+			withChildren = false
+		}
+	}
+	o.WithChildren = &withChildren
+	if f.Lookup("with-forks") != nil {
+		o.WithForks, _ = f.GetBool("with-forks")
+	}
+	if f.Lookup("skip-live") != nil {
+		o.SkipLive, _ = f.GetBool("skip-live")
+	}
+	if f.Lookup("children") != nil {
+		o.OnlyChildren, _ = f.GetStringSlice("children")
 	}
 	return o, nil
 }
@@ -355,6 +386,9 @@ func (r *run) renderPlan(p *move.Plan) {
 	}
 	r.printf("  from      %s (%s)\n", p.Source.CWD, p.Key)
 	r.printf("  to        %s\n", p.Target.CWD)
+	if p.Placement.TargetStore != "" {
+		r.printf("  store     %s\n", p.Placement.TargetStore)
+	}
 	if p.Options.TargetSession != "" {
 		r.printf("  returning %s · account %s\n", p.Options.TargetSession, p.Options.TargetProfile)
 	}
@@ -419,6 +453,23 @@ func (r *run) renderPlan(p *move.Plan) {
 		}
 	} else {
 		r.printf("  files     %d (%s)\n", len(p.Files.Files), move.Human(p.Bytes))
+	}
+	if g := p.Graph; g != nil {
+		r.printf("  tree      %d session(s) in graph", len(g.Nodes))
+		if len(g.SharedNotes) > 0 {
+			r.printf(" · %d shared note(s)", len(g.SharedNotes))
+		}
+		r.printf("\n")
+		for _, np := range g.Nodes {
+			if np.SourceID == g.RootID {
+				continue
+			}
+			state := np.Action
+			if np.Skipped {
+				state = "skipped: " + np.SkipReason
+			}
+			r.printf("            [%s] %s (%s → %s · %s · %s)\n", nonEmpty(string(np.Edge), "child"), nonEmpty(np.Title, nonEmpty(np.Name, string(np.SourceID))), shortID(np.SourceID), shortID(np.TargetID), np.TargetCWD, state)
+		}
 	}
 	for _, w := range p.Warnings {
 		r.printf("  ! %s\n", w)
@@ -555,11 +606,26 @@ func (r *run) renderResult(p *move.Plan, res *move.Result) {
 	if res.SyncNote != "" {
 		r.printf("  Code: %s.\n", res.SyncNote)
 	}
+	if res.Graph != nil {
+		r.printf("  Tree: %d session(s) written", len(res.Graph.Nodes))
+		if len(res.Graph.NotePaths) > 0 {
+			r.printf(", %d shared note(s)", len(res.Graph.NotePaths))
+		}
+		r.printf(".\n")
+	}
 	for _, w := range res.Warnings {
 		r.printf("  ! %s\n", w)
 	}
 	r.printf("  Undo with: hopsesh undo %s\n\n", res.Journal)
-	r.printf("Continue it:\n\n  %s\n", res.Command)
+	if res.Command != "" {
+		r.printf("Continue it:\n\n  %s\n", res.Command)
+	} else if p.Placement.TargetStore == "antigravity" {
+		r.printf("Open it in the Antigravity desktop app.\n")
+	} else if p.Placement.TargetStore != "" {
+		r.printf("Open it in %s.\n", p.Placement.TargetStore)
+	} else {
+		r.printf("Continue it:\n\n  %s\n", res.Command)
+	}
 	if res.Notice != "" {
 		r.printf("\nThe original:\n  %s\n", res.Notice)
 	}
@@ -571,7 +637,19 @@ func (r *run) renderResult(p *move.Plan, res *move.Result) {
 // separate copy is asked for.
 func (r *run) folderChange(inv *app.Inventory, e app.Entry, in agent.ID, o move.Options) bool {
 	m := inv.Machine(e.Machine)
-	return o.TargetDir != "" && m != nil && m.Local && (in == "" || in == e.Agent) &&
+	if o.TargetStore != "" || m == nil || !m.Local || (in != "" && in != e.Agent) {
+		return false
+	}
+	if mod, ok := r.app.Module(e.Agent); ok {
+		if sel, ok := mod.(agent.StoreSelector); ok {
+			if st, ok := m.InstallProfile(e.Agent, e.Session.Key.Profile); ok {
+				if sel.TargetStoreFor(st, o.App, o.TargetStore) != sel.SessionStoreOf(e.Session) {
+					return false
+				}
+			}
+		}
+	}
+	return o.TargetDir != "" &&
 		(o.TargetProfile == "" || o.TargetProfile == e.Session.Key.Profile) &&
 		!o.Fork && !o.NewReplica && o.TargetSession == "" && r.app.CanChangeDir(inv, e)
 }

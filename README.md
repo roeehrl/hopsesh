@@ -276,6 +276,11 @@ machine or this one:
   can.
 - **`--via import`** lets Codex's own importer convert a Claude Code session; hopsesh adds its
   briefing and keeps it undoable.
+- **Session trees:** child sub-sessions, subagents, teammates, and shared notes transfer with
+  the root by default across Claude Code, Codex, OpenCode, and Antigravity (`ls --tree`
+  inspects them without cluttering the flat list; `--root-only`, `--with-forks`, `--skip-live`,
+  and `--children` select subsets, round trips delta-append matching children, and
+  `unblock --tree` unblocks a whole tree).
 
 Every plan shows a **loss report** (what was kept, what was shortened or summarised, which paths
 were mapped; reasoning from the other vendor is never carried). It also shows the **briefing**

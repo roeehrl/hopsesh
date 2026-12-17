@@ -15,16 +15,17 @@ let cur = null; // { e, target, sendTo, opts, plan, busy, applying }
 function defaults() {
   const d = state.info.defaults;
   return { worktree: "auto", remoteControl: false, notify: d.movementNotices !== false, fork: false, redact: false, clone: false, targetDir: "", reposDir: "",
-    syncCode: d.syncCode, push: d.pushSource, stopLocal: false, app: false, conflict: "",
+    syncCode: d.syncCode, push: d.pushSource, stopLocal: false, app: false, conflict: "", targetStore: "",
+    withChildren: true, withForks: false, skipLive: false,
     fidelity: "history", native: false, note: "", go: false, carryRules: false, ruleFiles: [], via: "", codeOnly: false, append: false, contextBudget: 0, older: "" };
 }
 
 // planFor opens the sheet for a session: target "" keeps its agent, sendTo pushes it;
 // codeOnly brings a cloud session's branch alone.
-export async function planFor(e, { target = "", sendTo = "", codeOnly = false, targetProfile = "", targetSession = "", bounded = false, fork = false, returnCandidate = null, launch = "" }) {
+export async function planFor(e, { target = "", sendTo = "", codeOnly = false, targetProfile = "", targetStore = "", targetSession = "", bounded = false, fork = false, returnCandidate = null, launch = "" }) {
   // Nothing is planned from a copy a move left behind: that would make a third copy.
   if (heldBack(e)) return;
-  cur = { e, target, sendTo, opts: Object.assign(defaults(), { operationId: crypto.randomUUID() }, { codeOnly, targetProfile, targetSession, bounded, fork, newReplica: fork || returnCandidate?.status === "missing", conflict: "" }), returnCandidate, plan: null, busy: false, applying: false };
+  cur = { e, target, sendTo, opts: Object.assign(defaults(), { operationId: crypto.randomUUID() }, { codeOnly, targetProfile, targetStore, targetSession, bounded, fork, newReplica: fork || returnCandidate?.status === "missing", conflict: "" }), returnCandidate, plan: null, busy: false, applying: false };
   fill(sheet, h("div", { class: "sheet-in" }, h("div", { class: "loading", role: "status", style: "min-height:240px" },
     sendTo ? `Asking hopsesh on ${sendTo} to plan it…` : "Working out the plan…")));
   if (!sheet.open) sheet.showModal();
@@ -56,7 +57,7 @@ export async function chooseTarget(e) {
   const go = h("button", { class: "btn primary", id: "go-target" });
   const sync = () => {
     go.disabled = !pick;
-    go.textContent = !pick ? "Choose a place" : pick.here ? (pick.local ? "Continue it where it is" : `Continue it on ${pick.machine}`) : `Move to ${label(pick)}${pick.folder !== "default" ? " · " + pick.folder : ""}${pick.tool === "app" ? " in " + pick.opensIn : ""}`;
+    go.textContent = !pick ? "Choose a place" : pick.here ? (pick.local ? "Continue it where it is" : `Continue it on ${pick.machine}`) : `Move to ${label(pick)}${pick.folder !== "default" ? " · " + pick.folder : ""}${pick.store ? " (" + pick.opensIn + ")" : pick.tool === "app" ? " in " + pick.opensIn : ""}`;
     for (const r of sheet.querySelectorAll(".target")) r.classList.toggle("on", r.dataset.i === String(ts.indexOf(pick)));
   };
   const rows = ts.map((t, i) => h("label", { class: "target" + (t.disabled ? " off" : ""), "data-i": String(i), "aria-disabled": t.disabled ? "true" : null },
@@ -75,7 +76,7 @@ export async function chooseTarget(e) {
       if (t.local) return import("./actions.js").then((a) => a.resumeIn(e, t.tool === "app" ? "app" : a.defaultPlace(e)));
       return onMachine(e).catch(fail);
     }
-    await planFor(e, { target: "", sendTo: t.local ? "" : t.machine, targetProfile: t.profile, launch: t.tool === "app" ? "app" : "" });
+    await planFor(e, { target: "", sendTo: t.local ? "" : t.machine, targetProfile: t.profile, targetStore: t.store || "", launch: t.tool === "app" ? "app" : "" });
   };
   fill(sheet, h("div", { class: "sheet-in" },
     h("div", { class: "sheet-body" }, h("h2", {}, `Move “${e.title}”`),
@@ -146,6 +147,7 @@ async function replan() {
     if (cur !== c || c.revision !== revision || !p) return;
     const newConflict = !!p.conflict && !c.plan?.conflict;
     c.plan = p;
+    if (p.graph?.nodes?.length > 1 || p.graph?.sharedNotes?.length > 0 || p.subagents > 0 || p.sourceEntry?.forks > 0) c.hadGraph = true;
     if(c.recoveryNotice && (p.blockers||[]).some(b=>/destination copy is open/.test(b))) c.recoveryNotice='The original session started running again. End it before adding the new work.';
 if(p.sourceEntry && c.e) c.e={...c.e,...p.sourceEntry};
     if(!c.sendTo && p.kind!=="fetch") {
@@ -264,6 +266,11 @@ function summaryContent(p) {
   const clones = r.action === "clone" ? 1 : (r.members || []).filter((m) => m.action === "clone").length;
   if (clones) add.push(count(clones, "clone"));
   if (r.worktree) add.push("1 worktree");
+  if (p.graph) {
+    const subs = (p.graph.nodes || []).filter((n, i) => i > 0 && !n.skipped).length;
+    if (subs) add.push(count(subs, "sub-session"));
+    if (p.graph.sharedNotes?.length) add.push(count(p.graph.sharedNotes.length, "shared note"));
+  }
   if (p.setAside) chg.push(`${count(p.setAside, "older copy", "older copies")} set aside`);
   if (p.stopHere) chg.push("1 quit here first");
   return h("div", { class: "summary", "aria-label": "What changes" },
@@ -342,14 +349,64 @@ function instructionPicker(p) {
 }
 const sourcePlace=p=>p.sourceHost===here()?`${p.sourceHost} (${sys.here})`:p.sourceHost;
 function launchControl(p,blocked) {
- const enabled=!p.machine&&(!p.noWork||p.resumeHere)&&p.kind!=="fetch", c=cur;
+ const canLaunch = p.canLaunch !== false;
+ const enabled=canLaunch&&!p.machine&&(!p.noWork||p.resumeHere)&&p.kind!=="fetch", c=cur;
  const label=place=>place==='app'?`${p.agent} app`:place==='here'?'Hopsesh Terminal':sys.terminal;
  const choices=[{id:'app',label:`Open in ${p.agent} app`,disabled:!p.can.app,why:p.can.appWhy||(!p.can.app?'Desktop opening is unavailable':null)},{id:'here',label:'Open in Hopsesh Terminal'},{id:'terminal',label:`Open in ${sys.terminal}`}];
  return h("div",{class:"launch-choice"},c.launchNotice?h("span",{class:"muted launch-notice"},c.launchNotice):null,
+  !canLaunch && p.targetStoreLabel && !p.machine && !p.resumeHere ? h("span", {class:"muted launch-notice"}, `Places the conversation in ${p.targetStoreLabel}; open it there after transfer.`) : null,
   enabled && p.continue && c.launch === "app" ? h("span", {class:"muted launch-notice"}, `Opens the conversation only. Send your next message in ${p.agent} to start a turn.`) : null,
   h("div",{class:"split transfer-launch"},
   h("button",{class:"btn primary big",id:"go",disabled:blocked,onclick:apply},h("span",{},h("span",{},verb(p)),enabled?h("small",{},`Open in ${label(c.launch||opensIn())}`):null),h("span",{class:"kbd"},keys("mod+enter"))),
   enabled?h("button",{class:"btn primary big split-chevron",disabled:!!c.busy||!!c.applying,'aria-label':'Choose where to open the continued session','aria-haspopup':'menu','aria-expanded':'false',onclick:ev=>openMenu(ev.currentTarget,choices.map(choice=>({...choice,radio:(c.launch||opensIn())===choice.id,run:async()=>{await api('SetPlace',c.target||c.e.agent,choice.id);state.info.places||={};state.info.places[c.target||c.e.agent]=choice.id;c.launch=choice.id;c.launchNotice='';await replan();sheet.querySelector('#go')?.focus()}})),{label:'Open continued session in',align:'end',width:300})},'▾'):null));
+}
+
+function storeChoice(p) {
+  const stores = p.targetStores || [];
+  if (stores.length < 2 || p.resumeHere) return null;
+  return h("section", { class: "sec", "aria-label": "Destination store", style: "gap:8px" },
+    h("div", { style: "display:flex;align-items:center;gap:10px;flex-wrap:wrap" },
+      h("span", { class: "sec-h" }, "Destination store"),
+      h("span", { class: "spacer" }),
+      h("div", { class: "seg", role: "radiogroup", "aria-label": "Destination store" },
+        stores.map((s) => h("button", {
+          type: "button",
+          role: "radio",
+          "aria-checked": (p.targetStore || "") === s.id ? "true" : "false",
+          title: s.note || s.name,
+          onclick: () => { cur.opts.targetSession = ""; return set("targetStore", s.id); },
+        }, s.name)))));
+}
+
+function planEdgeLabel(edge, isRoot) {
+  if (isRoot) return "root";
+  return { subagent: "subagent", "side-session": "side-session", fork: "branch", teammate: "teammate" }[edge] || edge || "sub-session";
+}
+
+function sessionTree(p) {
+  const g = p.graph, o = cur.opts;
+  if (!g && !(p.subagents > 0) && !(cur.e?.forks > 0) && !cur.hadGraph && o.withChildren !== false && !o.withForks) return null;
+  const nodes = g?.nodes || [];
+  const hasLiveChild = nodes.some((n, i) => i > 0 && n.live) || (p.blockers || []).some((b) => /^sub-session .* is open on /.test(b));
+  const opts = [
+    check("Include sub-sessions", "withChildren", "Bring spawned subagents and side-sessions together with this conversation."),
+    check("Include branched sessions", "withForks", "Also bring linked sibling branches of this session."),
+    (o.skipLive || hasLiveChild) ? check("Skip open sub-sessions", "skipLive", "Leave open child sub-sessions behind instead of blocking.") : null,
+  ].filter(Boolean);
+  const treeList = nodes.length ? h("div", { class: "plan-tree", "aria-label": "Planned session tree nodes" },
+    nodes.map((n, i) => h("div", { class: "plan-tree-node" + (n.skipped ? " skipped" : ""), style: `--depth:${Math.min(n.depth || 0, 4)}` },
+      h("span", { class: "edge-badge" }, planEdgeLabel(n.edge, i === 0)),
+      h("span", { class: "pt-title", title: n.title || n.name || n.sourceId }, n.title || n.name || n.sourceId),
+      n.live ? h("span", { class: "chip st-warn" }, "Live") : null,
+      h("span", { class: "action-pill " + (n.skipped ? "skip" : n.action || "new") }, n.skipped ? `skipped: ${n.skipReason || "excluded"}` : (n.action || "new")),
+      (n.gitBranch || (n.sourceCwd && n.sourceCwd !== p.sourceCwd)) ? h("span", { class: "pt-meta mono muted" }, [n.gitBranch, n.sourceCwd && n.sourceCwd !== p.sourceCwd ? n.sourceCwd : ""].filter(Boolean).join(" · ")) : null)))
+    : (o.withChildren === false ? h("span", { class: "muted", style: "font-size:12px" }, "Only the root session will be transferred. Child sub-sessions stay where they are.") : null);
+  const notesList = g?.sharedNotes?.length ? h("div", { class: "muted", style: "font-size:12px" }, `${count(g.sharedNotes.length, "shared note")}: ${g.sharedNotes.join(", ")}`) : null;
+  return h("section", { class: "sec", "aria-label": "Session tree", style: "gap:10px" },
+    h("span", { class: "sec-h" }, "Session tree"),
+    h("div", { class: "opts-grid" }, opts),
+    treeList,
+    notesList);
 }
 
 // sameFolder: the session stays in its folder on this machine (another agent here).
@@ -437,6 +494,9 @@ function blocker(p, b) {
       h("button", { class: "btn small", onclick: () => set("conflict", "keep-both") }, "Review a separate session"),
       cont || cur.returnCandidate ? null : h("button", { class: "btn small", onclick: () => set("conflict", "replace") }, "Replace the copy here"),
       h("button", { class: "btn small", onclick: () => sheet.close() }, "Cancel transfer — change neither copy")));
+  if (/^sub-session .* is open on .*; close it, pass --skip-live/.test(b)) return item("err", plain(b), "", h("div", { style: "display:flex;gap:8px;flex-wrap:wrap" },
+    h("button", { class: "btn primary small", onclick: () => set("skipLive", true) }, "Skip open sub-sessions"),
+    h("button", { class: "btn small", onclick: () => replan() }, "Check again")));
   if (/open on this machine|running on this machine/.test(b)) return item("err", plain(b), "", h("button", { class: "btn primary small", style: "align-self:flex-start", onclick: () => set("stopLocal", true) }, "Quit it and continue"));
   if (/--to\b/.test(b) && !p.machine) return item("err", plain(b), "", h("button", { class: "btn small", style: "align-self:flex-start", onclick: chooseFolder }, "Choose a folder…"));
   return item("err", plain(b), "");
@@ -506,6 +566,7 @@ function verb(p) {
  if (p.continue && p.conflict && cur.opts.conflict === "keep-both") return `Create separate ${p.agent} session`;
   if (p.machine) return `Send to ${p.machine}`;
   if (p.continue) return `Continue in ${p.agent}`;
+  if (p.targetStoreLabel && p.targetStore && p.targetStore !== p.sourceStore) return `Move to ${p.targetStoreLabel}`;
   return p.repo.action === "clone" || (p.repo.members || []).some((m) => m.action === "clone") ? "Clone and hop here" : "Hop here";
 }
 
@@ -513,7 +574,7 @@ function render() {
   const p = cur.plan;
   if (p.kind === "fetch") return renderFetch(p);
   const there = p.machine ? `on ${p.machine}` : `on ${sys.here}`;
-  const title = p.machine ? `Send “${p.title}” to ${p.machine}` : p.continue ? `Continue “${p.title}” in ${p.agent}` : `Bring “${p.title}” here`;
+  const title = p.machine ? `Send “${p.title}” to ${p.machine}` : p.continue ? `Continue “${p.title}” in ${p.agent}` : (p.targetStoreLabel && p.targetStore !== p.sourceStore) ? `Move “${p.title}” to ${p.targetStoreLabel}` : `Bring “${p.title}” here`;
   const blocked = (p.blockers || []).length > 0;
   const endOriginalFirst = !!p.endDestinationToken;
   const conflict = !!p.continue && !!p.conflict;
@@ -522,13 +583,13 @@ function render() {
     h("header", { class: "sheet-head" },
       h("h2", { id: "sheet-title" }, title),
       h("div", { class: "fromto" },
-        agentChip(p.sourceAgent, p.fromAgent), h("span", {}, `on ${sourcePlace(p)}`), h("span", { class: "mono muted", style: "font-size:11.5px" }, p.sourceCwd),
+        agentChip(p.sourceAgent, p.fromAgent), p.sourceStoreLabel ? h("span", { class: "chip" }, p.sourceStoreLabel) : null, h("span", {}, `on ${sourcePlace(p)}`), h("span", { class: "mono muted", style: "font-size:11.5px" }, p.sourceCwd),
         h("span", { style: "color:var(--accent)", "aria-label": "to" }, "→"),
-        agentChip(p.continue ? cur.target : p.sourceAgent, p.agent), h("span", {}, there), h("span", { class: "mono muted", style: "font-size:11.5px" }, p.targetCwd)),
+        agentChip(p.continue ? cur.target : p.sourceAgent, p.agent), p.targetStoreLabel ? h("span", { class: "chip" }, p.targetStoreLabel) : null, h("span", {}, there), h("span", { class: "mono muted", style: "font-size:11.5px" }, p.targetCwd)),
       summary(p)),
     h("div", { class: "sheet-body" }, cur.recoveryNotice ? h("p",{role:"status",class:"notice"},cur.recoveryNotice) : null,
       conflict ? conflictReview(p, {separate: !reviewConflict}) : null,
-      endOriginalFirst ? checks(p) : null, p.continue ? conversation(p) : null, repository(p), !endOriginalFirst ? checks(p) : null, options(p), paths(p)),
+      endOriginalFirst ? checks(p) : null, storeChoice(p), p.continue ? conversation(p) : null, sessionTree(p), repository(p), !endOriginalFirst ? checks(p) : null, options(p), paths(p)),
     h("footer", { class: "sheet-foot" },
       h("span", { class: "muted", style: "font-size:12px;flex:1 1 260px" }, reviewConflict
         ? "Reviewing a separate session changes nothing. Both existing conversations stay intact."
@@ -540,17 +601,82 @@ function render() {
         : endOriginalFirst ? h("button",{id:"end-original",class:"btn primary big",disabled:cur.busy,onclick:endOriginal},"End original session and check again") : launchControl(p,blocked))));
 }
 
+function fmtDuration(sec) {
+  const s = Math.max(0, Math.round(sec));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60), r = s % 60;
+  return r ? `${m}m ${r}s` : `${m}m`;
+}
+
+function startMoveProgress(heading) {
+  const startedAt = Date.now();
+  let pct = 0, hasPct = false;
+  const meta = h("span", { class: "move-progress-meta mono muted" }, "0s elapsed");
+  const fillBar = h("div", { class: "move-progress-bar is-indeterminate" });
+  const track = h("div", { class: "move-progress", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100", "aria-label": heading }, fillBar);
+  const steps = h("span", { class: "mono muted move-progress-step" }, "starting…");
+  const box = h("div", { role: "status", class: "move-progress-box" },
+    h("div", { class: "move-progress-head" }, h("b", {}, heading), meta),
+    track,
+    steps);
+  const refreshMeta = () => {
+    const elapsedSec = (Date.now() - startedAt) / 1000;
+    if (!hasPct) {
+      meta.textContent = elapsedSec >= 1 ? `${fmtDuration(elapsedSec)} elapsed` : "starting…";
+      return;
+    }
+    if (pct >= 100) {
+      meta.textContent = `100% · ${fmtDuration(elapsedSec)}`;
+      return;
+    }
+    if (pct >= 98) {
+      meta.textContent = `${pct}% · finishing up…`;
+      return;
+    }
+    if (pct >= 5 && elapsedSec >= 2) {
+      const remSec = elapsedSec * ((100 - pct) / pct);
+      meta.textContent = `${pct}% · ~${fmtDuration(remSec)} remaining`;
+    } else {
+      meta.textContent = `${pct}% · ${fmtDuration(elapsedSec)} elapsed`;
+    }
+  };
+  const timer = setInterval(refreshMeta, 1000);
+  const offText = on("hopsesh:progress", (s) => {
+    steps.textContent = String(s);
+    if (String(s) === "done") {
+      hasPct = true;
+      pct = 100;
+      fillBar.classList.remove("is-indeterminate");
+      fillBar.style.width = "100%";
+      track.setAttribute("aria-valuenow", "100");
+      refreshMeta();
+    }
+  });
+  const offDetail = on("hopsesh:progress-detail", (u) => {
+    if (!u || typeof u !== "object") return;
+    if (u.label) steps.textContent = String(u.label);
+    if (typeof u.percent === "number") {
+      hasPct = true;
+      pct = Math.max(pct, Math.min(100, Math.round(u.percent)));
+      fillBar.classList.remove("is-indeterminate");
+      fillBar.style.width = `${pct}%`;
+      track.setAttribute("aria-valuenow", String(pct));
+      refreshMeta();
+    }
+  });
+  return { box, stop: () => { clearInterval(timer); offText(); offDetail(); } };
+}
+
 async function apply() {
   closeAll(false);
   const c = cur;
   if (!c?.plan || c.busy || c.applying || (c.plan.blockers || []).length) return;
   if (c.plan.kind === "fetch") return applyFetch(c);
   c.applying = true;
-  const steps = h("span", { class: "mono muted", style: "font-size:12px" }, "starting");
   sheet.querySelector(".sheet-body").inert = true;
-  fill(sheet.querySelector(".sheet-foot"), h("div", { role: "status", style: "display:flex;flex-direction:column;gap:2px;flex:1" },
-    h("b", {}, c.sendTo ? `Sending to ${c.sendTo}…` : c.plan.continue ? `Continuing in ${c.plan.agent}…` : "Copying, rewriting and checking…"), steps));
-  const off = on("hopsesh:progress", (s) => { steps.textContent = String(s); });
+  const heading = c.sendTo ? `Sending to ${c.sendTo}…` : c.plan.continue ? `Continuing in ${c.plan.agent}…` : "Copying, rewriting and checking…";
+  const prog = startMoveProgress(heading);
+  fill(sheet.querySelector(".sheet-foot"), prog.box);
   try {
     const d = await api(c.sendTo ? "PushApply" : "Apply");
     cur = null; // the plan stays for OpenResult
@@ -559,12 +685,12 @@ async function apply() {
     if (c.plan.resumeHere) { await openResult((c.launch||opensIn())==='app'?'':(c.launch||opensIn()), d.agent || c.plan.agent); return; }
     c.opts.launch = c.launch;
     go("done", d, c.plan, c.opts);
-    if(!d.machine&&!d.noWork&&c.launch) await openResult(c.launch==='app'?'':c.launch, d.agent);
+    if(!d.machine&&!d.noWork&&c.launch&&c.plan.canLaunch!==false&&d.command) await openResult(c.launch==='app'?'':c.launch, d.agent);
   } catch (err) {
     c.applying = false;
     problem(errText(err), { label: "Back to the plan", run: () => replan() });
   } finally {
-    off();
+    prog.stop();
   }
 }
 
@@ -673,10 +799,9 @@ async function chooseCheckout() {
 
 async function applyFetch(c) {
   c.applying = true;
-  const steps = h("span", { class: "mono muted", style: "font-size:12px" }, "starting");
   sheet.querySelector(".sheet-body").inert = true;
-  fill(sheet.querySelector(".sheet-foot"), h("div", { role: "status", style: "display:flex;flex-direction:column;gap:2px;flex:1" }, h("b", {}, "Preparing the worktree…"), steps));
-  const off = on("hopsesh:progress", (s) => { steps.textContent = String(s); });
+  const prog = startMoveProgress("Preparing the worktree…");
+  fill(sheet.querySelector(".sheet-foot"), prog.box);
   try {
     const d = await api("Apply");
     cur = null;
@@ -688,7 +813,7 @@ async function applyFetch(c) {
     c.applying = false;
     problem(errText(err), { label: "Back to the plan", run: () => replan() });
   } finally {
-    off();
+    prog.stop();
   }
 }
 
@@ -709,6 +834,7 @@ function happened(d, p) {
   } else {
     out.push(item("ok", `${count(d.files, "file")}, ${d.bytes} copied`, `${count(d.paths, "path")} rewritten.`));
   }
+  if (d.graph?.nodes?.length > 1) out.push(item("ok", `Session tree: ${count(d.graph.nodes.length, "session")} written`, d.graph.notePaths?.length ? `${count(d.graph.notePaths.length, "shared note")} copied.` : ""));
   if (d.cloned) out.push(item("ok", "Repository cloned", ""));
   if (d.worktree) out.push(item("ok", "Worktree created", d.worktree));
   if (d.secrets) out.push(item(d.redacted ? "ok" : "warn", `${count(d.secrets, "likely secret")} ${d.redacted ? "redacted" : "found in the copy"}`, ""));
@@ -736,11 +862,15 @@ screen("done", (d, p, o) => {
       d.machine && d.remoteLogin && d.remoteKey ? h("div", { style: "display:flex;gap:8px;flex-wrap:wrap;align-items:center" },
         h("button", { class: "btn primary", onclick: async () => { try { if (await asking(d.agent, () => api("OpenOnMachine", d.machine, d.remoteKey), () => api("AllowServiceRestart", d.machine, d.remoteKey))) sheet.close(); } catch (e) { fail(e); } } }, `Open it on ${d.machine}, here`),
         h("span", { class: "muted", style: "font-size:12.5px" }, `It runs on ${d.machine}, in your login session there; you work in it here. Or run this there:`)) :
-      d.machine ? h("b", {}, `Start it on ${d.machine}`) : h("div", { style: "display:flex;gap:8px;flex-wrap:wrap" },
+      d.machine ? h("b", {}, `Start it on ${d.machine}`)
+      : (!d.inApp && !d.command) ? h("div", { style: "display:flex;gap:8px;flex-wrap:wrap;align-items:center" },
+        h("b", {}, d.targetStoreLabel ? `Open it in ${d.targetStoreLabel}.` : "Conversation prepared."),
+        h("button", { class: "btn big", onclick: async () => { const sid = (d.key || "").split("/").pop() || d.key; await api("CopyText", sid); toast("Copied the session ID"); } }, "Copy session ID"))
+      : h("div", { style: "display:flex;gap:8px;flex-wrap:wrap" },
         h("button", { class: "btn primary big", id: "open", onclick: open }, d.inApp ? `Open in the ${d.agent} app` : resultPlace === "terminal" ? `Resume in ${sys.terminal}` : "Resume in hopsesh Terminal", h("span", { class: "kbd" }, "↩")),
         d.inApp ? null : h("button", { class: "btn big", onclick: other }, resultPlace === "terminal" ? "Resume in hopsesh Terminal" : `Resume in ${sys.terminal}`),
         h("button", { class: "btn big", onclick: copy }, "Copy the command")),
-      h("div", { style: "display:flex;gap:8px;align-items:flex-start" }, h("div", { class: "term", style: "flex:1" }, d.command), d.machine ? h("button", { class: "btn", onclick: copy }, "Copy") : null),
+      d.command ? h("div", { style: "display:flex;gap:8px;align-items:flex-start" }, h("div", { class: "term", style: "flex:1" }, d.command), d.machine ? h("button", { class: "btn", onclick: copy }, "Copy") : null) : null,
       // Only hopsesh's own open asks; the command, run there by hand, doesn't.
       d.restartsService ? h("span", { class: "warn", style: "font-size:12px" }, d.machine && !(d.remoteLogin && d.remoteKey)
         ? `Running this command on ${d.machine} now restarts ${d.agent}'s background service there (see below), without asking.`

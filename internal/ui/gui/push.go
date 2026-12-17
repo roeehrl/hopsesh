@@ -63,6 +63,11 @@ func (a *App) PushPlan(key, machine, target string, o OptsDTO) (*PlanDTO, error)
 		tm, _ = core.Module(e.Agent)
 	}
 	d := planDTO(p.Plan, e, tm)
+	var sin agent.Install
+	if sm := inv.Machine(e.Machine); sm != nil {
+		sin, _ = sm.InstallProfile(e.Agent, e.Session.Key.Profile)
+	}
+	fillPlanStoreDetails(core, d, nil, tm, sin, agent.Install{}, e.Session)
 	freshEntry := entryDTO(core, inv, app.Item{Entry: e}, continueTargets(core, inv))
 	d.SourceEntry = &freshEntry
 	d.Machine = machine
@@ -87,7 +92,12 @@ func (a *App) PushApply() (*DoneDTO, error) {
 	d := &DoneDTO{NoWork: pl.NoWork, Kind: pl.Kind, Title: pl.Title, Agent: pl.Agent, Command: res.Command, Files: res.Files, Bytes: move.Human(res.Bytes),
 		Secrets: res.Secrets.Total, Redacted: pl.Options.Redact, Cloned: res.Cloned, Worktree: res.Worktree, Journal: r.Journal,
 		SourceHost: pl.Source.Location, Pushed: r.Pushed, SyncNote: res.SyncNote, Notice: res.Notice,
-		Warnings: res.Warnings, Machine: r.Machine, AuditDir: filepath.Join(config.StateDir(), "log"), ContinuationHint: pl.ContinuationHint()}
+		Warnings: res.Warnings, Machine: r.Machine, AuditDir: filepath.Join(config.StateDir(), "log"), ContinuationHint: pl.ContinuationHint(), Graph: res.Graph, TargetStore: pl.Placement.TargetStore}
+	if tm, ok := a.snapshot().Module(pl.Placement.Key.Agent); ok {
+		if sel, ok := tm.(agent.StoreSelector); ok {
+			d.TargetStoreLabel = storeOptionName(sel.StoreOptions(agent.Install{}), pl.Placement.TargetStore)
+		}
+	}
 	if pl.NoWork && pl.SyncTo != nil && pl.SyncTo.Title != "" {
 		d.Title = pl.SyncTo.Title
 	}

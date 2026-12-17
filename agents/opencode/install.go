@@ -501,6 +501,11 @@ func (*Module) Verify(ctx context.Context, h agent.Host, mp agent.MovePlan, stag
 	ids := map[string]bool{string(p.Key.Session): true}
 	var parents []string
 	for _, f := range mp.Files {
+		if f.From.Role != agent.RoleMain {
+			if _, ok := isNoteRel(p.Key.Session, f.ToRel); ok {
+				continue
+			}
+		}
 		path := staged[agent.StagedKey(f)]
 		b, err := agent.ReadNative(ctx, h.FS(), path)
 		if err != nil {

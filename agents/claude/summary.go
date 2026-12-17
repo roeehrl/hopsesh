@@ -49,6 +49,7 @@ type info struct {
 	IsSidechain  bool
 	HasMessages  bool
 	Subagents    int
+	NativeParent agent.SessionID
 	Mirror       *agent.CloudLink
 	Owners       []agent.OwnerRun
 }
@@ -93,6 +94,11 @@ type record struct {
 	// compact_boundary) chains to the conversation before it through its logical parent.
 	LogicalParentUUID string `json:"logicalParentUuid"`
 	Subtype           string `json:"subtype"`
+	Sessions          []struct {
+		Type string `json:"type"`
+		ID   string `json:"id"`
+		Via  string `json:"via"`
+	} `json:"sessions"`
 }
 
 // summarize reads the head and tail of a transcript and derives what Claude Code's picker
@@ -303,6 +309,15 @@ func apply(s *info, head, tail []record) {
 	}
 	// The accounts it ran under. The head and the tail hold the first and the latest runs;
 	// a middle run of a long session can be missed.
+	for _, r := range all {
+		if r.Type == "derived-from" {
+			for _, ref := range r.Sessions {
+				if ref.Via == "fork" && ref.ID != "" && ref.ID != s.ID {
+					s.NativeParent = agent.SessionID(ref.ID)
+				}
+			}
+		}
+	}
 	for _, r := range all {
 		var run agent.OwnerRun
 		switch {

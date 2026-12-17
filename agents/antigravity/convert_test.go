@@ -400,3 +400,107 @@ func TestWriteRefuses(t *testing.T) {
 		t.Errorf("chosen id: %+v, %v", res, err)
 	}
 }
+
+func TestWriteToDesktopStoreAndDesktopResume(t *testing.T) {
+	fh, in := target(t)
+	m := New()
+	h := confined(fh, m, in)
+	ctx := context.Background()
+	req := writeReq("/home/bob/src/demo")
+	req.TargetStore = storeApp
+	res, err := m.Write(ctx, h, in, req)
+	if err != nil {
+		t.Fatalf("Write to desktop store: %v", err)
+	}
+	db := toGemini + "/antigravity/conversations/" + res.SessionID + ".db"
+	if _, ok := fh.SQLFile(db); !ok {
+		t.Fatalf("expected DB under desktop store %s", db)
+	}
+	if srcRow := rows(t, fh, db, "SELECT source FROM trajectory_meta"); len(srcRow) == 0 || srcRow[0]["source"] != int64(pb.TrajectoryCascadeClient) {
+		t.Fatalf("desktop write trajectory_meta.source = %+v, want %d", srcRow, pb.TrajectoryCascadeClient)
+	}
+	trBytes := rows(t, fh, db, "SELECT data FROM trajectory_metadata_blob")[0]["data"].([]byte)
+	if tr, err := pb.ReadTrajectory(trBytes); err != nil || tr.ProjectID != defaultAppProject {
+		t.Fatalf("desktop write ProjectID = %+v, %v (want %q)", tr, err, defaultAppProject)
+	}
+	l, err := m.List(ctx, h, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := byID(l)[agent.SessionID(res.SessionID)]
+	if m.SessionStoreOf(s) != storeApp || len(s.Kinds) != 1 || s.Kinds[0] != kindApp {
+		t.Fatalf("desktop write summary = %+v", s)
+	}
+	if cmd := m.Resume(in, s.Key, agent.Placement{TargetStore: storeApp, CWD: "/home/bob/src/demo"}, agent.ResumeOptions{}); len(cmd.Argv) != 0 {
+		t.Fatalf("desktop Resume argv = %v, want empty", cmd.Argv)
+	}
+	if _, err := m.ResumeOn(ctx, h, in, s.Key, agent.Placement{CWD: "/home/bob/src/demo"}, agent.ResumeOptions{}); !errors.Is(err, agent.ErrUnsupported) {
+		t.Fatalf("ResumeOn desktop session = %v, want ErrUnsupported", err)
+	}
+	if _, err := m.ResumeOn(ctx, h, in, s.Key, agent.Placement{CWD: "/home/bob/src/demo"}, agent.ResumeOptions{App: true}); !errors.Is(err, agent.ErrUnsupported) {
+		t.Fatalf("ResumeOn App=true = %v, want ErrUnsupported", err)
+	}
+}
+
+func TestReadStagedStoreResolvesSpilledBrainOutput(t *testing.T) {
+	fh, m, in := toolsFixture(t, true)
+	h := confined(fh, m, in)
+	ctx := context.Background()
+	listed, err := m.List(ctx, h, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rootSum := byID(listed)[convTools]
+	want, err := m.Read(ctx, h, in, rootSum, ir.Cursor{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := m.Bundle(ctx, h, in, rootSum)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := agent.Placement{
+		Key:         agent.SessionKey{Agent: id, Session: convTools},
+		TargetStore: storeApp,
+		CWD:         demoDir,
+	}
+	mp, err := m.PlanMove(in, in, rootSum, b, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const stagedGemini = "/tmp/stage/out/gemini"
+	stagedHost := agenttest.NewFakeHost("/tmp")
+	rw := testRewriter{}
+	var stagedMain string
+	for _, f := range mp.Files {
+		var data []byte
+		if f.From.Virtual {
+			data, err = m.Materialize(ctx, h, in, rootSum, f.From)
+		} else {
+			data, err = h.FS().ReadFile(h.Path().Join(in.Root(f.From.Root), f.From.Rel), 1<<20)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		rewritten, err := m.RewriteFile(ctx, h, in, f, data, p, rw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dst := stagedGemini + "/" + f.ToRel
+		stagedHost.Put(dst, rewritten, time.Unix(t0, 0))
+		if f.From.Role == agent.RoleMain {
+			stagedMain = dst
+		}
+	}
+	// Live antigravity desktop store has no files at all; reading stagedMain must use
+	// /tmp/stage/out/gemini/antigravity/brain/... so Cursor matches want.Cursor.
+	stagedSum := rootSum
+	stagedSum.Path = stagedMain
+	got, err := m.Read(ctx, stagedHost, in, stagedSum, ir.Cursor{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Cursor != want.Cursor {
+		t.Fatalf("staged Cursor = %+v, want %+v (spilled brain output not resolved from stage)", got.Cursor, want.Cursor)
+	}
+}

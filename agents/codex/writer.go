@@ -55,18 +55,71 @@ func (m *Module) Write(ctx context.Context, h agent.Host, in agent.Install, req 
 			created = now
 		}
 		index++
-		writeLine(&b, created, "session_meta", map[string]any{
+		payload := map[string]any{
 			"id": sid, "timestamp": stamp(created), "cwd": req.Header.CWD, "originator": "hopsesh",
 			"cli_version": in.Version, "source": "cli", "model_provider": "openai",
-		})
-	case ir.WriteAppend:
-		l, err := m.List(ctx, h, in)
-		if err != nil {
-			return ir.WriteResult{}, err
 		}
-		for _, s := range l.Sessions {
-			if string(s.Key.Session) == sid {
-				file = s.Path
+		if req.Header.GitBranch != "" {
+			payload["git"] = map[string]any{"branch": req.Header.GitBranch}
+		}
+		if req.Edge == ir.EdgeFork && req.ForkFromID != "" {
+			payload["forked_from_id"] = req.ForkFromID
+		} else if req.ParentID != "" && req.Edge != ir.EdgeFork {
+			depth := req.Depth
+			if depth <= 0 {
+				depth = 1
+			}
+			ts := map[string]any{
+				"parent_thread_id": req.ParentID,
+				"depth":            depth,
+			}
+			if nick := firstNonEmptyStr(req.Name, req.Header.Title); nick != "" {
+				ts["agent_nickname"] = nick
+			}
+			if role := firstNonEmptyStr(req.Role, req.TypeName); role != "" {
+				ts["agent_role"] = role
+			}
+			payload["source"] = map[string]any{"subagent": map[string]any{"thread_spawn": ts}}
+		}
+		writeLine(&b, created, "session_meta", payload)
+	case ir.WriteAppend:
+		if req.TargetPath != "" {
+			if _, ok := pa.Rel(in.Root(home), req.TargetPath); ok {
+				if _, serr := fsys.Stat(req.TargetPath); serr == nil {
+					file = req.TargetPath
+				}
+			}
+		}
+		if file == "" {
+			l, err := m.List(ctx, h, in)
+			if err != nil {
+				return ir.WriteResult{}, err
+			}
+			for _, s := range l.Sessions {
+				if string(s.Key.Session) == sid {
+					file = s.Path
+					break
+				}
+			}
+		}
+		if file == "" {
+			if files, rerr := rollouts(h, in); rerr == nil {
+				for _, r := range files {
+					if strings.HasSuffix(r.path, "-"+sid+".jsonl") {
+						file = r.path
+						break
+					}
+				}
+				if file == "" {
+					for _, r := range files {
+						if head, herr := readHead(h, r.path); herr == nil {
+							if mt, merr := firstMeta(head); merr == nil && mt.ID == sid {
+								file = r.path
+								break
+							}
+						}
+					}
+				}
 			}
 		}
 		if file == "" {

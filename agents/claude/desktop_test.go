@@ -3,10 +3,11 @@ package claude
 import (
 	"context"
 	"encoding/json"
-	"time"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/roeehrl/hopsesh/sdk/agent"
 	"github.com/roeehrl/hopsesh/sdk/agent/agenttest"
@@ -153,5 +154,68 @@ func TestDesktopAccountIsItsOwnSignIn(t *testing.T) {
 	}
 	if b, _ := json.Marshal(in); strings.Contains(string(b), "secret") {
 		t.Fatal("a token cache leaked into the install")
+	}
+}
+
+func TestListLinksDesktopSideSessions(t *testing.T) {
+	base := agenttest.NewFakeHost("/Users/alice")
+	f := base.Facts()
+	f.OS, f.Arch = "darwin", "arm64"
+	f.Binaries = map[string]agent.BinaryFact{"claude": {Path: "/test/claude", Version: "2.1.299"}}
+	f.Env = map[string]string{"CLAUDE_CONFIG_DIR": ""}
+	now := time.Now()
+	const (
+		coordID    = "11111111-1111-4111-8111-111111111111"
+		side1ID    = "22222222-2222-4222-8222-222222222222"
+		side2ID    = "33333333-3333-4333-8333-333333333333"
+		userForkID = "44444444-4444-4444-8444-444444444444"
+	)
+	for _, tc := range []struct {
+		sid, cwd, prompt string
+	}{
+		{coordID, "/work/course-dash", "Coordinator task"},
+		{side1ID, "/work/inaction", "Side session one"},
+		{side2ID, "/work/inaction", "Side session two"},
+		{userForkID, "/work/course-dash", "Manual fork"},
+	} {
+		proj := "/Users/alice/.claude/projects/" + strings.ReplaceAll(tc.cwd, "/", "-") + "/" + tc.sid + ".jsonl"
+		body := `{"type":"user","uuid":"u1","timestamp":"2026-10-01T10:00:00Z","cwd":"` + tc.cwd + `","sessionId":"` + tc.sid + `","message":{"role":"user","content":"` + tc.prompt + `"}}` + "\n" +
+			`{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2026-10-01T10:00:01Z","cwd":"` + tc.cwd + `","sessionId":"` + tc.sid + `","message":{"role":"assistant","content":[{"type":"text","text":"Working."}]}}` + "\n"
+		base.Put(proj, []byte(body), now)
+	}
+	sessDir := "/Users/alice/Library/Application Support/Claude/claude-code-sessions/acct/org"
+	base.Put(sessDir+"/local_coord.json", []byte(`{"sessionId":"local_coord","cliSessionId":"`+coordID+`","title":"InAction","postTurnSummary":{"status_category":"blocked","status_detail":"waiting","needs_action":"choose a branch"}}`), now)
+	base.Put(sessDir+"/local_s1.json", []byte(`{"sessionId":"local_s1","cliSessionId":"`+side1ID+`","title":"Side 1","spawnedFrom":{"sessionId":"local_coord","sideSession":true,"userFork":false},"postTurnSummary":{"status_category":"blocked","status_detail":"waiting","needs_action":"choose a branch"}}`), now)
+	base.Put(sessDir+"/local_s2.json", []byte(`{"sessionId":"local_s2","cliSessionId":"`+side2ID+`","title":"Side 2","spawnedFrom":{"sessionId":"local_coord","sideSession":true,"userFork":false},"postTurnSummary":{"status_category":"blocked","status_detail":"waiting","needs_action":"choose a branch"}}`), now)
+	base.Put(sessDir+"/local_f1.json", []byte(`{"sessionId":"local_f1","cliSessionId":"`+userForkID+`","title":"Fork 1","spawnedFrom":{"sessionId":"local_coord","sideSession":false,"userFork":true}}`), now)
+
+	m := New()
+	hHost := desktopHost{base, f}
+	in, err := m.Detect(context.Background(), hHost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := agent.Confine(hHost, m.Spec(), in)
+	ls, err := m.List(context.Background(), h, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	by := map[agent.SessionID]agent.Summary{}
+	for _, s := range ls.Sessions {
+		by[s.Key.Session] = s
+	}
+	if by[coordID].Subagents != 2 {
+		t.Fatalf("coord Subagents = %d, want 2 (side1+side2 only)", by[coordID].Subagents)
+	}
+	for _, cid := range []agent.SessionID{side1ID, side2ID} {
+		if by[cid].ParentSession != coordID {
+			t.Fatalf("%s ParentSession = %q, want %q", cid, by[cid].ParentSession, coordID)
+		}
+		if by[cid].NativeParent != "" {
+			t.Fatalf("%s unexpectedly set NativeParent = %q", cid, by[cid].NativeParent)
+		}
+		if _, err := m.VerifyNativeFork(context.Background(), h, in, by[coordID], by[cid]); !errors.Is(err, agent.ErrDiverged) {
+			t.Fatalf("%s VerifyNativeFork = %v, want ErrDiverged", cid, err)
+		}
 	}
 }

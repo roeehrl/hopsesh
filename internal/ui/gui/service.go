@@ -94,7 +94,7 @@ type Option func(*App)
 // MemoryLimit keeps the desktop app's resident memory near what it uses: Go's collector
 // otherwise lets the heap grow to twice the live data before collecting, so one large
 // session read left hundreds of megabytes resident. It costs nothing while idle.
-const MemoryLimit = 384 << 20
+const MemoryLimit = 768 << 20
 
 // LimitMemory applies MemoryLimit unless GOMEMLIMIT sets one.
 func LimitMemory() {
@@ -430,7 +430,7 @@ func (a *App) agentsLocked() []AgentDTO {
 		d := AgentDTO{ID: s.ID, Name: s.Name, Stability: s.Stability, Enabled: !ac.Disabled, RemoteControl: ac.RemoteControl,
 			Import: ac.Import, Tested: s.Tested, Capabilities: agent.Capabilities(m), Icon: a.iconLocked(s), Clouds: []AgentCloudDTO{}, Kinds: []AgentKindDTO{}, AgentFacts: agentFacts(m, runtime.GOOS)}
 		for _, k := range s.Kinds {
-			d.Kinds = append(d.Kinds, AgentKindDTO{ID: k.ID, Name: k.Name, Note: k.Note, Shown: ac.Shows([]string{k.ID})})
+			d.Kinds = append(d.Kinds, AgentKindDTO{ID: k.ID, Name: k.Name, Note: k.Note, Shown: ac.ShowsWith([]string{k.ID}, s.KindDefaultOn)})
 		}
 		for _, c := range s.Clouds {
 			ac := AgentCloudDTO{Name: c.Name, Title: c.Title, Capabilities: []agent.Capability{}, Fidelity: string(c.Down)}

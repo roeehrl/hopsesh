@@ -55,6 +55,11 @@ func TestPlanNotes(t *testing.T) {
 		{"the original on demo2 won't be protected: without hopsesh there, nothing stops it from being continued on demo2 too, and the two copies drift apart; set up hopsesh on demo2 first to protect it",
 			"the original on demo2 won't be protected: without hopsesh there, nothing stops it from being continued on demo2 too, and the two copies drift apart", "set up hopsesh on demo2 first",
 			clientapi.PlanAction{Kind: "setup", Machine: "demo2"}},
+		{`sub-session "worker" (c1) is open on studio; close it, pass --skip-live, or pass --fork`,
+			`sub-session "worker" (c1) is open on studio`, "close it, skip open sub-sessions, or keep the original usable",
+			clientapi.PlanAction{Kind: "plan", Params: map[string]any{"skipLive": true}}},
+		{`skipping live sub-session "worker" (c1) per --skip-live`,
+			`skipping live sub-session "worker" (c1)`, "", clientapi.PlanAction{}},
 		{"this session is large (300 MB)", "this session is large (300 MB)", "", clientapi.PlanAction{}},
 	} {
 		n := planNote(clientapi.NoteWarning, c.text)
@@ -117,7 +122,7 @@ func TestSentence(t *testing.T) {
 // note rules don't turn into words: add a rule for it (and a param, if a client can set it).
 func TestPlanNoteFlags(t *testing.T) {
 	handled := map[string]bool{"--to": true, "--clone": true, "--stop-local": true, "--replace": true,
-		"--keep-both": true, "--worktree": true, "--carry-rules": true,
+		"--keep-both": true, "--worktree": true, "--carry-rules": true, "--skip-live": true, "--fork": true,
 		// set only by options a client can't choose, so a client's plan never has them
 		"--via": true, "--target-session": true, "--new-session": true}
 	files, _ := filepath.Glob("../core/move/*.go")

@@ -23,7 +23,7 @@ type movementMemo struct {
 }
 
 // movementMemoFamilies bounds how many families' graphs the memo keeps.
-const movementMemoFamilies = 32
+const movementMemoFamilies = 256
 
 type familyObservation struct {
 	fingerprint string

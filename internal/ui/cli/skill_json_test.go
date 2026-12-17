@@ -81,6 +81,7 @@ var skillJSON = map[string][]struct {
 	"conflict":                {{"plan", "conflict", true}},
 	"warnings":                {{"plan", "warnings", false}, {"pull", "result.warnings", true}},
 	"blockers":                {{"plan", "blockers", false}},
+	"graph":                   {{"plan", "graph", true}, {"pull", "result.graph", true}},
 	"continue":                {{"plan --in", "continue", false}},
 	"continue.relation":       {{"plan --in", "continue.relation", false}},
 	"report":                  {{"plan --in", "continue.report", false}},
@@ -98,6 +99,7 @@ var skillJSON = map[string][]struct {
 	"plan.blockers":   {{"cd --dry-run", "plan.blockers", false}},
 	"syncNote":        {{"pull", "result.syncNote", true}},
 	"result.syncNote": {{"pull", "result.syncNote", true}},
+	"result.graph":    {{"pull", "result.graph", true}},
 	"pushed":          {{"pull", "result.pushed", true}},
 	"pushError":       {{"pull", "result.pushError", true}},
 	// plan --to <cloud> --json

@@ -106,8 +106,10 @@ export function watchRemote(machine, k, title) {
 
 // resumePlaces are where a session on this machine can resume, with what each means.
 export function resumePlaces(e) {
-  const out = [{ id: "here", name: "hopsesh Terminal", note: "Tab ends when hopsesh quits" },
-    { id: "terminal", name: sys.terminal, note: "Keeps running after hopsesh quits" }];
+  const desktopOnlyStore = e.store === "antigravity";
+  const cliNote = desktopOnlyStore ? "Desktop app sessions cannot resume from CLI; move to agy CLI first" : "";
+  const out = [{ id: "here", disabled: desktopOnlyStore, why: cliNote, name: "hopsesh Terminal", note: cliNote || "Tab ends when hopsesh quits" },
+    { id: "terminal", disabled: desktopOnlyStore, why: cliNote, name: sys.terminal, note: cliNote || "Keeps running after hopsesh quits" }];
   if (agentInfo(e.agent)?.capabilities?.includes("app")) out.push({ id: "app", disabled:e.canApp===false, why:e.appWhy, name: `${agentShort(e.agent, e.agentName)} app`, note: e.appWhy || `Opens this conversation in the ${agentShort(e.agent, e.agentName)} app` });
   return out;
 }
@@ -267,10 +269,16 @@ function localModel(e) {
       else m.primary = { id: "bring-newest", label: "Bring the newest copy…", short: "Bring…", disabled: true, why: "The newest copy is on a machine that isn't reached now" };
       m.chevron = resumePlaces(e).map((p) => resumeItem(p, true));
       m.chevronLabel = "Resume this older copy";
+    } else if (e.store === "antigravity") {
+      const cliStore = (e.stores || []).find((s) => s.id !== e.store);
+      if (cliStore) {
+        m.primary = { id: "store:" + cliStore.id, label: `Move to ${cliStore.name}…`, short: `Move to ${cliStore.name}`, run: () => planFor(e, { target: "", targetStore: cliStore.id }) };
+        m.caption = `Stored in ${e.storeLabel || "Antigravity app"} (no CLI launch). Move to ${cliStore.name} to resume in terminal, or open directly in Antigravity.`;
+      }
     } else {
       const ps = resumePlaces(e);
       const d = ps.find((p) => p.id === defaultPlace(e)) || ps[0];
-      m.primary = { id: "resume:" + d.id, label: `Resume in ${d.name}`, short: "Resume", run: () => resumeIn(e, d.id) };
+      m.primary = { id: "resume:" + d.id, label: `Resume in ${d.name}`, short: "Resume", disabled: !!d.disabled, why: d.why, run: () => resumeIn(e, d.id) };
       m.chevron = ps.filter((p) => p !== d).map((p) => resumeItem(p));
       m.chevronLabel = "Resume elsewhere";
     }
@@ -379,6 +387,14 @@ const note = (text) => ({ node: h("div", { class: "pop-note", role: "presentatio
 function moveGroups(e, local, inTab) {
   const out = [];
   const block = (it) => (inTab ? Object.assign(it, { disabled: true, why: IN_TAB }) : it);
+  const storeItems = (e.stores || []).filter((s) => s.id !== e.store).map((s) => block({
+    id: "store:" + s.id,
+    label: `Move to ${s.name}…`,
+    sub: s.note || "",
+    icon: agentBadge(e.agent, e.agentName),
+    run: () => planFor(e, { target: "", targetStore: s.id }),
+  }));
+  if (storeItems.length) out.push({ heading: "Store", items: storeItems });
   const machine = [];
   if (agentInfo(e.agent)?.local) machine.push(block({ id: "targets", label: "Choose where it continues…", sub: "Any machine, folder and tool, with who it runs as there", icon: icon(ICONS.here, 16), run: () => chooseTarget(e) }));
   if (local) {

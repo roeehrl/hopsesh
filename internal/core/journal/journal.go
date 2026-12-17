@@ -1220,7 +1220,7 @@ func (j *Journal) UndoAfter(ctx context.Context, r Reach, force bool, later []*J
 			return fmt.Errorf("later leg is not undone")
 		}
 		for _, e := range l.Entries {
-			if strings.HasSuffix(e.Path, lineage.Suffix) {
+			if strings.HasSuffix(e.Path, lineage.Suffix) || strings.HasSuffix(e.Path, lineage.TreeSuffix) {
 				touched[e.Machine+"\x00"+e.Path] = true
 			}
 		}

@@ -28,10 +28,87 @@ type store struct {
 	Kind string // "" for agy's, kindApp, kindIDE
 }
 
+const (
+	storeCLI = "antigravity-cli"
+	storeApp = "antigravity"
+	storeIDE = "antigravity-ide"
+
+	defaultAppProject = "outside-of-project"
+)
+
 var storeDirs = []struct{ name, kind string }{
-	{"antigravity-cli", ""},
-	{"antigravity", kindApp},
-	{"antigravity-ide", kindIDE},
+	{storeCLI, ""},
+	{storeApp, kindApp},
+	{storeIDE, kindIDE},
+}
+
+// SessionStoreOf returns the store folder name ("antigravity-cli", "antigravity", or
+// "antigravity-ide") that holds s.
+func (*Module) SessionStoreOf(s agent.Summary) string {
+	for _, k := range s.Kinds {
+		switch k {
+		case kindApp:
+			return storeApp
+		case kindIDE:
+			return storeIDE
+		}
+	}
+	return storeCLI
+}
+
+// TargetStoreFor resolves the destination store folder name from placement options.
+func (*Module) TargetStoreFor(_ agent.Install, app bool, targetStore string) string {
+	if slicesHasStore(targetStore) {
+		return targetStore
+	}
+	if app {
+		return storeApp
+	}
+	return storeCLI
+}
+
+// StoreOptions returns the selectable conversation stores for Antigravity on an install.
+func (*Module) StoreOptions(in agent.Install) []agent.StoreOption {
+	root := in.Root(rootGemini)
+	note := func(name string) string {
+		if root == "" {
+			return "~/.gemini/" + name
+		}
+		sep := "/"
+		if strings.Contains(root, `\`) {
+			sep = `\`
+		}
+		return strings.TrimRight(root, `/\`) + sep + name
+	}
+	return []agent.StoreOption{
+		{ID: storeCLI, Name: "agy CLI", Note: note(storeCLI)},
+		{ID: storeApp, Name: "Antigravity app", Note: note(storeApp)},
+	}
+}
+
+func rootSourceFor(storeName string) int {
+	if storeName == storeApp {
+		return pb.TrajectoryCascadeClient
+	}
+	return pb.TrajectoryCLI
+}
+
+func defaultProjectFor(storeName string) string {
+	if storeName == storeApp {
+		return defaultAppProject
+	}
+	return defaultProject
+}
+
+func rewriteStoreRel(rel, toStore string) string {
+	if !slicesHasStore(toStore) {
+		return rel
+	}
+	parts := strings.SplitN(rel, "/", 3)
+	if len(parts) == 3 && slicesHasStore(parts[0]) && (parts[1] == "annotations" || parts[1] == "brain") {
+		return toStore + "/" + parts[1] + "/" + parts[2]
+	}
+	return rel
 }
 
 // stores are the install's stores, whether or not each exists.

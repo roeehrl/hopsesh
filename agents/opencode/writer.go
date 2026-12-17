@@ -360,6 +360,9 @@ func render(h agent.Host, req ir.WriteRequest, sid agent.SessionID, base time.Ti
 	title := req.Header.Title
 	in := info{Kind: "info", ID: string(sid), ProjectID: "global", Time: infoTime{Created: base.UnixMilli(), Updated: max(base.UnixMilli(), last)},
 		Location: location{Directory: storedDir(h, req.Header.CWD)}}
+	if req.ParentID != "" && req.Edge != ir.EdgeFork && strings.HasPrefix(req.ParentID, "ses") {
+		in.ParentID = req.ParentID
+	}
 	if strings.TrimSpace(title) != "" {
 		in.Title = &title
 	}

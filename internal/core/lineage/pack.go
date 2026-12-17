@@ -29,6 +29,7 @@ const FirstFileFormatVersion = "0.6.0"
 type packedManifest struct {
 	Format        string         `json:"hopsesh"`
 	Family        string         `json:"family"`
+	TreeID        string         `json:"treeId,omitempty"`
 	Branch        string         `json:"branch"`
 	Branches      []Branch       `json:"branches"`
 	Replicas      []Replica      `json:"replicas"`
@@ -144,7 +145,7 @@ func (m *Manifest) pack() (*packedManifest, bool) {
 		}
 		return out, true
 	}
-	out := &packedManifest{Format: FileFormat, Family: m.Family, Branch: m.Branch, Branches: m.Branches, Replicas: m.Replicas, Hops: m.Hops, Compensations: m.Compensations}
+	out := &packedManifest{Format: FileFormat, Family: m.Family, TreeID: m.TreeID, Branch: m.Branch, Branches: m.Branches, Replicas: m.Replicas, Hops: m.Hops, Compensations: m.Compensations}
 	out.Revisions = makeLike[packedRev](m.Revisions)
 	for i, r := range m.Revisions {
 		rep, ok := reps[r.Replica]
@@ -212,7 +213,7 @@ func unpack(b []byte) (*Manifest, error) {
 	if err := d.Decode(new(any)); err != io.EOF {
 		return nil, fmt.Errorf("lineage has trailing JSON")
 	}
-	m := &Manifest{Format: Format, Family: p.Family, Branch: p.Branch, Branches: p.Branches, Replicas: p.Replicas, Hops: p.Hops, Compensations: p.Compensations}
+	m := &Manifest{Format: Format, Family: p.Family, TreeID: p.TreeID, Branch: p.Branch, Branches: p.Branches, Replicas: p.Replicas, Hops: p.Hops, Compensations: p.Compensations}
 	m.Revisions = makeLike[Revision](p.Revisions)
 	for i, r := range p.Revisions {
 		if r.replica < 0 || r.replica >= len(p.Replicas) {

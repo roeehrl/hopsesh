@@ -29,6 +29,8 @@ type ReturnCandidate struct {
 	AgentName    string   `json:"agentName"`
 	Profile      string   `json:"profile"`
 	ProfileLabel string   `json:"profileLabel"`
+	Store        string   `json:"store,omitempty"`
+	StoreLabel   string   `json:"storeLabel,omitempty"`
 	Title        string   `json:"title,omitempty"`
 	Key          string   `json:"key"`
 	Status       string   `json:"status"`
@@ -159,6 +161,7 @@ func (a *App) enrichMovement(ctx context.Context, inv *Inventory, remote func(En
 						c.Local = current.Local
 					}
 					c.ProfileLabel = profileLabel(o.entry.Profile)
+					c.Store, c.StoreLabel = a.entryStore(inv, *o.entry)
 					c.Title = o.entry.Session.Title
 					if o.entry.Live.Name != "" {
 						c.Title = o.entry.Live.Name
@@ -201,6 +204,31 @@ func (a *App) enrichMovement(ctx context.Context, inv *Inventory, remote func(En
 		}
 		a.movementMemo.keepOutputs(family, fingerprint, notices, outputs)
 	}
+}
+
+func (a *App) entryStore(inv *Inventory, e Entry) (string, string) {
+	mod, ok := a.Module(e.Agent)
+	if !ok {
+		return "", ""
+	}
+	sel, ok := mod.(agent.StoreSelector)
+	if !ok {
+		return "", ""
+	}
+	store := sel.SessionStoreOf(e.Session)
+	if store == "" {
+		return "", ""
+	}
+	var in agent.Install
+	if m := inv.Machine(e.Machine); m != nil {
+		in, _ = m.InstallProfile(e.Agent, e.Session.Key.Profile)
+	}
+	for _, opt := range sel.StoreOptions(in) {
+		if opt.ID == store {
+			return store, opt.Name
+		}
+	}
+	return store, store
 }
 
 // observeFamily reads each copy in one lineage family and observes its native content

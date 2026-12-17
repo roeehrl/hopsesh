@@ -32,6 +32,10 @@ type Module struct {
 	// new id), the old trajectory ids of its family and their new ones: learnt from the
 	// root's conversation file, which PlanMove places first, for the files after it.
 	trajectories map[agent.SessionID]map[string]string
+	// stores records the source store folder name learnt from each copy's root
+	// conversation file during RewriteFile, so shared notes and other store-neutral files
+	// can still map store paths when switching between CLI and app stores.
+	stores map[agent.SessionID]string
 }
 
 // New returns the module.
@@ -39,6 +43,7 @@ func New() *Module { return &Module{} }
 
 var (
 	_ agent.Module               = (*Module)(nil)
+	_ agent.StoreSelector        = (*Module)(nil)
 	_ agent.VirtualSessions      = (*Module)(nil)
 	_ agent.SessionStamper       = (*Module)(nil)
 	_ agent.Previewer            = (*Module)(nil)
@@ -48,6 +53,10 @@ var (
 	_ agent.SessionWatchProvider = (*Module)(nil)
 	_ agent.HostResumer          = (*Module)(nil)
 	_ agent.Reader               = (*Module)(nil)
+	_ agent.GraphDiscoverer      = (*Module)(nil)
+	_ agent.GraphReader          = (*Module)(nil)
+	_ agent.GraphWriter          = (*Module)(nil)
+	_ agent.PostTransferAdvisor  = (*Module)(nil)
 )
 
 // VirtualSessions marks Antigravity's conversations as databases, each one's size a count
@@ -127,7 +136,7 @@ func versionGate(in agent.Install) error {
 // is not passed. The desktop app cannot be asked to open a conversation yet: an app
 // resume is no command.
 func (m *Module) Resume(in agent.Install, key agent.SessionKey, p agent.Placement, o agent.ResumeOptions) agent.Command {
-	if o.App || o.Fork {
+	if o.App || o.Fork || p.TargetStore == storeApp {
 		return agent.Command{}
 	}
 	argv := []string{binName}
