@@ -151,6 +151,8 @@ type EntryDTO struct {
 	ParentSession    string              `json:"parentSession,omitempty"`
 	ParentTitle      string              `json:"parentTitle,omitempty"`
 	ParentKey        string              `json:"parentKey,omitempty"`
+	ParentMachine    string              `json:"parentMachine,omitempty"`
+	ParentEdge       string              `json:"parentEdge,omitempty"`
 	TreeID           string              `json:"treeId,omitempty"`
 	Forks            int                 `json:"forks,omitempty"`
 	ForkDestinations []ForkDestDTO       `json:"forkDestinations,omitempty"`
@@ -595,35 +597,144 @@ func linkEntryTrees(inv *app.Inventory, groups []GroupDTO, profileCopies []Group
 		}
 	}
 
-	// Map (lineage family, branch ID) -> primary active DTO on that branch so hopsesh
-	// forks (including cross-store / cross-agent branches) link into parent ForkDestinations.
+	// Map (lineage family, branch ID) -> primary active DTO on that branch, plus
+	// per-family replica lists and .hopsesh-tree.json parent edges, so cross-agent and
+	// cross-store tree forks link to the active target-agent parent instead of stale or
+	// source-agent copies.
 	type branchKey struct{ family, branch string }
+	type treeParentEdge struct {
+		parentFamily string
+		kind         string
+		updatedAt    time.Time
+	}
+	isMovedOutDTO := func(d *EntryDTO) bool {
+		return d != nil && d.Departure != nil && d.Departure.Status != "forked"
+	}
 	byBranch := map[branchKey]*EntryDTO{}
 	parentBranchByKey := map[string]branchKey{}
+	dtoFamily := make(map[*EntryDTO]string, len(all))
+	familyDTOs := map[string][]*EntryDTO{}
+	addDTOFamily := func(d *EntryDTO, fam string) {
+		if d == nil || fam == "" {
+			return
+		}
+		if dtoFamily[d] == "" {
+			dtoFamily[d] = fam
+		}
+		if !slices.Contains(familyDTOs[fam], d) {
+			familyDTOs[fam] = append(familyDTOs[fam], d)
+		}
+	}
+	treeParentByFamily := map[string]treeParentEdge{}
+	seenTreePaths := map[string]bool{}
 	if inv != nil {
 		for _, e := range inv.Entries {
-			if e.Lineage == nil || e.Lineage.Family == "" || e.Lineage.Branch == "" {
-				continue
-			}
 			d := byFull[e.Machine+"\x00"+e.Session.Key.String()]
-			if d == nil {
-				continue
+			if e.Lineage != nil && e.Lineage.Family != "" {
+				addDTOFamily(d, e.Lineage.Family)
+				if d != nil && e.Lineage.Branch != "" {
+					bk := branchKey{e.Lineage.Family, e.Lineage.Branch}
+					if prev := byBranch[bk]; prev == nil || (isMovedOutDTO(prev) && !isMovedOutDTO(d)) {
+						byBranch[bk] = d
+					}
+					for _, br := range e.Lineage.Branches {
+						if br.ID == e.Lineage.Branch && br.Parent != "" {
+							parentBranchByKey[e.Machine+"\x00"+e.Session.Key.String()] = branchKey{e.Lineage.Family, br.Parent}
+							break
+						}
+					}
+				}
 			}
-			bk := branchKey{e.Lineage.Family, e.Lineage.Branch}
-			if prev := byBranch[bk]; prev == nil || (prev.Departure != nil && prev.Departure.Status != "forked" && (d.Departure == nil || d.Departure.Status == "forked")) {
-				byBranch[bk] = d
+			isLocal := e.Machine == app.LocalName()
+			if !isLocal {
+				if m := inv.Machine(e.Machine); m != nil && m.Local {
+					isLocal = true
+				}
 			}
-			for _, br := range e.Lineage.Branches {
-				if br.ID == e.Lineage.Branch && br.Parent != "" {
-					parentBranchByKey[e.Machine+"\x00"+e.Session.Key.String()] = branchKey{e.Lineage.Family, br.Parent}
-					break
+			if !e.Location.IsCloud() && isLocal && e.Session.Path != "" && !seenTreePaths[e.Session.Path] {
+				seenTreePaths[e.Session.Path] = true
+				if tm, err := lineage.ReadTree(host.LocalFS(), e.Session.Path); err == nil && tm != nil {
+					for _, n := range tm.Nodes {
+						if n.NodeFamily == "" {
+							continue
+						}
+						for _, r := range n.Replicas {
+							if r.ReplacedBy != nil || r.Key.Session == "" {
+								continue
+							}
+							rd := byFull[e.Machine+"\x00"+r.Key.String()]
+							if rd == nil {
+								rd = byPair[e.Machine+"\x00"+string(r.Key.Agent)+"\x00"+string(r.Key.Session)]
+							}
+							addDTOFamily(rd, n.NodeFamily)
+						}
+						if n.ParentFamily != "" && n.ParentFamily != n.NodeFamily {
+							var kind string
+							switch n.Edge {
+							case ir.EdgeFork:
+								kind = "fork"
+							case ir.EdgeSpawned:
+								kind = "side-session"
+							default:
+								continue
+							}
+							if prev, ok := treeParentByFamily[n.NodeFamily]; !ok || !tm.UpdatedAt.Before(prev.updatedAt) {
+								treeParentByFamily[n.NodeFamily] = treeParentEdge{
+									parentFamily: n.ParentFamily,
+									kind:         kind,
+									updatedAt:    tm.UpdatedAt,
+								}
+							}
+						}
+					}
 				}
 			}
 		}
 	}
 
+	bestFamilyReplica := func(fam string, child *EntryDTO) *EntryDTO {
+		var best *EntryDTO
+		bestScore := -1
+		childProf := ""
+		if child != nil && child.Profile != nil {
+			childProf = child.Profile.ID
+		}
+		for _, c := range familyDTOs[fam] {
+			if c == nil || c == child {
+				continue
+			}
+			score := 0
+			if !isMovedOutDTO(c) {
+				score += 1000
+			}
+			if child != nil {
+				if c.Machine == child.Machine {
+					score += 100
+				}
+				if c.Agent == child.Agent {
+					score += 50
+				}
+				cProf := ""
+				if c.Profile != nil {
+					cProf = c.Profile.ID
+				}
+				if cProf != "" && cProf == childProf {
+					score += 20
+				}
+				if c.Store != "" && c.Store == child.Store {
+					score += 10
+				}
+			}
+			if score > bestScore {
+				best = c
+				bestScore = score
+			}
+		}
+		return best
+	}
+
 	parentOf := make(map[*EntryDTO]*EntryDTO, len(all))
-	seenDest := map[string]bool{}
+	parentKind := make(map[*EntryDTO]string, len(all))
 	for _, d := range all {
 		rawParentID := d.NativeParent
 		kind := "fork"
@@ -641,19 +752,54 @@ func linkEntryTrees(inv *app.Inventory, groups []GroupDTO, profileCopies []Group
 			if parent == nil {
 				parent = byPair[d.Machine+"\x00"+string(d.Agent)+"\x00"+rawParentID]
 			}
+			if parent != nil && !isMovedOutDTO(d) && isMovedOutDTO(parent) {
+				if pfam := dtoFamily[parent]; pfam != "" {
+					if active := bestFamilyReplica(pfam, d); active != nil && !isMovedOutDTO(active) {
+						parent = active
+					}
+				}
+			}
+		}
+		if parent == nil {
+			if fam := dtoFamily[d]; fam != "" {
+				if tp, ok := treeParentByFamily[fam]; ok {
+					parent = bestFamilyReplica(tp.parentFamily, d)
+					kind = tp.kind
+				}
+			}
 		}
 		if parent == nil {
 			if pb, ok := parentBranchByKey[d.Machine+"\x00"+d.Key]; ok {
-				parent = byBranch[pb]
-				kind = "fork"
+				if cand := byBranch[pb]; cand != nil && cand.Agent == d.Agent && (!isMovedOutDTO(cand) || isMovedOutDTO(d)) {
+					parent = cand
+					kind = "fork"
+				}
 			}
 		}
 		if parent == nil || parent == d {
 			continue
 		}
 		parentOf[d] = parent
+		parentKind[d] = kind
+		d.ParentMachine = parent.Machine
 		d.ParentKey = parent.Key
 		d.ParentTitle = parent.Title
+		d.ParentEdge = kind
+	}
+	seenDest := map[string]bool{}
+	for _, d := range all {
+		parent := parentOf[d]
+		if parent == nil {
+			continue
+		}
+		if isMovedOutDTO(d) && !isMovedOutDTO(parent) {
+			if fam := dtoFamily[d]; fam != "" && slices.ContainsFunc(familyDTOs[fam], func(c *EntryDTO) bool {
+				return !isMovedOutDTO(c) && parentOf[c] == parent
+			}) {
+				continue
+			}
+		}
+		kind := parentKind[d]
 		edgeKey := parent.Machine + "\x00" + parent.Key + "\x00" + d.Machine + "\x00" + d.Key
 		if !seenDest[edgeKey] {
 			seenDest[edgeKey] = true

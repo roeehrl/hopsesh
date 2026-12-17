@@ -387,12 +387,12 @@ function subsessions(e) {
   const draw = (res) => {
     const items = [];
     if (e.parentKey || e.nativeParent || e.parentSession) {
-      const label = (e.nativeParent || (e.journey?.fork && !e.parentSession)) ? "branched from" : "spawned from";
+      const label = (e.parentEdge ? e.parentEdge === "fork" : (e.nativeParent || (e.journey?.fork && !e.parentSession))) ? "branched from" : "spawned from";
       const pTitle = e.parentTitle || e.nativeParent || e.parentSession;
       items.push(h("div", { class: "tree-child" },
         h("span", { class: "edge-badge" }, label),
         e.parentKey
-          ? h("button", { type: "button", class: "link tc-jump", title: pTitle, onclick: () => jumpRow(e.machine, e.parentKey, pTitle) }, pTitle)
+          ? h("button", { type: "button", class: "link tc-jump", title: pTitle, onclick: () => jumpRow(e.parentMachine || e.machine, e.parentKey, pTitle) }, pTitle)
           : h("span", { class: "tc-title", title: pTitle }, pTitle)));
     }
     const rawNodes = (res?.nodes || []).slice(1);
@@ -468,7 +468,7 @@ function details(e) {
     kv("Size", sizeOf(e) || null),
     kv("Agent", [e.agentName, e.agentVersion ? " " + e.agentVersion : ""].join("")),
     kv("Store", e.storeLabel || null),
-    kv("Parent", e.parentKey ? h("button", { type: "button", class: "link", onclick: () => selectDestination({ machine: e.machine, key: e.parentKey, title: e.parentTitle }) }, e.parentTitle || e.parentKey)
+    kv("Parent", e.parentKey ? h("button", { type: "button", class: "link", onclick: () => selectDestination({ machine: e.parentMachine || e.machine, key: e.parentKey, title: e.parentTitle }) }, e.parentTitle || e.parentKey)
       : (e.nativeParent || e.parentSession || null)),
     kv("Machine", e.cloud ? cloudTitle(e.machine) : e.machine === here() ? `${e.machine} (${sys.here})` : e.machine),
     kv("Last active", e.lastActive ? when(e.lastActive) : null)));

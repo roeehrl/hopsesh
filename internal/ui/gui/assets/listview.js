@@ -73,8 +73,8 @@ function hasOf(e) {
   if (placesOf(e).some((p) => !isAppPlace(p.kind))) out.push("tab");
   if (e.mirror) out.push("mirror");
   if (e.unpushed || e.dirty) out.push("unpushed");
-  if (e.subagents > 0 || !!e.parentSession || (e.forkDestinations || []).some((f) => f.kind === "side-session")) out.push("subsessions");
-  if (e.forks > 0 || !!e.nativeParent || !!e.journey?.fork || (e.forkDestinations || []).some((f) => f.kind === "fork")) out.push("forks");
+  if (e.subagents > 0 || !!e.parentSession || e.parentEdge === "side-session" || (e.forkDestinations || []).some((f) => f.kind === "side-session")) out.push("subsessions");
+  if (e.forks > 0 || !!e.nativeParent || !!e.journey?.fork || e.parentEdge === "fork" || (e.forkDestinations || []).some((f) => f.kind === "fork")) out.push("forks");
   return out;
 }
 

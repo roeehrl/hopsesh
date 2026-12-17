@@ -458,7 +458,7 @@ function treeChip(e) {
 
 function parentChip(e) {
   if (e.cloud || (!e.parentKey && !e.nativeParent && !e.parentSession)) return null;
-  const isFork = !!(e.nativeParent || (e.journey?.fork && !e.parentSession));
+  const isFork = e.parentEdge ? e.parentEdge === "fork" : !!(e.nativeParent || (e.journey?.fork && !e.parentSession));
   const kindWord = isFork ? "branch of " : "sub-session of ";
   const pTitle = e.parentTitle || (e.nativeParent || e.parentSession || "").slice(0, 8);
   return h("button", {
@@ -469,7 +469,7 @@ function parentChip(e) {
     onclick: (ev) => {
       ev.stopPropagation();
       if (e.parentKey) {
-        showEntry({ machine: e.machine, key: e.parentKey });
+        showEntry({ machine: e.parentMachine || e.machine, key: e.parentKey });
         reveal();
       }
     },
