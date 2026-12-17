@@ -8,9 +8,12 @@ import { accountGroupLabel, accountKey, accountKeyLegacy, api, h, fill, icon, IC
 import { openMenu, openPopover, update, closeAll, isOpen, openEl, refill } from "./menu.js";
 import { tabs as terminalTabs } from "./term.js";
 import { statusKey, placesOf, key as entryKey } from "./actions.js";
+import { isOldCopy } from "./guard.js";
 
 const emptyFilter = () => ({ account:[],accountNot:false,tag:[],tagNot:false,status: [], statusNot: false, location: [], locationNot: false, agent: [], agentNot: false, repository: [], repositoryNot: false, lastActive: "", has: [], hasNot: false });
-export const DEFAULTS = { groupBy: "repository", sortBy: "last-active", sortReverse: false, density: "comfortable", collapseInactive: false };
+export const DEFAULTS = { groupBy: "repository", sortBy: "last-active", sortReverse: false, density: "comfortable", collapseInactive: false, hideMoved: false, hideStaleDays: 0 };
+
+let lastStaleDays = 30;
 
 // list is the display as chosen; text is the text filter (not saved).
 export const list = Object.assign({ decided: false, collapsed: [], expanded: [], filter: emptyFilter(), text: "" }, DEFAULTS);
@@ -21,9 +24,12 @@ let loaded = false;
 export function load(l) {
   if (!l || loaded) return;
   loaded = true;
+  const staleDays = Math.max(0, Math.min(3650, parseInt(l.hideStaleDays, 10) || 0));
+  if (staleDays > 0) lastStaleDays = staleDays;
   Object.assign(list, {
     decided: !!l.decided, groupBy: l.groupBy || DEFAULTS.groupBy, sortBy: l.sortBy || DEFAULTS.sortBy, sortReverse: !!l.sortReverse,
-    density: l.density || DEFAULTS.density, collapseInactive: !!l.collapseInactive, collapsed: [...(l.collapsed || [])], expanded: [...(l.expanded || [])],
+    density: l.density || DEFAULTS.density, collapseInactive: !!l.collapseInactive, hideMoved: !!l.hideMoved, hideStaleDays: staleDays,
+    collapsed: [...(l.collapsed || [])], expanded: [...(l.expanded || [])],
     filter: Object.assign(emptyFilter(), l.filter || {}),
   });
 }
@@ -138,18 +144,33 @@ function textMatch(e) {
 
 export const activeFacets = (scope) => facetsFor(scope).filter((f) => selected(f).length);
 
-// apply narrows the sessions in scope by the facets and the text: [shown, in scope].
+function isStale(e, days) {
+  if (!days || days <= 0) return false;
+  if (e.live) return false;
+  const k = statusKey(e);
+  if (k === "working" || k === "needs" || k === "idle") return false;
+  const t = at(e);
+  return t > 0 && t < Date.now() - days * DAY;
+}
+
+function visibleByDisplay(e) {
+  if (list.hideMoved && isOldCopy(e)) return false;
+  if (list.hideStaleDays > 0 && isStale(e, list.hideStaleDays)) return false;
+  return true;
+}
+
+// apply narrows the sessions in scope by the display hide toggles, facets and text.
 export function apply(inScope, scope) {
   pool = inScope;
   const fs = facetsFor(scope);
-  return inScope.filter((e) => fs.every((f) => matches(f, e)) && textMatch(e));
+  return inScope.filter((e) => visibleByDisplay(e) && fs.every((f) => matches(f, e)) && textMatch(e));
 }
 
 // countFor is how many sessions in scope a facet's value would show, the other filters
 // still applied.
 function countFor(f, v, scope) {
   const others = facetsFor(scope).filter((g) => g !== f);
-  return pool.filter((e) => others.every((g) => matches(g, e)) && textMatch(e) && (f === "lastActive" ? withLast(v, e) : FACETS[f].of(e).includes(v))).length;
+  return pool.filter((e) => visibleByDisplay(e) && others.every((g) => matches(g, e)) && textMatch(e) && (f === "lastActive" ? withLast(v, e) : FACETS[f].of(e).includes(v))).length;
 }
 function withLast(v, e) {
   const t = at(e);
@@ -335,8 +356,22 @@ export function counts(shown, total, scope) {
   if (n) { n.hidden = !act.length; n.textContent = String(act.length); }
   const row = document.querySelector("#list-chips");
   if (!row) return;
-  row.hidden = !act.length;
-  fill(row, act.map((f) => chip(f)), act.length ? h("button", { class: "link chips-clear", onclick: clearFilters }, "Clear") : null);
+  const displayChips = [];
+  if (list.hideMoved) {
+    displayChips.push(h("span", { class: "fchip" },
+      h("span", { class: "fchip-f" }, "Moved"),
+      h("span", { class: "fchip-v" }, "hidden"),
+      h("button", { class: "fchip-x", "aria-label": "Show moved sessions", onclick: () => { list.hideMoved = false; save(); redraw(false); } }, "✕")));
+  }
+  if (list.hideStaleDays > 0) {
+    displayChips.push(h("span", { class: "fchip" },
+      h("span", { class: "fchip-f" }, "Stale"),
+      h("span", { class: "fchip-v" }, `over ${list.hideStaleDays}d hidden`),
+      h("button", { class: "fchip-x", "aria-label": "Show stale sessions", onclick: () => { list.hideStaleDays = 0; save(); redraw(false); } }, "✕")));
+  }
+  const hasAny = act.length || displayChips.length;
+  row.hidden = !hasAny;
+  fill(row, ...displayChips, ...act.map((f) => chip(f)), hasAny ? h("button", { class: "link chips-clear", onclick: clearFilters }, "Clear") : null);
   document.documentElement.style.setProperty("--tb-h", (document.querySelector("#list-toolbar")?.offsetHeight || 50) + "px");
 }
 
@@ -365,6 +400,8 @@ function clearFacet(f) {
 
 export function clearFilters() {
   for (const f of ORDER) clearFacet(f);
+  list.hideMoved = false;
+  list.hideStaleDays = 0;
   save();
   redraw(false);
   if (isOpen() && openEl()?.getAttribute("aria-label") === "Filter") update(openEl(), filterItems());
@@ -478,8 +515,37 @@ function displayContent() {
       h("div", { class: "seg", role: "radiogroup", "aria-labelledby": "dp-rows", style: "justify-self:start" },
         [["comfortable", "Comfortable"], ["compact", "Compact"]].map(([v, n]) => h("button", { type: "button", role: "radio", "aria-checked": list.density === v ? "true" : "false",
           onclick: () => setDisplay({ density: v }), onkeydown: (ev) => { if (ev.key === "ArrowLeft" || ev.key === "ArrowRight") { ev.preventDefault(); setDisplay({ density: list.density === "compact" ? "comfortable" : "compact" }); document.querySelector('#display-pop .seg [aria-checked="true"]')?.focus(); } } }, n)))),
-    h("label", { class: "opt dp-opt" }, h("input", { type: "checkbox", checked: list.collapseInactive, onchange: (ev) => setDisplay({ collapseInactive: ev.target.checked }) }),
+    h("label", { class: "opt dp-opt" }, h("input", { type: "checkbox", id: "dp-collapse-inactive", checked: list.collapseInactive, onchange: (ev) => setDisplay({ collapseInactive: ev.target.checked }) }),
       h("span", {}, h("b", {}, "Collapse inactive groups"), h("span", { class: "muted" }, "Groups with nothing new in 14 days start closed"))),
+    h("label", { class: "opt dp-opt" }, h("input", { type: "checkbox", id: "dp-hide-moved", checked: list.hideMoved, onchange: (ev) => setDisplay({ hideMoved: ev.target.checked }) }),
+      h("span", {}, h("b", {}, "Hide moved sessions"), h("span", { class: "muted" }, "Show only the active copy when a session moved elsewhere"))),
+    h("div", { class: "opt dp-opt dp-stale-row" },
+      h("input", { type: "checkbox", id: "dp-hide-stale", checked: list.hideStaleDays > 0, "aria-label": "Hide stale sessions", onchange: (ev) => {
+        if (ev.target.checked) {
+          const d = Math.max(1, Math.min(3650, parseInt(document.querySelector("#dp-stale-days")?.value, 10) || lastStaleDays || 30));
+          lastStaleDays = d;
+          setDisplay({ hideStaleDays: d });
+        } else {
+          setDisplay({ hideStaleDays: 0 });
+        }
+      } }),
+      h("span", {},
+        h("label", { for: "dp-hide-stale", style: "cursor:pointer" }, h("b", {}, "Hide stale sessions")),
+        h("span", { class: "muted dp-stale-line" },
+          "Inactive over ",
+          h("input", { type: "number", id: "dp-stale-days", class: "dp-days", min: "1", max: "3650", value: String(list.hideStaleDays > 0 ? list.hideStaleDays : lastStaleDays), "aria-label": "Stale threshold in days",
+            oninput: (ev) => {
+              const v = parseInt(ev.target.value, 10);
+              if (!Number.isFinite(v) || v < 1) return;
+              const clamped = Math.min(3650, v);
+              lastStaleDays = clamped;
+              if (list.hideStaleDays > 0) {
+                list.hideStaleDays = clamped;
+                save();
+                redraw(false);
+              }
+            } }),
+          " days"))),
     h("div", { class: "dp-foot" },
       h("button", { class: "link", type: "button", onclick: () => setAll(true) }, "Collapse all"), h("span", { class: "muted" }, "·"),
       h("button", { class: "link", type: "button", onclick: () => setAll(false) }, "Expand all"),

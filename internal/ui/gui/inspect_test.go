@@ -123,7 +123,7 @@ func TestSaveList(t *testing.T) {
 	for i := range many {
 		many[i] = "repository:r" + string(rune('a'+i%26)) + strings.Repeat("x", i)
 	}
-	in := ListDTO{GroupBy: "status", SortBy: "title", SortReverse: true, Density: "compact", CollapseInactive: true, Collapsed: many,
+	in := ListDTO{GroupBy: "status", SortBy: "title", SortReverse: true, Density: "compact", CollapseInactive: true, HideMoved: true, HideStaleDays: 14, Collapsed: many,
 		Filter: FilterDTO{Status: []string{"working", "idle"}, Location: []string{"clouds"}, LocationNot: true, LastActive: "7d", Has: []string{"tab"}}}
 	if err := a.SaveList(in); err != nil {
 		t.Fatal(err)
@@ -132,9 +132,15 @@ func TestSaveList(t *testing.T) {
 		t.Fatal("session display overwrote terminal collapse choices")
 	}
 	l := a.Info().List
-	if !l.Decided || l.GroupBy != "status" || !l.SortReverse || l.Density != "compact" || !l.CollapseInactive || len(l.Collapsed) != config.ListKeysMax ||
+	if !l.Decided || l.GroupBy != "status" || !l.SortReverse || l.Density != "compact" || !l.CollapseInactive || !l.HideMoved || l.HideStaleDays != 14 || len(l.Collapsed) != config.ListKeysMax ||
 		l.Collapsed[0] != many[20] || !slices.Equal(l.Filter.Status, []string{"working", "idle"}) || !l.Filter.LocationNot || l.Filter.LastActive != "7d" {
 		t.Fatalf("saved: %+v", l)
+	}
+	if err := a.SaveList(ListDTO{HideStaleDays: -1}); err == nil {
+		t.Fatal("negative hide_stale_days was saved")
+	}
+	if err := a.SaveList(ListDTO{HideStaleDays: 4000}); err == nil {
+		t.Fatal("oversized hide_stale_days was saved")
 	}
 	if err := a.SaveList(ListDTO{GroupBy: "folder"}); err == nil {
 		t.Fatal("an unknown grouping was saved")
