@@ -63,6 +63,15 @@ func TestShellWithoutFolder(t *testing.T) {
 	}
 }
 
+func TestShellEmptyCommand(t *testing.T) {
+	if got := Shell(agent.Command{}, "", "powershell"); got != "" {
+		t.Fatalf("empty command in powershell = %q, want empty", got)
+	}
+	if got := Shell(agent.Command{}, "", "sh"); got != "" {
+		t.Fatalf("empty command in sh = %q, want empty", got)
+	}
+}
+
 func TestSessionName(t *testing.T) {
 	if got := SessionName("Fix the flaky test!", "Laptop.local"); got != "fix-the-flaky-test@laptop" {
 		t.Errorf("got %q", got)

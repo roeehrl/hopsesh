@@ -88,6 +88,9 @@ func StartPrompt(c Context) string {
 // K V=x, or Remove-Item and Set-Item in PowerShell, which opens a window of its own for
 // it).
 func Shell(c agent.Command, promptFile, family string) string {
+	if len(c.Argv) == 0 {
+		return ""
+	}
 	argv := c.Argv
 	if promptFile != "" && len(argv) > 0 {
 		argv = argv[:len(argv)-1]

@@ -178,6 +178,11 @@ func Apply(ctx context.Context, p *Plan, in Input, env Env) (result *Result, fai
 	}
 	intent := operationIntent(p)
 	r, err := operationLoad(env, p.OperationID)
+	if err == nil && r.Phase == "prepared" && r.Journal == "" && r.Request == nil && r.NativePath == "" {
+		// The prior attempt failed during preflight before creating a journal or writing
+		// any destination files, so it is safe to retry with this operation ID.
+		err = fs.ErrNotExist
+	}
 	if err == nil {
 		if r.Intent != intent {
 			return nil, fmt.Errorf("operation ID belongs to another transfer; use a new ID")

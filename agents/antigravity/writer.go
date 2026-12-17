@@ -38,9 +38,6 @@ var (
 	_ agent.WriteRecoverer = (*Module)(nil)
 )
 
-// writtenSource is trajectory_meta.source of a conversation agy's CLI started.
-const writtenSource = pb.TrajectoryCLI
-
 // Step sources (CortexStepSource): the person, and the model.
 const (
 	sourceUser  = pb.SourceUser

@@ -36,9 +36,9 @@ type desktopSessionMeta struct {
 	} `json:"startChain"`
 	WorkedBranches  []string `json:"workedBranches"`
 	PostTurnSummary *struct {
-		StatusCategory string `json:"status_category"`
-		StatusDetail   string `json:"status_detail"`
-		NeedsAction    bool   `json:"needs_action"`
+		StatusCategory string          `json:"status_category"`
+		StatusDetail   string          `json:"status_detail"`
+		NeedsAction    json.RawMessage `json:"needs_action"`
 	} `json:"postTurnSummary"`
 	SessionPermissionUpdates []struct {
 		Type        string   `json:"type"`

@@ -132,7 +132,7 @@ func (f *Files) SetRoots(roots []string) error {
 			}
 			if path != root {
 				switch d.Name() {
-				case "tool-results", "model-calls", "workflows":
+				case "tool-results", "model-calls", "workflows", "subagents", "memory":
 					return fs.SkipDir
 				}
 			}

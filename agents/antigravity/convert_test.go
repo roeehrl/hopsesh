@@ -441,3 +441,66 @@ func TestWriteToDesktopStoreAndDesktopResume(t *testing.T) {
 		t.Fatalf("ResumeOn App=true = %v, want ErrUnsupported", err)
 	}
 }
+
+func TestReadStagedStoreResolvesSpilledBrainOutput(t *testing.T) {
+	fh, m, in := toolsFixture(t, true)
+	h := confined(fh, m, in)
+	ctx := context.Background()
+	listed, err := m.List(ctx, h, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rootSum := byID(listed)[convTools]
+	want, err := m.Read(ctx, h, in, rootSum, ir.Cursor{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := m.Bundle(ctx, h, in, rootSum)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := agent.Placement{
+		Key:         agent.SessionKey{Agent: id, Session: convTools},
+		TargetStore: storeApp,
+		CWD:         demoDir,
+	}
+	mp, err := m.PlanMove(in, in, rootSum, b, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const stagedGemini = "/tmp/stage/out/gemini"
+	stagedHost := agenttest.NewFakeHost("/tmp")
+	rw := testRewriter{}
+	var stagedMain string
+	for _, f := range mp.Files {
+		var data []byte
+		if f.From.Virtual {
+			data, err = m.Materialize(ctx, h, in, rootSum, f.From)
+		} else {
+			data, err = h.FS().ReadFile(h.Path().Join(in.Root(f.From.Root), f.From.Rel), 1<<20)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		rewritten, err := m.RewriteFile(ctx, h, in, f, data, p, rw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dst := stagedGemini + "/" + f.ToRel
+		stagedHost.Put(dst, rewritten, time.Unix(t0, 0))
+		if f.From.Role == agent.RoleMain {
+			stagedMain = dst
+		}
+	}
+	// Live antigravity desktop store has no files at all; reading stagedMain must use
+	// /tmp/stage/out/gemini/antigravity/brain/... so Cursor matches want.Cursor.
+	stagedSum := rootSum
+	stagedSum.Path = stagedMain
+	got, err := m.Read(ctx, stagedHost, in, stagedSum, ir.Cursor{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Cursor != want.Cursor {
+		t.Fatalf("staged Cursor = %+v, want %+v (spilled brain output not resolved from stage)", got.Cursor, want.Cursor)
+	}
+}

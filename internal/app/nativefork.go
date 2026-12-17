@@ -73,8 +73,7 @@ func nativeForkManifests(ctx context.Context, hm *host.Machine, h agent.Host, mo
 	for i := range parentUF {
 		parentUF[i] = i
 	}
-	var find func(int) int
-	find = func(x int) int {
+	find := func(x int) int {
 		for parentUF[x] != x {
 			parentUF[x] = parentUF[parentUF[x]]
 			x = parentUF[x]

@@ -184,9 +184,9 @@ func TestListLinksDesktopSideSessions(t *testing.T) {
 		base.Put(proj, []byte(body), now)
 	}
 	sessDir := "/Users/alice/Library/Application Support/Claude/claude-code-sessions/acct/org"
-	base.Put(sessDir+"/local_coord.json", []byte(`{"sessionId":"local_coord","cliSessionId":"`+coordID+`","title":"InAction"}`), now)
-	base.Put(sessDir+"/local_s1.json", []byte(`{"sessionId":"local_s1","cliSessionId":"`+side1ID+`","title":"Side 1","spawnedFrom":{"sessionId":"local_coord","sideSession":true,"userFork":false}}`), now)
-	base.Put(sessDir+"/local_s2.json", []byte(`{"sessionId":"local_s2","cliSessionId":"`+side2ID+`","title":"Side 2","spawnedFrom":{"sessionId":"local_coord","sideSession":true,"userFork":false}}`), now)
+	base.Put(sessDir+"/local_coord.json", []byte(`{"sessionId":"local_coord","cliSessionId":"`+coordID+`","title":"InAction","postTurnSummary":{"status_category":"blocked","status_detail":"waiting","needs_action":"choose a branch"}}`), now)
+	base.Put(sessDir+"/local_s1.json", []byte(`{"sessionId":"local_s1","cliSessionId":"`+side1ID+`","title":"Side 1","spawnedFrom":{"sessionId":"local_coord","sideSession":true,"userFork":false},"postTurnSummary":{"status_category":"blocked","status_detail":"waiting","needs_action":"choose a branch"}}`), now)
+	base.Put(sessDir+"/local_s2.json", []byte(`{"sessionId":"local_s2","cliSessionId":"`+side2ID+`","title":"Side 2","spawnedFrom":{"sessionId":"local_coord","sideSession":true,"userFork":false},"postTurnSummary":{"status_category":"blocked","status_detail":"waiting","needs_action":"choose a branch"}}`), now)
 	base.Put(sessDir+"/local_f1.json", []byte(`{"sessionId":"local_f1","cliSessionId":"`+userForkID+`","title":"Fork 1","spawnedFrom":{"sessionId":"local_coord","sideSession":false,"userFork":true}}`), now)
 
 	m := New()

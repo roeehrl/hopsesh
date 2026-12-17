@@ -559,6 +559,45 @@ func TestAntigravityCLIAppRoundTripWithSubagentsAndForks(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Add a spilled brain output step so native transfers verify staged brain resolution
+	// instead of tripping "destination changed after native installation".
+	spillFile := filepath.Join(cliRoot, "brain", agyConv, ".system_generated", "steps", "99", "output.txt")
+	if err := os.MkdirAll(filepath.Dir(spillFile), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const spilledLongBody = "SPILLED-OUTPUT-LONG-BODY\n" + "line 1 of spilled output\nline 2 of spilled output\nline 3 of spilled output\n"
+	if err := os.WriteFile(spillFile, []byte(spilledLongBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	spillURI := "file://" + filepath.ToSlash(spillFile)
+	seedDB, err := sql.Open("sqlite", "file:"+agyDB(box, agyConv)+"?_pragma=busy_timeout(2000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedTS := new(pb.Builder).Varint(1, uint64(time.Now().Unix()))
+	callMeta := new(pb.Builder).Message(1, seedTS).Varint(3, 2)
+	callMsg := new(pb.Builder).String(1, "call_spill").String(2, "run_command").String(3, `{"CommandLine":"echo spilled"}`)
+	callPay := new(pb.Builder).Varint(1, pb.StepPlannerResponse).Varint(4, 3).Message(5, callMeta).
+		Message(20, new(pb.Builder).String(1, "Running command.").Message(7, callMsg))
+	genMeta := new(pb.Builder).Message(1, seedTS).Varint(3, 2).Message(4, callMsg)
+	genBody := new(pb.Builder).Message(1, new(pb.Builder).String(1, "CommandLine").String(2, "echo spilled")).
+		Message(2, new(pb.Builder).String(1, "short output").String(7, spillURI))
+	genPay := new(pb.Builder).Varint(1, pb.StepGeneric).Varint(4, 3).Message(5, genMeta).Message(140, genBody)
+	for _, st := range []struct {
+		typ       int
+		meta, pay []byte
+	}{
+		{pb.StepPlannerResponse, callMeta.Encode(), callPay.Encode()},
+		{pb.StepGeneric, genMeta.Encode(), genPay.Encode()},
+	} {
+		if _, err := seedDB.Exec(`INSERT INTO steps (idx, step_type, status, has_subtrajectory, metadata, step_payload, step_format)
+			VALUES ((SELECT coalesce(max(idx), -1) + 1 FROM steps), ?, 3, 0, ?, ?, 0)`, st.typ, st.meta, st.pay); err != nil {
+			seedDB.Close()
+			t.Fatal(err)
+		}
+	}
+	seedDB.Close()
+
 	// Create a native fork of agyConv on the CLI store first so --with-forks carries both branches.
 	forkDir := filepath.Join(t.TempDir(), "fork-repo")
 	if err := os.MkdirAll(forkDir, 0o700); err != nil {
@@ -687,14 +726,20 @@ func TestAntigravityCLIAppRoundTripWithSubagentsAndForks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var sawDesktopTurn bool
+	var sawDesktopTurn, sawSpilledBody bool
 	for _, n := range seg.Nodes {
 		if strings.Contains(n.Text, "Work added inside Antigravity app") {
 			sawDesktopTurn = true
 		}
+		if strings.Contains(n.Text, "SPILLED-OUTPUT-LONG-BODY") || (n.Result != nil && strings.Contains(n.Result.Output, "SPILLED-OUTPUT-LONG-BODY")) {
+			sawSpilledBody = true
+		}
 	}
 	if !sawDesktopTurn {
 		t.Fatalf("returned CLI session missing desktop turn: %+v", seg.Nodes)
+	}
+	if !sawSpilledBody {
+		t.Fatalf("returned CLI session missing spilled brain output: %+v", seg.Nodes)
 	}
 
 	// 3. Undo the return cleanly restores prior CLI session state.
