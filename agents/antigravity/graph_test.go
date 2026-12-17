@@ -296,3 +296,81 @@ func TestDiscoverGraphIncludesLineageForks(t *testing.T) {
 		t.Fatalf("expected lineage fork %s with EdgeFork, got %+v", forkID, gs.Nodes)
 	}
 }
+
+func TestDiscoverGraphDiscoversSubagentsWhenSummaryCacheOmitsParent(t *testing.T) {
+	ctx := context.Background()
+	fh := agenttest.NewFakeHost(home)
+	fh.AddBinary(binName, "1.5.31")
+	m := New()
+	in := agent.DefaultInstall(m.Spec(), fh)
+	in.Version = "1.5.31"
+	in.Present = true
+	h := agent.Confine(fh, m.Spec(), in)
+
+	fh.Put(demoDir+"/.keep", []byte(""), time.Now())
+	rootID := "10000000-0000-4000-8000-000000000011"
+	sideChildID := "20000000-0000-4000-8000-000000000022"
+	blobChildID := "30000000-0000-4000-8000-000000000033"
+	ts := time.Date(2026, 10, 1, 10, 0, 0, 0, time.UTC)
+
+	if _, err := m.Write(ctx, h, in, ir.WriteRequest{
+		OperationID: "cache-gap-root",
+		Mode:        ir.WriteNew,
+		SessionID:   rootID,
+		Header:      ir.Header{CWD: demoDir, Title: "Main", Created: ts},
+		Items:       []ir.Item{{Node: "r1", Role: ir.RoleUser, Text: "Hello", Time: ts}},
+	}); err != nil {
+		t.Fatalf("Write root: %v", err)
+	}
+	wSide, err := m.WriteChild(ctx, h, in, ir.WriteRequest{
+		OperationID: "cache-gap-side",
+		Mode:        ir.WriteNew,
+		SessionID:   sideChildID,
+		ParentID:    rootID,
+		RootID:      rootID,
+		Depth:       1,
+		Edge:        ir.EdgeSubagent,
+		Role:        "Sidecar Worker",
+		TypeName:    "worker",
+		Header:      ir.Header{CWD: demoDir, Title: "Sidecar Child", Created: ts},
+		Items:       []ir.Item{{Node: "s1", Role: ir.RoleUser, Text: "Side task", Time: ts}},
+	})
+	if err != nil {
+		t.Fatalf("WriteChild side: %v", err)
+	}
+	if err := m.FinalizeGraph(ctx, h, in, agent.SessionKey{Agent: id, Session: agent.SessionID(rootID)}, []agent.WrittenChild{{
+		SourceID: agent.SessionID(sideChildID), TargetID: agent.SessionID(sideChildID), ParentID: agent.SessionID(rootID),
+		Edge: ir.EdgeSubagent, Role: "Sidecar Worker", TypeName: "worker", CWD: demoDir, Path: wSide.Path, Result: wSide,
+	}}, nil); err != nil {
+		t.Fatalf("FinalizeGraph: %v", err)
+	}
+	if _, err := m.WriteChild(ctx, h, in, ir.WriteRequest{
+		OperationID: "cache-gap-blob",
+		Mode:        ir.WriteNew,
+		SessionID:   blobChildID,
+		ParentID:    rootID,
+		RootID:      rootID,
+		Depth:       1,
+		Edge:        ir.EdgeSubagent,
+		Role:        "Blob Worker",
+		TypeName:    "worker",
+		Header:      ir.Header{CWD: demoDir, Title: "Blob Child", Created: ts},
+		Items:       []ir.Item{{Node: "b1", Role: ir.RoleUser, Text: "Blob task", Time: ts}},
+	}); err != nil {
+		t.Fatalf("WriteChild blob: %v", err)
+	}
+
+	// Simulate summaries cache populated without parent_conversation_id or nesting_depth.
+	addSummary(t, fh, cliDir, rootID, "Main", "Hello", "", 0, "CASCADE_RUN_STATUS_IDLE")
+	addSummary(t, fh, cliDir, sideChildID, "Sidecar Child", "Side task", "", 0, "CASCADE_RUN_STATUS_IDLE")
+	addSummary(t, fh, cliDir, blobChildID, "Blob Child", "Blob task", "", 0, "CASCADE_RUN_STATUS_IDLE")
+
+	rootSum := agent.Summary{Key: agent.SessionKey{Agent: id, Session: agent.SessionID(rootID)}, Path: anchorOf(h, in, agent.SessionID(rootID)), CWD: demoDir, Subagents: 2}
+	gs, err := m.DiscoverGraph(ctx, h, in, rootSum, agent.DefaultGraphOptions())
+	if err != nil {
+		t.Fatalf("DiscoverGraph: %v", err)
+	}
+	if len(gs.Nodes) != 3 {
+		t.Fatalf("expected 3 nodes (root + sidecar + blob child), got %d: %+v", len(gs.Nodes), gs.Nodes)
+	}
+}

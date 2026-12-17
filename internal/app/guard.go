@@ -269,13 +269,15 @@ func BlockReason(notice string, key agent.SessionKey) string {
 // place, brought back from a cloud, handed off, or moved back (returned) to a copy that
 // had left. It is the moved copy's side of a Departure.
 type Arrival struct {
-	Operation string    `json:"operation"`
-	Kind      string    `json:"kind"` // moved | continued | fetched | handoff | returned | continuation
-	Fork      bool      `json:"fork,omitempty"`
-	Machine   string    `json:"machine"`
-	Agent     agent.ID  `json:"agent"`
-	AgentName string    `json:"agentName"`
-	At        time.Time `json:"at"`
+	Operation    string    `json:"operation"`
+	Kind         string    `json:"kind"` // moved | continued | fetched | handoff | returned | continuation
+	Fork         bool      `json:"fork,omitempty"`
+	Machine      string    `json:"machine"`
+	Agent        agent.ID  `json:"agent"`
+	AgentName    string    `json:"agentName"`
+	ProfileLabel string    `json:"profileLabel,omitempty"`
+	StoreLabel   string    `json:"storeLabel,omitempty"`
+	At           time.Time `json:"at"`
 }
 
 func (a *App) arrival(g *lineage.Manifest, id lineage.ReplicaID) *Arrival {
@@ -347,9 +349,30 @@ func (a *App) Role(e Entry) *RoleInfo {
 		}
 		return agentName
 	}
+	curAgent := e.Agent
+	if curAgent == "" {
+		curAgent = e.Session.Key.Agent
+	}
+	_, curStore := a.entryStore(nil, e)
+	curProfile := profileLabel(e.Profile)
+	peerName := func(agentName string, agentID agent.ID, machine, profLabel, storeLabel string) string {
+		if agentName == "" {
+			agentName = string(agentID)
+		}
+		if agentID != "" && agentID == curAgent {
+			if storeLabel != "" && storeLabel != curStore {
+				return storeLabel
+			}
+			if (machine == "" || machine == e.Machine) && profLabel != "" && profLabel != curProfile {
+				return agentName + " (" + profLabel + ")"
+			}
+		}
+		return agentName
+	}
 	if n := e.Departure; n != nil {
-		to := place(n.AgentName, n.Agent, n.Machine, n.Cloud)
-		toShort := short(n.AgentName, n.Agent, n.Machine, n.Cloud)
+		label := peerName(n.AgentName, n.Agent, n.Machine, n.ProfileLabel, n.StoreLabel)
+		to := place(label, n.Agent, n.Machine, n.Cloud)
+		toShort := short(label, n.Agent, n.Machine, n.Cloud)
 		if n.Status == "forked" {
 			return &RoleInfo{Kind: "forked-out", Glyph: "⑂", Word: "Separate copy", Line: "a separate conversation continues in " + to}
 		}
@@ -376,8 +399,9 @@ func (a *App) Role(e Entry) *RoleInfo {
 		return &RoleInfo{Kind: "moved-out", Glyph: "◇", Word: "Moved to " + toShort, Line: "moved to " + to}
 	}
 	if ar := e.Arrival; ar != nil {
-		from := place(ar.AgentName, ar.Agent, ar.Machine, "")
-		fromShort := short(ar.AgentName, ar.Agent, ar.Machine, "")
+		label := peerName(ar.AgentName, ar.Agent, ar.Machine, ar.ProfileLabel, ar.StoreLabel)
+		from := place(label, ar.Agent, ar.Machine, "")
+		fromShort := short(label, ar.Agent, ar.Machine, "")
 		switch {
 		case ar.Kind == "returned":
 			return &RoleInfo{Kind: "returned", Glyph: "↩", Word: "Moved back from " + fromShort, Line: "moved back from " + from}

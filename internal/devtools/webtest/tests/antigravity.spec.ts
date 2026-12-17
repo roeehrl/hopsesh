@@ -166,10 +166,12 @@ test("the desktop app's conversations: shown by default, hideable, with their ki
   const d = details(page);
   await expect(d.locator(".ins-facts")).toContainText("Antigravity app conversation");
   await expect(d.locator(".conv .msg.user .msg-x")).toHaveText("Plan the next release.", { timeout: 30_000 });
-  // agy cannot open the app's conversations, and the app cannot be asked to yet: the
-  // window says so instead of running a command.
+  // Stored in the desktop app (no CLI launch): primary action offers moving to agy CLI.
+  await expect(d.locator("#act-primary")).toHaveText("Move to agy CLI…");
+  await expect(d.locator("#act-caption")).toContainText("Stored in Antigravity app (no CLI launch)");
   await d.locator("#act-primary").click();
-  await expect(page.locator("#toast")).toContainText("this conversation is the Antigravity app's: open it there");
+  await expect(page.locator("#sheet").getByRole("heading", { name: "Move “Release plan” to agy CLI" })).toBeVisible({ timeout: 30_000 });
+  await page.keyboard.press("Escape");
 });
 
 test("Antigravity's protection hook: offered, installed, and running without an approval step", async ({ page }) => {

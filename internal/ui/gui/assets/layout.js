@@ -11,8 +11,8 @@ import { api, h, state, sys, $ } from "./core.js";
 export const SIDEBAR = { def: 220, min: 180, max: 320, snap: 90 };
 export const INSPECTOR = { min: 300, max: 960, snap: 150 };
 // The session list's status column (status, account, mirror and when): resizable from its
-// header, the WAI-ARIA window splitter again; double-click fits it to what the rows show.
-export const STATUS = { def: 220, min: 140, max: 560 };
+// header or along the divider between Session and Status; double-click fits it to what the rows show.
+export const STATUS = { def: 220, min: 140, max: 800 };
 const TITLE_MIN = 220; // what the title column keeps when the status column widens
 const LIST_MIN = 440, NARROW = 1000, STEP = 16, BIG_STEP = 64;
 
@@ -231,11 +231,13 @@ function keys(ev, which) {
 
 // ---- The status column ----
 
-// statusMax keeps the title column at least TITLE_MIN wide in the list as it is now.
+// statusMax keeps the title column readable in both comfortable and compact rows.
 function statusMax() {
   const list = document.querySelector(".content .list");
   if (!list) return STATUS.max;
-  return Math.max(STATUS.min, Math.min(STATUS.max, list.clientWidth - 2 * 18 - 2 - 2 * 14 - 22 - 2 * 12 - TITLE_MIN));
+  const compact = !!document.querySelector(".content .tree.compact");
+  const used = compact ? (144 + 10 + 16 + 2 * 10 + 180) : (22 + 2 * 12 + TITLE_MIN);
+  return Math.max(STATUS.min, Math.min(STATUS.max, list.clientWidth - 2 * 18 - 2 - 2 * 14 - used));
 }
 // statusWidth is the column's width now: the user's (or the default), within what the
 // list has room for (a narrower window shrinks it for now; the saved width stays).
@@ -284,17 +286,30 @@ export function statusHeader(compact) {
     h("span", {}), h("span", { class: "col-name" }, "Session"), h("span", { class: "col-name col-state" }, handle, "Status"));
 }
 
+// statusRowHandle spans each row along the Session | Status boundary so users can
+// resize the column anywhere in the table even after scrolling past the column header.
+export function statusRowHandle() {
+  return h("div", {
+    class: "row-resize",
+    "aria-hidden": "true",
+    title: "Drag to resize · double-click to fit",
+    onpointerdown: statusDrag,
+    ondblclick: (ev) => { ev.stopPropagation(); setStatus(fitStatus()); },
+  });
+}
+
 function statusDrag(ev) {
   if (ev.button !== 0) return;
   ev.preventDefault();
   const d = ev.currentTarget, start = ev.clientX, from = statusWidth();
   d.setPointerCapture(ev.pointerId);
-  document.body.classList.add("resizing");
+  document.body.classList.add("resizing", "status-resizing");
   d.classList.add("hot");
-  let frame = 0, last = start, cancelled = false;
+  let frame = 0, last = start, cancelled = false, moved = false;
   const at = (x) => clamp(from + start - x, STATUS.min, statusMax());
   const move = (e) => {
     last = e.clientX;
+    if (Math.abs(last - start) >= 3) moved = true;
     if (frame) return;
     frame = requestAnimationFrame(() => { frame = 0; preview.status = at(last); applyStatus(); });
   };
@@ -305,9 +320,14 @@ function statusDrag(ev) {
     d.removeEventListener("lostpointercapture", end);
     window.removeEventListener("keydown", esc, true);
     cancelAnimationFrame(frame);
-    document.body.classList.remove("resizing");
+    document.body.classList.remove("resizing", "status-resizing");
     d.classList.remove("hot");
     preview.status = null;
+    if (moved) {
+      const eat = (ce) => { ce.stopPropagation(); ce.preventDefault(); };
+      window.addEventListener("click", eat, true);
+      setTimeout(() => window.removeEventListener("click", eat, true), 0);
+    }
     if (cancelled || last === start) applyStatus();
     else setStatus(at(last));
   };

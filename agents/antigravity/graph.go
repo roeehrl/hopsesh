@@ -106,24 +106,6 @@ func (m *Module) DiscoverGraph(ctx context.Context, h agent.Host, in agent.Insta
 		}
 	}
 
-	// Build parent -> sorted direct child IDs index.
-	childrenByParent := map[string][]string{}
-	addChildEdge := func(p, child string) {
-		if p == "" || child == "" || p == child || convs[child] == nil {
-			return
-		}
-		if !slices.Contains(childrenByParent[p], child) {
-			childrenByParent[p] = append(childrenByParent[p], child)
-		}
-	}
-	for _, sid := range sortedIDs(convs) {
-		if p := parentOf[sid]; p != "" {
-			addChildEdge(p, sid)
-		} else if rootOf[sid] == rootID && sid != rootID {
-			addChildEdge(rootID, sid)
-		}
-	}
-
 	// Load brain sidecar descriptors for each parent encountered.
 	sidecarByParentChild := map[string]map[string]subagentSidecarJSON{}
 	loadSidecars := func(parentID string) map[string]subagentSidecarJSON {
@@ -157,6 +139,98 @@ func (m *Module) DiscoverGraph(ctx context.Context, h agent.Host, in agent.Insta
 		}
 		sidecarByParentChild[parentID] = out
 		return out
+	}
+
+	// Build parent -> sorted direct child IDs index.
+	childrenByParent := map[string][]string{}
+	addChildEdge := func(p, child string) {
+		if p == "" || child == "" || p == child || convs[child] == nil {
+			return
+		}
+		if !slices.Contains(childrenByParent[p], child) {
+			childrenByParent[p] = append(childrenByParent[p], child)
+		}
+	}
+	for _, sid := range sortedIDs(convs) {
+		if p := parentOf[sid]; p != "" {
+			addChildEdge(p, sid)
+		} else if rootOf[sid] == rootID && sid != rootID {
+			addChildEdge(rootID, sid)
+		}
+	}
+
+	// Seed child edges from brain sidecars recursively starting from rootID so
+	// conversations without cached summary parent rows are still discovered.
+	walkSidecars := func() {
+		visited := map[string]bool{rootID: true}
+		q := []string{rootID}
+		for len(q) > 0 {
+			pid := q[0]
+			q = q[1:]
+			sidecars := loadSidecars(pid)
+			var scIDs []string
+			for cid := range sidecars {
+				if convs[cid] != nil {
+					scIDs = append(scIDs, cid)
+				}
+			}
+			slices.Sort(scIDs)
+			for _, cid := range scIDs {
+				addChildEdge(pid, cid)
+			}
+			for _, cid := range childrenByParent[pid] {
+				if !visited[cid] {
+					visited[cid] = true
+					q = append(q, cid)
+				}
+			}
+		}
+	}
+	walkSidecars()
+
+	countDescendants := func(start string) int {
+		seenDesc := map[string]bool{start: true}
+		q := []string{start}
+		for len(q) > 0 {
+			cur := q[0]
+			q = q[1:]
+			for _, c := range childrenByParent[cur] {
+				if !seenDesc[c] {
+					seenDesc[c] = true
+					q = append(q, c)
+				}
+			}
+		}
+		return len(seenDesc) - 1
+	}
+
+	// Fallback when summaries cache has rows with empty parent_conversation_id / nesting
+	// and sidecars did not account for all expected subagents.
+	if opts.IncludeChildren && root.Subagents > 0 && countDescendants(rootID) < root.Subagents {
+		added := false
+		for _, sid := range sortedIDs(convs) {
+			if sid == rootID {
+				continue
+			}
+			if _, ok := readCache[sid]; ok {
+				continue
+			}
+			if _, failed := readErrors[sid]; failed {
+				continue
+			}
+			if c, ok := loadConv(sid); ok {
+				if c.Trajectory.ParentID != "" {
+					addChildEdge(c.Trajectory.ParentID, sid)
+					added = true
+				} else if c.Trajectory.RootID == rootID {
+					addChildEdge(rootID, sid)
+					added = true
+				}
+			}
+		}
+		if added {
+			walkSidecars()
+		}
 	}
 
 	// Also surface root-sidecar, tree-manifest, and lineage fork links if requested.

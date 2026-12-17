@@ -610,7 +610,7 @@ func linkEntryTrees(inv *app.Inventory, groups []GroupDTO, profileCopies []Group
 				continue
 			}
 			bk := branchKey{e.Lineage.Family, e.Lineage.Branch}
-			if _, exists := byBranch[bk]; !exists {
+			if prev := byBranch[bk]; prev == nil || (prev.Departure != nil && prev.Departure.Status != "forked" && (d.Departure == nil || d.Departure.Status == "forked")) {
 				byBranch[bk] = d
 			}
 			for _, br := range e.Lineage.Branches {
@@ -773,6 +773,21 @@ func entryDTO(core *app.App, inv *app.Inventory, it app.Item, targets []AgentOpt
 		Journey: journey(e.Lineage), LineageError: e.LineageError, CanArchiveLineage: e.CanArchiveLineage, History: history(core, e.Lineage), Location: string(e.Location.Kind), Cloud: cloudEntryDTO(core, e), Mirror: mirrorDTO(s.Mirror), Subagents: s.Subagents, NativeParent: string(s.NativeParent), ParentSession: string(s.ParentSession), Owner: inv.Logins().OwnerOf(e)}
 	if mod, ok := core.Module(e.Agent); ok {
 		d.Store, d.StoreLabel, d.Stores = storeInfo(inv, e.Machine, mod, s)
+	}
+	if d.Arrival != nil && (d.Arrival.StoreLabel == "" || d.Arrival.ProfileLabel == "") {
+		ar := *d.Arrival
+		for _, r := range e.Returns {
+			if r.Agent == ar.Agent && (r.Machine == ar.Machine || (r.Local && ar.Machine == e.Machine)) {
+				if ar.StoreLabel == "" {
+					ar.StoreLabel = r.StoreLabel
+				}
+				if ar.ProfileLabel == "" {
+					ar.ProfileLabel = r.ProfileLabel
+				}
+				break
+			}
+		}
+		d.Arrival = &ar
 	}
 	if e.SizeUnit == app.SizeMessages {
 		d.Messages = s.Size

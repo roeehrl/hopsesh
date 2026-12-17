@@ -169,8 +169,14 @@ export function role(e) {
   }
   if (dep && dep.status === "forked") { const to = dep.cloud || where(dep.agentName || dep.agent, dep.machine); return { kind: "forked-out", glyph: "⑂", chip: "Separate copy", tone: "st-idle", short: `Copied to ${short(dep.agentName, dep.agent, dep.machine, dep.cloud)}`, line: `A separate conversation continues in ${to}; this one is not blocked` }; }
   if (ar) {
-    // The chip names the machine alone when the agent stayed the same.
-    const from = where(ar.agentName || ar.agent, ar.machine), fromShort = ar.agent === e.agent && ar.machine && ar.machine !== e.machine ? ar.machine : short(ar.agentName, ar.agent, ar.machine, "");
+    // Same-agent moves name the source store (e.g. agy CLI) or profile when it differs
+    // from this copy's own, and name the machine alone on another machine in the same store.
+    const sameAgent = !!ar.agent && ar.agent === e.agent;
+    const sameMachine = !ar.machine || ar.machine === e.machine;
+    const diffStore = sameAgent && !!ar.storeLabel && ar.storeLabel !== e.storeLabel;
+    const srcName = diffStore ? ar.storeLabel : (sameAgent && sameMachine && ar.profileLabel && ar.profileLabel !== (e.profile?.name || "") ? `${ar.agentName || ar.agent} (${ar.profileLabel})` : (ar.agentName || ar.agent));
+    const from = where(srcName, ar.machine);
+    const fromShort = sameAgent && !sameMachine ? (diffStore ? `${ar.storeLabel} on ${ar.machine}` : ar.machine) : short(srcName, ar.agent, ar.machine, "");
     if (ar.kind === "returned") return { kind: "returned", glyph: "↩", chip: `Moved back from ${fromShort}`, tone: "st-idle", line: `Moved back from ${from}${day(ar.at) ? " · " + day(ar.at) : ""} · block cleared` };
     if (ar.kind === "continuation") return { kind: "continuation", glyph: "↳", chip: "Continuation", tone: "st-idle", line: `Bounded continuation of ${from} · the original is kept` };
     if (ar.fork) return { kind: "fork", glyph: "⑂", chip: "Separate copy", tone: "st-idle", line: `Separate conversation from ${from}${day(ar.at) ? " · " + day(ar.at) : ""}` };
@@ -183,7 +189,7 @@ export function role(e) {
 export function chip(e) {
   const r = role(e);
   if (!r) return null;
-  return h("span", { class: "chip role-chip " + r.tone, title: r.line, "aria-label": `${r.chip}: ${r.line}` }, r.icon ? icon(r.icon, 11) : h("span", { "aria-hidden": "true" }, r.glyph + " "), r.chip);
+  return h("span", { class: "chip role-chip " + r.tone, title: r.line, "aria-label": `${r.chip}: ${r.line}` }, r.icon ? icon(r.icon, 11) : h("span", { "aria-hidden": "true" }, r.glyph + " "), h("span", { class: "chip-t" }, r.chip));
 }
 
 // ---- The copy a move left behind -------------------------------------------------
@@ -199,8 +205,13 @@ export function movedTo(e) {
   if (d.cloud) return d.cloud;
   const agent = d.agentName || agentName(d.agent);
   const changed = d.agent && d.agent !== e.agent;
-  if (!d.machine || d.machine === e.machine) return changed ? agent : agent + (d.profileLabel ? ` (${d.profileLabel})` : "");
-  return changed ? `${agent} on ${machineWord(d.machine)}` : machineWord(d.machine);
+  const diffStore = !changed && d.storeLabel && d.storeLabel !== e.storeLabel;
+  if (!d.machine || d.machine === e.machine) {
+    if (changed) return agent;
+    if (diffStore) return d.storeLabel;
+    return agent + (d.profileLabel ? ` (${d.profileLabel})` : "");
+  }
+  return changed ? `${agent} on ${machineWord(d.machine)}` : diffStore ? `${d.storeLabel} on ${machineWord(d.machine)}` : machineWord(d.machine);
 }
 // activeAt names the active copy's place in a sentence: "on studio in Codex", "on this
 // Mac in Claude Code", "in Claude Code cloud".

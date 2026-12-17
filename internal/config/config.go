@@ -246,7 +246,7 @@ type Inspector struct {
 const (
 	SidebarWidth, SidebarMin, SidebarMax = 220, 180, 320
 	InspectorMin, InspectorMax           = 300, 960
-	StatusMin, StatusMax                 = 140, 560
+	StatusMin, StatusMax                 = 140, 800
 )
 
 // InspectorSections are the inspector's sections that open and close.
@@ -269,7 +269,7 @@ type List struct {
 	// HideMoved hides old copies left behind after a move so only the active copy shows.
 	HideMoved bool `toml:"hide_moved,omitempty"`
 	// HideStaleDays hides inactive sessions older than this many days (nil or 0: off).
-	HideStaleDays *int `toml:"hide_stale_days,omitempty"`
+	HideStaleDays *int       `toml:"hide_stale_days,omitempty"`
 	Collapsed     []string   `toml:"collapsed,omitempty"`
 	Expanded      []string   `toml:"expanded,omitempty"`
 	Filter        ListFilter `toml:"filter,omitempty"`

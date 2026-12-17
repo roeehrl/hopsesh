@@ -422,7 +422,7 @@ code { font-family: var(--mono); font-size: .92em; padding: 0 3px; border-radius
 .grp > .gbody > .row:first-child { border-top: 0; }
 
 /* Rows: comfortable (two lines and the chips) or compact (one line, 32px). */
-.row { display: grid; grid-template-columns: 22px minmax(0, 1fr) 124px 92px; align-items: center; gap: 12px; padding: 10px 14px; border-top: 1px solid var(--line2); cursor: pointer; outline: none; }
+.row { position: relative; display: grid; grid-template-columns: 22px minmax(0, 1fr) 124px 92px; align-items: center; gap: 12px; padding: 10px 14px; border-top: 1px solid var(--line2); cursor: pointer; outline: none; }
 .grp.flat > .row:first-child { border-top: 0; }
 .row:hover { background: var(--hover); }
 .row[aria-selected="true"] { background: var(--sel); box-shadow: inset 3px 0 0 var(--accent); }
@@ -834,7 +834,7 @@ body.terminal-right .divider[data-pane="inspector"]{display:none}
 .row .r-status { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .row .r-indicators { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
 .row .r-indicators .role-chip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tree.compact .row { position: relative; grid-template-columns: 16px minmax(0, 1fr) minmax(124px, 170px) 114px; height: auto; min-height: 32px; padding-top: 5px; padding-bottom: 5px; }
+.tree.compact .row { position: relative; grid-template-columns: 16px minmax(0, 1fr) minmax(124px, 170px) 144px; height: auto; min-height: 32px; padding-top: 5px; padding-bottom: 5px; }
 .tree.compact .row .r-main { display: block; }
 .tree.compact .row .r-line { width: 100%; }
 .tree.compact .row .r-indicators > :not(.keep):not(.role-chip) { display: none; }
@@ -865,7 +865,9 @@ body.terminal-right .divider[data-pane="inspector"]{display:none}
    their tooltips and the inspector. */
 :root { --state-w: 220px; }
 .row { grid-template-columns: 22px minmax(0, 1fr) var(--state-w); }
-.tree.compact .row { grid-template-columns: 16px minmax(0, 1fr) var(--state-w) 114px; }
+.tree.compact .row { grid-template-columns: 16px minmax(0, 1fr) var(--state-w) 144px; }
+.tree:not(.compact) .row .r-indicators, .tree.compact .row.wrap-chips .r-indicators { flex-wrap: wrap; overflow: visible; }
+.tree.compact .row.wrap-chips { height: auto; min-height: 50px; padding-top: 6px; padding-bottom: 6px; }
 .row .r-state { container: state / inline-size; width: 100%; }
 .row .r-state > .r-status { width: 100%; }
 .row .r-indicators > .chip { flex: 0 1 auto; min-width: 0; overflow: hidden; }
@@ -874,7 +876,7 @@ body.terminal-right .divider[data-pane="inspector"]{display:none}
 .row .r-indicators > .account-chip { flex: 0 100 auto; min-width: 3.5em; }
 .row .r-indicators > .claude-link, .row .r-indicators > .rc-on { flex: 0 1 auto; min-width: 26px; }
 /* Fitting the column measures every chip at its natural width. */
-.tree.measuring .row .r-state > .r-status, .tree.measuring .row .r-indicators, .tree.measuring .row .status-top { width: max-content; overflow: visible; }
+.tree.measuring .row .r-state > .r-status, .tree.measuring .row .r-indicators, .tree.measuring .row .status-top { width: max-content; overflow: visible; flex-wrap: nowrap !important; }
 .tree.measuring .row .r-indicators > .chip { flex: none; }
 .tree.measuring .row .r-indicators .chip-t { display: inline !important; overflow: visible; }
 @container state (max-width: 199px) {
@@ -882,16 +884,22 @@ body.terminal-right .divider[data-pane="inspector"]{display:none}
  .row .r-indicators > .claude-link .chip-t, .row .r-indicators > .rc-on .chip-t { display: none; }
 }
 .col-head { display: grid; grid-template-columns: 22px minmax(0, 1fr) var(--state-w); gap: 12px; padding: 0 15px; margin-bottom: -6px; position: sticky; top: 0; z-index: 2; background: var(--bg); height: 22px; align-items: center; font-size: 11px; color: var(--muted); user-select: none; }
-.col-head.compact { grid-template-columns: 16px minmax(0, 1fr) var(--state-w) 114px; gap: 10px; }
+.col-head.compact { grid-template-columns: 16px minmax(0, 1fr) var(--state-w) 144px; gap: 10px; }
 .col-head .col-state { position: relative; }
 .col-resize { position: absolute; top: -2px; bottom: -2px; left: -14px; width: 16px; cursor: col-resize; touch-action: none; z-index: 1; }
 .col-resize::after { content: ""; position: absolute; top: 3px; bottom: 3px; left: 7.5px; width: 1px; background: var(--line); transition: background .12s; }
 .col-resize:hover::after, .col-resize.hot::after, .col-resize:focus-visible::after { background: var(--accent); width: 2px; left: 7px; }
 .col-resize:focus-visible { outline: none; }
 .col-resize:focus-visible::before { content: ""; position: absolute; inset: 0 3px; border-radius: 3px; box-shadow: 0 0 0 2px var(--accent); }
+.row-resize { position: absolute; top: 0; bottom: 0; right: calc(14px + var(--state-w) - 1px); width: 14px; cursor: col-resize; touch-action: none; z-index: 1; }
+.tree.compact .row-resize { right: calc(14px + 144px + 10px + var(--state-w) - 2px); }
+.row-resize::after { content: ""; position: absolute; top: 0; bottom: 0; left: 6.5px; width: 1px; background: color-mix(in srgb, var(--line2) 70%, transparent); transition: background .12s; }
+.tree:has(.row-resize:hover) .row-resize::after, .list:has(.col-resize:hover) .row-resize::after, body.status-resizing .row-resize::after, body.status-resizing .col-resize::after { background: var(--accent); width: 2px; left: 6px; }
 @container list (max-width: 599px) {
  .col-head { display: none; }
- .tree .row, .tree.compact .row { grid-template-columns: 16px minmax(0, 1fr) minmax(84px, 128px); }
+ .row-resize { display: none; }
+ .tree .row .r-indicators, .tree.compact .row.wrap-chips .r-indicators { flex-wrap: nowrap; overflow: hidden; }
+ .tree .row, .tree.compact .row, .tree.compact .row.wrap-chips { grid-template-columns: 16px minmax(0, 1fr) minmax(84px, 128px); height: 50px; min-height: 50px; }
 }
 
 /* Accounts: people, the machines × tools grid, folders. */

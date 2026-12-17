@@ -40,6 +40,7 @@ type ReturnCandidate struct {
 
 type MovementNotice struct {
 	ProfileLabel string   `json:"profileLabel,omitempty"`
+	StoreLabel   string   `json:"storeLabel,omitempty"`
 	Operation    string   `json:"operation"`
 	Status       string   `json:"status"`
 	Text         string   `json:"text"`
@@ -135,8 +136,20 @@ func (a *App) enrichMovement(ctx context.Context, inv *Inventory, remote func(En
 			e.Departure, e.Arrival = nil, nil
 			if hop, ok := g.Departed(id); ok {
 				e.Departure = a.describeDeparture(g, id, hop, observed)
+				if target := observed[hop.To]; e.Departure != nil && target.entry != nil {
+					_, e.Departure.StoreLabel = a.entryStore(inv, *target.entry)
+				}
 			} else {
 				e.Arrival = a.arrival(g, id)
+				if e.Arrival != nil {
+					if hop, ok := g.LastHopTo(id); ok {
+						if src := observed[hop.From]; src.entry != nil {
+							e.Arrival.Machine = src.entry.Machine
+							e.Arrival.ProfileLabel = profileLabel(src.entry.Profile)
+							_, e.Arrival.StoreLabel = a.entryStore(inv, *src.entry)
+						}
+					}
+				}
 			}
 			seen := map[string]bool{}
 			for _, r := range g.ReturnReplicas(id) {
@@ -207,7 +220,11 @@ func (a *App) enrichMovement(ctx context.Context, inv *Inventory, remote func(En
 }
 
 func (a *App) entryStore(inv *Inventory, e Entry) (string, string) {
-	mod, ok := a.Module(e.Agent)
+	id := e.Agent
+	if id == "" {
+		id = e.Session.Key.Agent
+	}
+	mod, ok := a.Module(id)
 	if !ok {
 		return "", ""
 	}
@@ -220,8 +237,10 @@ func (a *App) entryStore(inv *Inventory, e Entry) (string, string) {
 		return "", ""
 	}
 	var in agent.Install
-	if m := inv.Machine(e.Machine); m != nil {
-		in, _ = m.InstallProfile(e.Agent, e.Session.Key.Profile)
+	if inv != nil {
+		if m := inv.Machine(e.Machine); m != nil {
+			in, _ = m.InstallProfile(e.Agent, e.Session.Key.Profile)
+		}
 	}
 	for _, opt := range sel.StoreOptions(in) {
 		if opt.ID == store {
@@ -388,6 +407,7 @@ func (a *App) describeDeparture(g *lineage.Manifest, id lineage.ReplicaID, hop l
 	if target.entry != nil {
 		n.Machine = target.entry.Machine
 		n.ProfileLabel = profileLabel(target.entry.Profile)
+		_, n.StoreLabel = a.entryStore(nil, *target.entry)
 	}
 	baseline := g.State(hop.Target)
 	continued := target.valid && authoredAfter(g, dst.ID, baseline, target.state, target.agentAnchors)

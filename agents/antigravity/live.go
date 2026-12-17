@@ -66,11 +66,24 @@ func (m *Module) Live(ctx context.Context, h agent.Host, in agent.Install, ids [
 		}
 		// The app's and the IDE's stores are opened by their own language servers; a
 		// process that is the app's (by its name or its arguments) is the app's whatever
-		// the store.
+		// the store. Deduplicate inherited FDs of the same kind within a single lock file
+		// so Electron helper/child processes do not count as independent open copies.
 		info := agent.LiveInfo{State: agent.Live, App: l.st.Kind != ""}
+		var seenApp, seenCLI bool
 		for _, pid := range pids {
 			app := l.st.Kind != "" || appProcess(names[pid], commands[pid])
 			info.App = info.App || app
+			if app {
+				if seenApp {
+					continue
+				}
+				seenApp = true
+			} else {
+				if seenCLI {
+					continue
+				}
+				seenCLI = true
+			}
 			info.Procs = append(info.Procs, agent.LiveProc{PID: pid, App: app})
 		}
 		if len(pids) > 0 {
@@ -80,6 +93,16 @@ func (m *Module) Live(ctx context.Context, h agent.Host, in agent.Install, ids [
 			statuses[l.st.Dir] = summaries(ctx, h, l.st)
 		}
 		info.Status = runStatus(statuses[l.st.Dir][string(l.sid)].Status)
+		if prev := out[l.sid]; prev.State == agent.Live {
+			info.App = info.App || prev.App
+			info.Procs = append(prev.Procs, info.Procs...)
+			if info.PID == 0 {
+				info.PID = prev.PID
+			}
+			if info.Status == "" {
+				info.Status = prev.Status
+			}
+		}
 		out[l.sid] = info
 	}
 	return out, nil
