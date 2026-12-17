@@ -767,7 +767,7 @@ func applyGraphContinue(
 		}
 		if env.Failpoint != nil {
 			if err := env.Failpoint("native-written"); err != nil {
-				return res, errFailpoint{err: err}
+				return res, err
 			}
 		}
 	}

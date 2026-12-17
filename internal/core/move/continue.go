@@ -678,29 +678,22 @@ func applyContinue(ctx context.Context, p *Plan, in Input, env Env) (*Result, er
 	}
 	j.AddKey(p.Placement.Key)
 	res := &Result{Journal: j.ID}
-	fail := func(err error) (*Result, error) {
-		return res, rollbackFailed(ctx, p, in, env, j, res, err)
-	}
 	if err := applyRepo(ctx, p, in, env, j, res, step); err != nil {
-		return fail(err)
+		return res, err
 	}
 	h, err := tgt.Machine.For(ctx, tgt.Module.Spec(), tgt.Install, j)
 	if err != nil {
-		return fail(err)
+		return res, err
 	}
 	if p.Graph != nil {
-		out, err := applyGraphContinue(ctx, p, in, env, j, h, res, step)
-		if err != nil {
-			return out, rollbackFailed(ctx, p, in, env, j, out, err)
-		}
-		return out, nil
+		return applyGraphContinue(ctx, p, in, env, j, h, res, step)
 	}
 	emitProgress(ctx, env, ProgressUpdate{Label: "preserving portable archive", Phase: "archive", Percent: 15})
 	if err := agent.CheckSpace(h.FS(), cp.Report.Archive, int64(len(cp.archive))); err != nil {
-		return fail(err)
+		return nil, err
 	}
 	if err := h.FS().WriteFile(cp.Report.Archive, cp.archive, 0o600); err != nil {
-		return fail(fmt.Errorf("preserving portable archive: %w", err))
+		return res, fmt.Errorf("preserving portable archive: %w", err)
 	}
 	// The source agent's own copy here too (planNative).
 	var nativeDst string
@@ -729,11 +722,11 @@ func applyContinue(ctx context.Context, p *Plan, in Input, env Env) (*Result, er
 			req.Mode, req.Expect = ir.WriteAppend, cp.expect
 		}
 		if err := operationRequest(env, p, req, nativeDst, nativeHead); err != nil {
-			return fail(err)
+			return res, err
 		}
 		// A session the agent's own program makes is journaled before it is made.
 		if err := recordVendorWrite(j, tgt.Module, tgt.Machine.Name, p.Placement.Key, req); err != nil {
-			return fail(err)
+			return res, err
 		}
 		step(fmt.Sprintf("writing the session for %s", tgt.Module.Spec().Name))
 		emitProgress(ctx, env, ProgressUpdate{Label: fmt.Sprintf("writing the session for %s", tgt.Module.Spec().Name), Phase: "write", Percent: 45})
@@ -743,12 +736,12 @@ func applyContinue(ctx context.Context, p *Plan, in Input, env Env) (*Result, er
 		}
 	}
 	if err != nil {
-		return fail(err)
+		return res, err
 	}
 	adoptWritten(p, in, j, w)
 	res.Files, res.Bytes = 1, w.To-w.From
 	if err := operationNative(env, p, w.Path, w.Cursor, res); err != nil {
-		return fail(err)
+		return res, err
 	}
 	if env.Failpoint != nil {
 		if err := env.Failpoint("native-written"); err != nil {
@@ -760,7 +753,7 @@ func applyContinue(ctx context.Context, p *Plan, in Input, env Env) (*Result, er
 
 	emitProgress(ctx, env, ProgressUpdate{Label: "recording lineage receipts", Phase: "lineage", Percent: 85})
 	if err := recordContinuation(ctx, p, in, j, w, nativeDst, nativeHead, res); err != nil {
-		return fail(err)
+		return res, err
 	}
 	pl := p.Placement
 	pl.Name = cp.header.Title
