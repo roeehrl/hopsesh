@@ -109,8 +109,13 @@ func TestContinueClaudeInOpenCodeAndBack(t *testing.T) {
 		t.Fatalf("the OpenCode session: %+v", s)
 	}
 	imports := calls(t, log, "session import")
-	if len(imports) != 1 || !strings.Contains(imports[0], "--directory "+here.repo+" --standalone") {
+	if len(imports) != 2 {
 		t.Fatalf("imports: %q", imports)
+	}
+	for _, imp := range imports {
+		if !strings.Contains(imp, "--directory "+here.repo+" --standalone") {
+			t.Fatalf("imports: %q", imports)
+		}
 	}
 	if !resumesOC(res, s.Key.Session) {
 		t.Fatalf("resume: %+v %s", res.Run, res.Command)
@@ -155,7 +160,7 @@ func TestContinueClaudeInOpenCodeAndBack(t *testing.T) {
 	if !mentions(homeSeg, "FIG-3") || !mentions(homeSeg, "Now also check the second file.") || mentions(homeSeg, "not by OpenCode") || mentions(homeSeg, "moved from Claude Code") {
 		t.Fatal("the OpenCode work must come back, without hopsesh's notices from the first leg")
 	}
-	if n := len(calls(t, log, "session import")); n != 1 {
+	if n := len(calls(t, log, "session import")); n != 2 {
 		t.Fatalf("%d imports", n)
 	}
 }
@@ -259,7 +264,7 @@ func TestContinueCodexInOpenCodeAndBack(t *testing.T) {
 	if !rolled {
 		t.Fatal("the new session's lineage does not say it continues the first")
 	}
-	if n := len(calls(t, log, "session import")); n != 2 {
+	if n := len(calls(t, log, "session import")); n != 3 {
 		t.Fatalf("%d imports", n)
 	}
 	if len(calls(t, log, "session delete")) != 0 {
@@ -310,8 +315,14 @@ func TestUndoContinueIntoOpenCode(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if v := vendorEntries(j); len(v) != 1 || !v[0].Created || v[0].Key.Session != made || v[0].Stamp == "" {
+		v := vendorEntries(j)
+		if len(v) != 2 || !slices.ContainsFunc(v, func(e journal.Entry) bool { return e.Created && e.Key.Session == made && e.Stamp != "" }) {
 			t.Fatalf("the written session in the journal: %+v", v)
+		}
+		for _, e := range v {
+			if !e.Created || e.Stamp == "" {
+				t.Fatalf("the written session in the journal: %+v", v)
+			}
 		}
 		if used {
 			ocTurn(t, here, made, "Keep going.", "Done.")
@@ -345,7 +356,7 @@ func TestUndoContinueIntoOpenCode(t *testing.T) {
 			t.Fatalf("undo left %q", left)
 		}
 	}
-	if n := len(calls(t, log, "session delete")); n != 2 {
+	if n := len(calls(t, log, "session delete")); n != 4 {
 		t.Fatalf("%d deletes", n)
 	}
 }
@@ -414,10 +425,7 @@ func TestContinueIntoOpenCodeRecovery(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			wantImports := 1
-			if stage != "native-written" {
-				wantImports = 2 // the failed one, and the recovery's
-			}
+			wantImports := 2
 			if n := len(calls(t, log, "session import")); n != wantImports || !sessionThere(t, here, made) || !resumesOC(res, made) {
 				t.Fatalf("recovered: %d imports, resumes with %s (made %s)", n, res.Command, made)
 			}
@@ -425,7 +433,12 @@ func TestContinueIntoOpenCodeRecovery(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if v := vendorEntries(j); len(v) != 1 || v[0].Key.Session != made || v[0].Stamp == "" {
+			wantVendor := 1
+			if stage == "native-written" {
+				wantVendor = 2
+			}
+			v := vendorEntries(j)
+			if len(v) != wantVendor || !slices.ContainsFunc(v, func(e journal.Entry) bool { return e.Key.Session == made && e.Stamp != "" }) {
 				t.Fatalf("the session in the journal: %+v", v)
 			}
 			s := ocOnly(t, here, oc)
@@ -569,7 +582,7 @@ func TestOpenCodeBoundedContinuation(t *testing.T) {
 	if after, err := oc.SessionStamp(ctx, mustHost(t, here, oc, hereOC), hereOC, ocParent); err != nil || after != stamp {
 		t.Fatalf("the original changed: %v", err)
 	}
-	if n := len(calls(t, log, "session import")); n != 1 { // the seed is imported in the test's process, not logged
+	if n := len(calls(t, log, "session import")); n != 2 { // the seed is imported in the test's process, not logged
 		t.Fatalf("imports: %q", calls(t, log, "session import"))
 	}
 }

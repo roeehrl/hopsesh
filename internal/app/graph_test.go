@@ -61,6 +61,7 @@ func TestAppDiscoverTree(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := New(config.Config{}, reg, t.TempDir(), nil)
+	t.Cleanup(func() { _ = a.Catalog.Close() })
 	ctx := context.Background()
 	inv := a.Scan(ctx, ScanOptions{Hosts: []string{LocalName()}, NoCache: true, SkipGit: true})
 	defer inv.Close()

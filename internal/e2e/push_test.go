@@ -190,8 +190,8 @@ func TestPushToPeer(t *testing.T) {
 	}
 	p.Close()
 	rollouts, _ := filepath.Glob(filepath.Join(box.home, ".codex", "sessions", "*", "*", "*", "rollout-*.jsonl"))
-	if len(rollouts) != 1 {
-		t.Fatalf("a Codex thread on box: %v", rollouts)
+	if len(rollouts) != 2 {
+		t.Fatalf("Codex rollout threads on box: %v", rollouts)
 	}
 	inv.Close()
 

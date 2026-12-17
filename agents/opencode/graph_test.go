@@ -201,4 +201,55 @@ func TestOpenCodeDiscoverReadWriteAndBundleGraph(t *testing.T) {
 	}
 }
 
+func TestOpenCodePlacedSnapshotGraphDiscoveryAndRead(t *testing.T) {
+	fh, _ := newMachine(t, setup{})
+	m, h, in := open(t, fh)
+	l := listing(t, m, h, in)
+
+	place := func(s agent.Summary) {
+		b, err := m.Bundle(ctx, h, in, s)
+		if err != nil {
+			t.Fatalf("Bundle %s: %v", s.Key.Session, err)
+		}
+		for _, f := range b.Files {
+			data, err := m.Materialize(ctx, h, in, s, f)
+			if err != nil {
+				t.Fatalf("Materialize %s: %v", f.Rel, err)
+			}
+			fh.Put(dataDir+"/"+f.Rel, data, time.Now())
+		}
+	}
+
+	rootSub := l[sesSubagent]
+	rootFiles := l[sesFiles]
+	place(rootSub)
+	place(rootFiles)
+
+	ph := agent.Confine(placed{fh}, m.Spec(), in)
+
+	gsSingle, err := m.DiscoverGraph(ctx, ph, in, rootFiles, agent.DefaultGraphOptions())
+	if err != nil {
+		t.Fatalf("DiscoverGraph placed single session: %v", err)
+	}
+	if len(gsSingle.Nodes) != 1 || gsSingle.Nodes[0].Key.Session != sesFiles {
+		t.Fatalf("unexpected single placed graph: %+v", gsSingle.Nodes)
+	}
+	gSingle, err := m.ReadGraph(ctx, ph, in, rootFiles, nil, agent.DefaultGraphOptions())
+	if err != nil || len(gSingle.Nodes) != 1 || len(gSingle.Nodes[0].Segment.Nodes) == 0 {
+		t.Fatalf("ReadGraph placed single session: err=%v graph=%+v", err, gSingle)
+	}
+
+	gsTree, err := m.DiscoverGraph(ctx, ph, in, rootSub, agent.DefaultGraphOptions())
+	if err != nil {
+		t.Fatalf("DiscoverGraph placed tree: %v", err)
+	}
+	if len(gsTree.Nodes) != 2 || gsTree.Nodes[1].Key.Session != sesChild || gsTree.Nodes[1].Edge != ir.EdgeSubagent {
+		t.Fatalf("unexpected placed tree nodes: %+v", gsTree.Nodes)
+	}
+	gTree, err := m.ReadGraph(ctx, ph, in, rootSub, nil, agent.DefaultGraphOptions())
+	if err != nil || len(gTree.Nodes) != 2 || len(gTree.Nodes[1].Segment.Nodes) == 0 {
+		t.Fatalf("ReadGraph placed tree: err=%v graph=%+v", err, gTree)
+	}
+}
+
 var _ context.Context = ctx

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -19,10 +20,20 @@ import (
 	"github.com/roeehrl/hopsesh/sdk/ir"
 )
 
+func testClaudeDesktopDir(t *testing.T, homeDir string) (deskDir, appData string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		appData = filepath.Join(homeDir, "AppData", "Roaming")
+		t.Setenv("APPDATA", appData)
+		return filepath.Join(appData, "Claude"), appData
+	}
+	return filepath.Join(homeDir, "Library", "Application Support", "Claude"), ""
+}
+
 func TestGraphContinueClaudeDesktopToAntigravityAndUndo(t *testing.T) {
 	homeDir := t.TempDir()
 	claudeDir := filepath.Join(homeDir, ".claude")
-	deskDir := filepath.Join(homeDir, "Library", "Application Support", "Claude")
+	deskDir, appData := testClaudeDesktopDir(t, homeDir)
 	acctDir := filepath.Join(deskDir, "claude-code-sessions", "acct-1", "org-1")
 	geminiDir := filepath.Join(homeDir, ".gemini")
 	stateDir := filepath.Join(t.TempDir(), "state")
@@ -126,6 +137,9 @@ func TestGraphContinueClaudeDesktopToAntigravityAndUndo(t *testing.T) {
 	}
 	facts.Env["CLAUDE_CONFIG_DIR"] = claudeDir
 	facts.Env["HOPSESH_ANTIGRAVITY_GEMINI_DIR"] = geminiDir
+	if appData != "" {
+		facts.Env["APPDATA"] = appData
+	}
 
 	m := &host.Machine{Name: "mac", Local: true, Facts: facts}
 	cin := agent.Install{Agent: "claude", Present: true, Roots: map[string]string{"home": claudeDir}}
@@ -237,7 +251,7 @@ func TestGraphContinueClaudeDesktopToAntigravityAndUndo(t *testing.T) {
 func TestGraphContinueLiveChildGateAndSkipLive(t *testing.T) {
 	homeDir := t.TempDir()
 	claudeDir := filepath.Join(homeDir, ".claude")
-	deskDir := filepath.Join(homeDir, "Library", "Application Support", "Claude")
+	deskDir, appData := testClaudeDesktopDir(t, homeDir)
 	acctDir := filepath.Join(deskDir, "claude-code-sessions", "acct-1", "org-1")
 	geminiDir := filepath.Join(homeDir, ".gemini")
 	t.Setenv("HOME", homeDir)
@@ -283,6 +297,12 @@ func TestGraphContinueLiveChildGateAndSkipLive(t *testing.T) {
 	cm, am := claude.New(), antigravity.New()
 	facts := host.ProbeLocalFast(ctx, []agent.Spec{cm.Spec(), am.Spec()})
 	facts.Home = homeDir
+	if appData != "" {
+		if facts.Env == nil {
+			facts.Env = map[string]string{}
+		}
+		facts.Env["APPDATA"] = appData
+	}
 	m := &host.Machine{Name: "mac", Local: true, Facts: facts}
 	cin := agent.Install{Agent: "claude", Present: true, Roots: map[string]string{"home": claudeDir}}
 	ain := agent.Install{Agent: "antigravity", Present: true, Version: "1.5.31", Roots: map[string]string{"gemini": geminiDir}}
@@ -321,7 +341,7 @@ func TestGraphContinueLiveChildGateAndSkipLive(t *testing.T) {
 func TestClaudeAntigravityRoundTripGraph(t *testing.T) {
 	homeDir := t.TempDir()
 	claudeDir := filepath.Join(homeDir, ".claude")
-	deskDir := filepath.Join(homeDir, "Library", "Application Support", "Claude")
+	deskDir, appData := testClaudeDesktopDir(t, homeDir)
 	acctDir := filepath.Join(deskDir, "claude-code-sessions", "acct-1", "org-1")
 	geminiDir := filepath.Join(homeDir, ".gemini")
 	stateDir := filepath.Join(t.TempDir(), "state")
@@ -399,6 +419,9 @@ func TestClaudeAntigravityRoundTripGraph(t *testing.T) {
 	}
 	facts.Env["CLAUDE_CONFIG_DIR"] = claudeDir
 	facts.Env["HOPSESH_ANTIGRAVITY_GEMINI_DIR"] = geminiDir
+	if appData != "" {
+		facts.Env["APPDATA"] = appData
+	}
 
 	m := &host.Machine{Name: "mac", Local: true, Facts: facts}
 	cin := agent.Install{Agent: "claude", Present: true, Version: "2.1.345", Roots: map[string]string{"home": claudeDir}}
@@ -529,7 +552,7 @@ func TestClaudeAntigravityRoundTripGraph(t *testing.T) {
 			sub3Path = nr.Path
 		}
 	}
-	if !strings.Contains(sub3Path, "/"+rootID+"/subagents/agent-") {
+	if !strings.Contains(filepath.ToSlash(sub3Path), "/"+rootID+"/subagents/agent-") {
 		t.Fatalf("expected new child3 under subagents/, got %q", sub3Path)
 	}
 	if b, err := os.ReadFile(sub3Path); err != nil || !strings.Contains(string(b), "EDGE-TOKEN-4455") {

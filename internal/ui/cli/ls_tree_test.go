@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -17,6 +18,11 @@ func TestLSTreeIncludesChildrenAddedDirRepoAndForks(t *testing.T) {
 	homeDir := t.TempDir()
 	claudeDir := filepath.Join(homeDir, ".claude")
 	deskDir := filepath.Join(homeDir, "Library", "Application Support", "Claude")
+	if runtime.GOOS == "windows" {
+		appData := filepath.Join(homeDir, "AppData", "Roaming")
+		t.Setenv("APPDATA", appData)
+		deskDir = filepath.Join(appData, "Claude")
+	}
 	acctDir := filepath.Join(deskDir, "claude-code-sessions", "acct-1", "org-1")
 	t.Setenv("HOME", homeDir)
 	t.Setenv("USERPROFILE", homeDir)

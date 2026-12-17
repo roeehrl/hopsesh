@@ -282,16 +282,20 @@ func prepareGraphRoundTrip(
 			snapshotFork:  snapshotFork,
 		}
 
-		crossAccountSameAgent := opt.OtherAccount && src.Module.Spec().ID == spec.ID
+		sameInstall := p.Source.ID == p.Target.ID &&
+			src.Install.BindingID() == tgt.Install.BindingID() &&
+			src.Module.Spec().ID == spec.ID &&
+			src.Install.ProfileID() == tgt.Install.ProfileID()
+		skipTargetMatch := opt.OtherAccount && (!writerProf.PortableAppend || sameInstall)
 
 		// Try matching an existing destination replica in TreeManifest when staying on the same line.
 		var dstRep lineage.TreeReplica
 		var hasDst bool
-		if hasTgtReader && !opt.Fork && !snapshotFork && !opt.NewReplica && !crossAccountSameAgent {
+		if hasTgtReader && !opt.Fork && !snapshotFork && !opt.NewReplica && !skipTargetMatch {
 			dstRep, hasDst = baseTree.FindActiveReplica(cm.Family, p.Target.ID, tgt.Install.BindingID(), spec.ID, tgt.Install.ProfileID(), childTgtLine)
 		}
 
-		if hasDst && dstRep.Key.Session != "" {
+		if hasDst && dstRep.Key.Session != "" && !usedIDs[dstRep.Key.Session] {
 			dstSum := agent.Summary{Key: dstRep.Key, Path: dstRep.Path, CWD: dstRep.CWD}
 			dstSeg, readErr := tgtReader.Read(ctx, targetHost, tgt.Install, dstSum, ir.Cursor{})
 			switch {
@@ -315,6 +319,28 @@ func prepareGraphRoundTrip(
 				var obsErr error
 				if okBind {
 					childDstState, obsErr = cm.Observe(childDstRep, &dstSeg)
+				} else if opt.OtherAccount {
+					known := false
+					for _, r := range cm.Replicas {
+						if r.Key == dstRep.Key && r.Endpoint == p.Target.ID && r.Line == childTgtLine {
+							if _, ok := cm.LatestState(r.ID); ok {
+								known = true
+								break
+							}
+						}
+					}
+					if known {
+						childDstRep, childDstState, obsErr = cm.ObserveBinding(lineage.Replica{
+							Endpoint:     p.Target.ID,
+							Binding:      tgt.Install.BindingID(),
+							Key:          dstRep.Key,
+							Line:         childTgtLine,
+							Location:     p.Target.Location,
+							AgentVersion: p.Target.Version,
+							Time:         dstSeg.Header.Created,
+						}, &dstSeg)
+						okBind = obsErr == nil
+					}
 				}
 				if !okBind || obsErr != nil {
 					if opt.Conflict == ConflictKeepBoth {
@@ -353,7 +379,7 @@ func prepareGraphRoundTrip(
 
 					case lineage.Subset(dstCov, srcCov):
 						childCap, capErr := agent.CapacityFor(ctx, tgt.Module, targetHost, tgt.Install, &dstSum)
-						canAppend := gprof.PerChildAppend && writerProf.PortableAppend && !opt.Bounded && !crossAccountSameAgent && capErr == nil && !childCap.Unknown && childCap.Allowance() >= 4096
+						canAppend := gprof.PerChildAppend && writerProf.PortableAppend && !opt.Bounded && capErr == nil && !childCap.Unknown && childCap.Allowance() >= 4096
 						deltaNodes := missingNodes(gn.Segment.Nodes, dstCov)
 						if canAppend && len(deltaNodes) == 0 {
 							pc.relation = graphActionSame
@@ -426,9 +452,9 @@ func prepareGraphRoundTrip(
 	// If root was untouched ("same") but children need writing or departure return hops need
 	// clearing, run through applyGraphContinue with root marked "same" (skipping root write).
 	if p.NoWork {
-		needsGraphApply := state.rootNeedsReturn
+		needsGraphApply := false
 		for _, pc := range state.children {
-			if pc.relation != graphActionSame || pc.needsReturnHop {
+			if pc.relation != graphActionSame {
 				needsGraphApply = true
 				break
 			}

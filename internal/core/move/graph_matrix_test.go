@@ -3,7 +3,6 @@ package move
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -860,6 +859,5 @@ func TestGraphRoundTripClaudeCodexAndOpenCode(t *testing.T) {
 		if !foundRolloverTok {
 			t.Fatal("rollover token missing on OpenCode after return")
 		}
-		_ = fmt.Sprintf("verified rollover")
 	})
 }

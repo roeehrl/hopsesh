@@ -36,6 +36,9 @@ func (*Module) GraphProfile(agent.Install) ir.GraphProfile {
 func (m *Module) DiscoverGraph(ctx context.Context, h agent.Host, in agent.Install, root agent.Summary, opts agent.GraphOptions) (agent.GraphSummary, error) {
 	rows, err := m.allRows(ctx, h, in)
 	if err != nil {
+		if notRun(err) {
+			return m.discoverPlacedGraph(ctx, h, in, root, opts), nil
+		}
 		return agent.GraphSummary{}, err
 	}
 
@@ -315,6 +318,80 @@ func (m *Module) allRows(ctx context.Context, h agent.Host, in agent.Install) ([
 		rows = append(rows, listed{session: s})
 	}
 	return rows, nil
+}
+
+func (m *Module) discoverPlacedGraph(ctx context.Context, h agent.Host, in agent.Install, root agent.Summary, opts agent.GraphOptions) agent.GraphSummary {
+	rootSum := root
+	if rootSum.Key.Agent == "" {
+		rootSum.Key.Agent = id
+	}
+	if rootSum.Key.Profile == "" {
+		rootSum.Key.Profile = in.ProfileID()
+	}
+	if rootSum.Path == "" {
+		rootSum.Path = anchorOf(h, in, rootSum.Key.Session)
+	}
+	nodes := []agent.GraphNodeSummary{{
+		Key:       rootSum.Key,
+		RootID:    rootSum.Key.Session,
+		Depth:     0,
+		Title:     rootSum.Title,
+		Workspace: ir.WorkspaceRef{CWD: rootSum.CWD},
+		Summary:   rootSum,
+	}}
+	if opts.IncludeChildren {
+		dir := strings.TrimSuffix(anchorOf(h, in, rootSum.Key.Session), ".jsonl") + ".children"
+		if entries, err := h.FS().ReadDir(dir); err == nil {
+			slices.SortFunc(entries, func(a, b fs.FileInfo) int { return cmp.Compare(a.Name(), b.Name()) })
+			for _, e := range entries {
+				if e.IsDir() || !strings.HasSuffix(e.Name(), ".jsonl") {
+					continue
+				}
+				cidStr := strings.TrimSuffix(e.Name(), ".jsonl")
+				if cidStr == "" || cidStr == string(rootSum.Key.Session) {
+					continue
+				}
+				childPath := h.Path().Join(dir, e.Name())
+				csum := agent.Summary{
+					Key:   sessionKey(in, cidStr),
+					Path:  childPath,
+					CWD:   rootSum.CWD,
+					Title: cidStr,
+				}
+				var role string
+				if sess, _, rerr := readFile(ctx, h, childPath); rerr == nil {
+					if d := nativeDir(h, sess.Directory); d != "" {
+						csum.CWD = d
+					}
+					if !untitled(sess) {
+						csum.Title = sess.Title
+						csum.TitleSource = "custom"
+					}
+					role = sess.Agent
+				}
+				nodes = append(nodes, agent.GraphNodeSummary{
+					Key:       csum.Key,
+					ParentID:  rootSum.Key.Session,
+					RootID:    rootSum.Key.Session,
+					Edge:      ir.EdgeSubagent,
+					Depth:     1,
+					Name:      role,
+					Title:     firstNonEmptyStr(csum.Title, cidStr),
+					Role:      role,
+					Workspace: ir.WorkspaceRef{CWD: csum.CWD},
+					Summary:   csum,
+				})
+			}
+		}
+	}
+	if len(opts.OnlyChildren) > 0 {
+		nodes = filterGraphNodes(nodes, opts.OnlyChildren)
+	}
+	return agent.GraphSummary{
+		Root:      rootSum.Key,
+		Nodes:     nodes,
+		NotePaths: discoverSharedNotePaths(h, in, rootSum.Key.Session),
+	}
 }
 
 func sharedNotesDir(h agent.Host, in agent.Install, rootID agent.SessionID) string {

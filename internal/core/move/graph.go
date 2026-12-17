@@ -456,6 +456,7 @@ func buildGraphContinue(
 		}
 	}
 	p.Resume = tgt.Module.Resume(tgt.Install, p.Placement.Key, p.Placement, p.resumeOpts)
+	planNative(ctx, p, in, opt)
 	return p, nil
 }
 
@@ -701,9 +702,6 @@ func applyGraphContinue(
 		if isRoot {
 			rootWrite = w
 			adoptWritten(p, in, j, rootWrite)
-			if err := operationNative(env, p, rootWrite.Path, rootWrite.Cursor, res); err != nil {
-				return res, err
-			}
 		} else {
 			writtenChildren = append(writtenChildren, agent.WrittenChild{
 				SourceID:    agent.SessionID(gn.ID),
@@ -745,6 +743,17 @@ func applyGraphContinue(
 	res.Graph = &GraphResult{
 		Nodes:     nodeResults,
 		NotePaths: gp.SharedNotes,
+	}
+
+	if gp.rt == nil || gp.rt.rootAction != graphActionSame {
+		if err := operationNative(env, p, rootWrite.Path, rootWrite.Cursor, res); err != nil {
+			return res, err
+		}
+		if env.Failpoint != nil {
+			if err := env.Failpoint("native-written"); err != nil {
+				return res, err
+			}
+		}
 	}
 
 	env.Audit.Write(audit.Entry{

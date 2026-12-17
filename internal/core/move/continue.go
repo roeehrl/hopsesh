@@ -175,16 +175,18 @@ func buildContinue(ctx context.Context, in Input, opt Options) (*Plan, error) {
 	if opt.Via != ViaImport && (opt.IncludeChildren() || opt.WithForks) {
 		if gd, ok := src.Module.(agent.GraphDiscoverer); ok {
 			if gr, okR := src.Module.(agent.GraphReader); okR {
-				gs, err := gd.DiscoverGraph(ctx, srcHost, src.Install, s, agent.GraphOptions{
-					IncludeChildren: opt.IncludeChildren(),
-					IncludeForks:    opt.WithForks,
-					OnlyChildren:    opt.OnlyChildren,
-				})
-				if err != nil {
-					return nil, fmt.Errorf("discovering session tree: %w", err)
-				}
-				if len(gs.Nodes) > 1 || len(gs.NotePaths) > 0 {
-					return buildGraphContinue(ctx, p, in, opt, srcHost, targetHost, gs, gr, &seg, fullNodes, capacity)
+				if _, okGW := tgt.Module.(agent.GraphWriter); okGW {
+					gs, err := gd.DiscoverGraph(ctx, srcHost, src.Install, s, agent.GraphOptions{
+						IncludeChildren: opt.IncludeChildren(),
+						IncludeForks:    opt.WithForks,
+						OnlyChildren:    opt.OnlyChildren,
+					})
+					if err != nil {
+						return nil, fmt.Errorf("discovering session tree: %w", err)
+					}
+					if len(gs.Nodes) > 1 || len(gs.NotePaths) > 0 {
+						return buildGraphContinue(ctx, p, in, opt, srcHost, targetHost, gs, gr, &seg, fullNodes, capacity)
+					}
 				}
 			}
 		}

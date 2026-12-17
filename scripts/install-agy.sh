@@ -59,7 +59,10 @@ if [ "$VERSION" = latest ]; then
   VERSION=$(printf '%s' "$manifest" | tr -d '\n' | field version)
   URL=$(printf '%s' "$manifest" | tr -d '\n' | field url)
   SUM=$(printf '%s' "$manifest" | tr -d '\n' | field sha512)
-  [ -n "$VERSION" ] && [ -n "$URL" ] && [ -n "$SUM" ] || { echo "install-agy: the release manifest has no version, url or sha512" >&2; exit 1; }
+  if [ -z "$VERSION" ] || [ -z "$URL" ] || [ -z "$SUM" ]; then
+    echo "install-agy: the release manifest has no version, url or sha512" >&2
+    exit 1
+  fi
   if pin=$(pinned "$VERSION" "$P") && [ -n "$pin" ] && [ "$pin" != "$URL $SUM" ]; then
     echo "install-agy: the release manifest's $VERSION is not the one pinned here (url or SHA-512 differ)" >&2
     exit 1
