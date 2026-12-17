@@ -94,7 +94,7 @@ type Option func(*App)
 // MemoryLimit keeps the desktop app's resident memory near what it uses: Go's collector
 // otherwise lets the heap grow to twice the live data before collecting, so one large
 // session read left hundreds of megabytes resident. It costs nothing while idle.
-const MemoryLimit = 480 << 20
+const MemoryLimit = 768 << 20
 
 // LimitMemory applies MemoryLimit unless GOMEMLIMIT sets one.
 func LimitMemory() {

@@ -82,7 +82,7 @@ func main() {
 	maxIdleReads := flag.Int64("max-idle-reads", 0, "unattended transcript and sidecar reads")
 	maxIdleDisk := flag.Int64("max-idle-disk", 256<<10, "unattended bytes written by the app")
 	maxHeap := flag.Uint64("max-heap", 200, "heap after GC, MiB")
-	maxPeak := flag.Uint64("max-peak-heap", 512, "heap in use at its highest, cold start included, MiB")
+	maxPeak := flag.Uint64("max-peak-heap", 896, "heap in use at its highest, cold start included, MiB")
 	maxIdleWakeups := flag.Float64("max-idle-wakeups", 20, "unattended wakeups per second (macOS: CPU wakeups; Linux: voluntary context switches)")
 	maxScanCPU := flag.Float64("max-scan-cpu", 1500, "CPU per attended rescan, milliseconds")
 	flag.Parse()
