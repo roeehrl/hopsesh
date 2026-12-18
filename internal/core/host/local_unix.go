@@ -77,13 +77,13 @@ func lockHolders(ctx context.Context, p string) ([]int, error) {
 	if err != nil && !(errors.As(err, &ee) && ee.ExitCode() == 1) { // 1: nobody has it open
 		return nil, err
 	}
-	return parseLsofWritePIDs(string(out), os.Getpid()), nil
+	return parseLsofWritePIDs(string(out)), nil
 }
 
 // parseLsofWritePIDs extracts unique process IDs from `lsof -F pa` output that hold a
 // write or read-write descriptor (`aw`/`au`), ignoring read-only descriptors (`ar`, such
-// as macOS kqueue/fsnotify O_EVTONLY watches) and the current process itself.
-func parseLsofWritePIDs(out string, selfPID int) []int {
+// as macOS kqueue/fsnotify O_EVTONLY watches).
+func parseLsofWritePIDs(out string) []int {
 	var (
 		pids []int
 		seen = map[int]bool{}
@@ -102,7 +102,7 @@ func parseLsofWritePIDs(out string, selfPID int) []int {
 				cur = 0
 			}
 		case 'a':
-			if cur <= 0 || cur == selfPID || seen[cur] {
+			if cur <= 0 || seen[cur] {
 				continue
 			}
 			mode := line[1:]

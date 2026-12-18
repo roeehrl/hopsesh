@@ -105,9 +105,9 @@ func TestParseLsofWritePIDs(t *testing.T) {
 		"p1234",
 		"aw",
 	}, "\n")
-	got := parseLsofWritePIDs(in, 9999)
-	if len(got) != 2 || got[0] != 2870 || got[1] != 1234 {
-		t.Fatalf("got %v, want [2870 1234]", got)
+	got := parseLsofWritePIDs(in)
+	if len(got) != 3 || got[0] != 2870 || got[1] != 9999 || got[2] != 1234 {
+		t.Fatalf("got %v, want [2870 9999 1234]", got)
 	}
 }
 
