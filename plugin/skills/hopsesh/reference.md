@@ -1,10 +1,10 @@
-# hopsesh reference (version 0.9.1)
+# hopsesh reference (version 0.10.0)
 
 ## Read-only commands
 
 | Command | Does |
 |---|---|
-| `hopsesh ls --json [--host M] [--agent A] [--repo R] [--live] [--no-git] [--limit N]` | list sessions |
+| `hopsesh ls --json [--host M] [--agent A] [--repo R] [--live] [--no-git] [--limit N] [--tree] [--with-forks]` | list sessions (with `--tree`: child sub-sessions, subagents, shared notes, and with `--with-forks`: native/desktop forks) |
 | `hopsesh show <ref> --json` | one session's details and lineage |
 | `hopsesh plan <ref> --json [--in A] [flags]` | what pulling it would do; never writes |
 | `hopsesh agents --json` | the agents hopsesh supports and what is installed here |
@@ -55,7 +55,7 @@ a hand-off (a cloud session itself stays in the cloud).
 
 | Flag | Meaning |
 |---|---|
-| `--in <claude|codex|opencode>` | continue in this agent (default: the session's own agent) |
+| `--in <claude|codex|opencode|antigravity>` | continue in this agent (default: the session's own agent) |
 | `--fidelity history\|note` | another agent gets the whole conversation as text (default), or only a briefing |
 | `--native` | another agent that can replays exact tool calls as its own (experimental) |
 | `--note-file <path>` | a handoff note for the other agent's briefing |
@@ -72,13 +72,19 @@ a hand-off (a cloud session itself stays in the cloud).
 | `--keep-both` / `--replace` | when both copies changed: keep both / replace the copy here |
 | `--no-sync` | leave the checkout alone (default: fetch, and fast-forward when clean) |
 | `--push` | push the source branch's unpushed commits first |
+| `--with-children` | include child sub-sessions, subagents, and teammates when moving or continuing (default true) |
+| `--root-only` | transfer only the root session without child sub-sessions or subagents |
+| `--with-forks` | include linked native and desktop user forks in a session tree transfer |
+| `--skip-live` | skip currently open child sub-sessions instead of blocking the transfer |
+| `--children <list>` | only include these child sub-sessions or forks (id, prefix, name, or title) |
 
 ## JSON
 
 `plan --json` prints the plan: `kind` (`move` or `continue`), `key`, `title`, `agent`,
-`source`, `target.cwd`, `repo`, `sync`, `conflict`, `warnings`, `blockers`, and for
-another agent `continue` (`relation`, `report`, `briefing`). `pull --json --yes` prints
-`{"plan": …, "result": …, "command": "…"}`; the result has `journal` (for undo), `syncNote`,
+`source`, `target.cwd`, `repo`, `sync`, `conflict`, `warnings`, `blockers`, when a session
+tree transfers `graph`, and for another agent `continue` (`relation`, `report`, `briefing`).
+`pull --json --yes` prints `{"plan": …, "result": …, "command": "…"}`; the result has `journal`
+(for undo), `syncNote`, `graph` (when a session tree was written),
 `pushed`, `pushError`, `warnings`. `handoff --json --yes` prints
 `{"plan": …, "result": …, "handoff": …}` (and `error` when a step failed); `handoff` has
 `session`, `url`, `branch`, `env`, `noun`, `steps`, `stayed`, `failed`, `message`, `manual`,
@@ -93,4 +99,5 @@ hopsesh reads other machines over SSH and writes into the agents' data folders, 
 sandboxes usually block. `hopsesh skill install --add-rules` adds approval rules for each agent:
 the read-only commands run without asking (and, in Codex, outside its sandbox), while `pull`,
 `push`, `handoff`, `undo`, `clouds cleanup` and `clouds continue` always ask. In OpenCode the
-rules work through hopsesh's plugin, which `hopsesh notices install` adds.
+rules work through hopsesh's plugin, which `hopsesh notices install` adds. In Antigravity they
+work through hopsesh's hook, which `hopsesh notices install` adds too.
