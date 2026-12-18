@@ -284,7 +284,11 @@ func (m *model) buildRows() {
 			it := &g.Items[i]
 			e := it.Entry
 			s := e.Session
-			if f != "" && !strings.Contains(strings.ToLower(s.Title+" "+s.LastPrompt+" "+app.OwnerLabel(m.inv.Logins().OwnerOf(e))+" "+s.CWD+" "+g.Name+" "+e.Machine+" "+e.AgentName), f) {
+			text := s.Title + " " + s.LastPrompt + " " + app.OwnerLabel(m.inv.Logins().OwnerOf(e)) + " " + s.CWD + " " + g.Name + " " + e.Machine + " " + e.AgentName
+			if e.Git != nil {
+				text += " " + e.Git.Branch
+			}
+			if f != "" && !strings.Contains(strings.ToLower(text), f) {
 				continue
 			}
 			rows = append(rows, row{item: it, groupKey: g.Identity, relationship: relations[app.EntryIdentity(e.Machine, s.Key.String())]})
