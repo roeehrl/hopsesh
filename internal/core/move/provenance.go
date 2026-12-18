@@ -75,15 +75,16 @@ func prepareLineage(ctx context.Context, p *Plan, in Input, seg *ir.Segment) err
 	if in.Target.Install.Profile != nil {
 		p.Target.ProfileName = in.Target.Install.Profile.Name
 	}
+	srcStore := summaryStore(in.Source.Module, in.Session)
 	var st lineage.State
-	p.sourceReplica, st, err = m.ObserveBinding(lineage.Replica{Endpoint: sourceID, Binding: in.Source.Install.BindingID(), Key: p.Key, Location: p.Source.Location, AgentVersion: p.Source.Version, Time: seg.Header.Created}, seg)
+	p.sourceReplica, st, err = m.ObserveBinding(lineage.Replica{Endpoint: sourceID, Binding: in.Source.Install.BindingID(), Key: p.Key, Location: p.Source.Location, AgentVersion: p.Source.Version, Store: srcStore, Time: seg.Header.Created}, seg)
 	snapshot := false
 	if err != nil && (p.Options.Fork || p.Options.Conflict == ConflictKeepBoth) {
 		old, _ := m.LatestState(p.sourceReplica)
 		line := m.Fork(p.OperationID+"/rewritten", old.Heads)
 		m.Branch = line
 		p.sourceLine, p.targetLine = line, line
-		p.sourceReplica = m.Upsert(lineage.Replica{Endpoint: sourceID, Binding: in.Source.Install.BindingID(), Key: p.Key, Line: line, Location: p.Source.Location, AgentVersion: p.Source.Version, Time: seg.Header.Created})
+		p.sourceReplica = m.Upsert(lineage.Replica{Endpoint: sourceID, Binding: in.Source.Install.BindingID(), Key: p.Key, Line: line, Location: p.Source.Location, AgentVersion: p.Source.Version, Store: srcStore, Time: seg.Header.Created})
 		// This is an explicitly chosen independent snapshot, not verified replay of
 		// rewritten records. It retains ancestry but cannot claim exact coverage.
 		m.ReplaceProjection(p.sourceReplica, ir.Cursor{}, nil, old.Heads, []string{"native history changed; separate branch snapshot; inherited representation cannot be verified"})
@@ -126,6 +127,23 @@ func lineageRefused(p *Plan, err error) {
 	}
 	p.HistoryChanged = strings.TrimPrefix(changed.err.Error(), agent.ErrDiverged.Error()+": ")
 	p.Blockers = append(p.Blockers, HistoryChangedBlocker(p.HistoryChanged))
+}
+
+func summaryStore(mod agent.Module, s agent.Summary) string {
+	if sel, ok := mod.(agent.StoreSelector); ok {
+		return sel.SessionStoreOf(s)
+	}
+	return ""
+}
+
+func placementStore(mod agent.Module, in agent.Install, p agent.Placement) string {
+	if p.TargetStore != "" {
+		return p.TargetStore
+	}
+	if sel, ok := mod.(agent.StoreSelector); ok {
+		return sel.TargetStoreFor(in, false, "")
+	}
+	return ""
 }
 
 // HistoryChangedBlocker is the blocker for a source whose history no longer matches its

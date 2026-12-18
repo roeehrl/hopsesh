@@ -40,6 +40,7 @@ type ReturnCandidate struct {
 
 type MovementNotice struct {
 	ProfileLabel string   `json:"profileLabel,omitempty"`
+	StoreLabel   string   `json:"storeLabel,omitempty"`
 	Operation    string   `json:"operation"`
 	Status       string   `json:"status"`
 	Text         string   `json:"text"`
@@ -135,8 +136,26 @@ func (a *App) enrichMovement(ctx context.Context, inv *Inventory, remote func(En
 			e.Departure, e.Arrival = nil, nil
 			if hop, ok := g.Departed(id); ok {
 				e.Departure = a.describeDeparture(g, id, hop, observed)
+				if e.Departure != nil {
+					if target := observed[hop.To]; target.entry != nil {
+						_, e.Departure.StoreLabel = a.entryStore(inv, *target.entry)
+					} else if toRep := g.Replica(hop.To); toRep.Store != "" {
+						e.Departure.StoreLabel = a.storeLabel(inv, toRep.Key.Agent, toRep.Location, toRep.Key.Profile, toRep.Store)
+					}
+				}
 			} else {
 				e.Arrival = a.arrival(g, id)
+				if e.Arrival != nil {
+					if hop, ok := g.LastHopTo(id); ok {
+						if src := observed[hop.From]; src.entry != nil {
+							e.Arrival.Machine = src.entry.Machine
+							e.Arrival.ProfileLabel = profileLabel(src.entry.Profile)
+							_, e.Arrival.StoreLabel = a.entryStore(inv, *src.entry)
+						} else if fromRep := g.Replica(hop.From); fromRep.Store != "" {
+							e.Arrival.StoreLabel = a.storeLabel(inv, fromRep.Key.Agent, fromRep.Location, fromRep.Key.Profile, fromRep.Store)
+						}
+					}
+				}
 			}
 			seen := map[string]bool{}
 			for _, r := range g.ReturnReplicas(id) {
@@ -149,7 +168,10 @@ func (a *App) enrichMovement(ctx context.Context, inv *Inventory, remote func(En
 				if retiredReturn(g, r.ID, observed) {
 					continue
 				}
-				c := ReturnCandidate{Replica: string(r.ID), Machine: r.Location, Agent: r.Key.Agent, AgentName: a.agentName(r.Key.Agent), Profile: r.Key.Profile, Key: r.Key.String(), Status: "verify", Reason: "Verify this destination before returning"}
+				c := ReturnCandidate{Replica: string(r.ID), Machine: r.Location, Agent: r.Key.Agent, AgentName: a.agentName(r.Key.Agent), Profile: r.Key.Profile, Store: r.Store, Key: r.Key.String(), Status: "verify", Reason: "Verify this destination before returning"}
+				if r.Store != "" {
+					c.StoreLabel = a.storeLabel(inv, r.Key.Agent, c.Machine, r.Key.Profile, r.Store)
+				}
 				m := movementMachine(inv, r)
 				if m != nil {
 					c.Machine = m.Name
@@ -207,7 +229,11 @@ func (a *App) enrichMovement(ctx context.Context, inv *Inventory, remote func(En
 }
 
 func (a *App) entryStore(inv *Inventory, e Entry) (string, string) {
-	mod, ok := a.Module(e.Agent)
+	id := e.Agent
+	if id == "" {
+		id = e.Session.Key.Agent
+	}
+	mod, ok := a.Module(id)
 	if !ok {
 		return "", ""
 	}
@@ -219,16 +245,37 @@ func (a *App) entryStore(inv *Inventory, e Entry) (string, string) {
 	if store == "" {
 		return "", ""
 	}
+	return store, a.storeLabel(inv, id, e.Machine, e.Session.Key.Profile, store)
+}
+
+func (a *App) storeLabel(inv *Inventory, agentID agent.ID, machine, profile, store string) string {
+	if store == "" {
+		return ""
+	}
+	mod, ok := a.Module(agentID)
+	if !ok {
+		if m, exists := a.Reg.Get(agentID); exists {
+			mod = m
+		} else {
+			return store
+		}
+	}
+	sel, ok := mod.(agent.StoreSelector)
+	if !ok {
+		return store
+	}
 	var in agent.Install
-	if m := inv.Machine(e.Machine); m != nil {
-		in, _ = m.InstallProfile(e.Agent, e.Session.Key.Profile)
+	if inv != nil && machine != "" {
+		if m := inv.Machine(machine); m != nil {
+			in, _ = m.InstallProfile(agentID, profile)
+		}
 	}
 	for _, opt := range sel.StoreOptions(in) {
 		if opt.ID == store {
-			return store, opt.Name
+			return opt.Name
 		}
 	}
-	return store, store
+	return store
 }
 
 // observeFamily reads each copy in one lineage family and observes its native content
@@ -388,6 +435,7 @@ func (a *App) describeDeparture(g *lineage.Manifest, id lineage.ReplicaID, hop l
 	if target.entry != nil {
 		n.Machine = target.entry.Machine
 		n.ProfileLabel = profileLabel(target.entry.Profile)
+		_, n.StoreLabel = a.entryStore(nil, *target.entry)
 	}
 	baseline := g.State(hop.Target)
 	continued := target.valid && authoredAfter(g, dst.ID, baseline, target.state, target.agentAnchors)
@@ -802,6 +850,9 @@ func hookNoticeText(n *MovementNotice) string {
 // their verified replacement survives. Edited or running originals stay visible.
 func retiredReturn(g *lineage.Manifest, id lineage.ReplicaID, observed map[lineage.ReplicaID]movementObservation) bool {
 	old := observed[id]
+	if g.IsCleaned(id) && old.entry == nil {
+		return true
+	}
 	if !old.valid || old.entry == nil || old.entry.Live.State != agent.Ended {
 		return false
 	}

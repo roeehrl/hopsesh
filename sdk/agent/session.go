@@ -469,6 +469,15 @@ type SessionStore interface {
 	Restore(ctx context.Context, h Host, in Install, id SessionID, backup string) (SessionStamp, error)
 }
 
+// SessionCleaner is an optional extension of SessionStore for agents whose sessions keep
+// non-database companion files or folders (annotations, lock files, brain directories, or
+// virtual anchors) alongside the database. Delete removes the database rows; CleanupTargets
+// lists those companion paths and child session IDs so core cleanup removes them cleanly.
+type SessionCleaner interface {
+	SessionStore
+	CleanupTargets(ctx context.Context, h Host, in Install, id SessionID) (children []SessionID, paths []string, err error)
+}
+
 // SessionIDMinter makes new session ids in the agent's own form (OpenCode: "ses_…"), for a
 // copy kept beside the original or a session written from another agent. Without it the
 // core makes a UUID.

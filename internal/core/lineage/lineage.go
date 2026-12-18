@@ -36,6 +36,7 @@ type Replica struct {
 	Location     string           `json:"location"`
 	Line         string           `json:"line"`
 	AgentVersion string           `json:"agentVersion,omitempty"`
+	Store        string           `json:"store,omitempty"`
 	// Native checkpoints are derived from immutable states, never merge authorities.
 	Head   ir.NodeID `json:"-"`
 	Offset int64     `json:"-"`
@@ -122,6 +123,14 @@ type Compensation struct {
 	Operation string `json:"operation"`
 }
 
+// Cleanup records that a departed replica was intentionally deleted by the user so its
+// old-copy return slot is retired without mutating historical Replica or Hop records.
+type Cleanup struct {
+	ID      string    `json:"id"`
+	Replica ReplicaID `json:"replica"`
+	After   string    `json:"after,omitempty"`
+}
+
 type Manifest struct {
 	sizeLimit     int
 	Format        string         `json:"hopsesh"`
@@ -134,6 +143,7 @@ type Manifest struct {
 	States        []State        `json:"states"`
 	Hops          []Hop          `json:"hops"`
 	Compensations []Compensation `json:"compensations,omitempty"`
+	Cleanups      []Cleanup      `json:"cleanups,omitempty"`
 }
 
 func hash(v any) string {
@@ -217,7 +227,7 @@ func (m *Manifest) Outline() *Manifest {
 	if m == nil {
 		return nil
 	}
-	out := &Manifest{Format: m.Format, Family: m.Family, TreeID: m.TreeID, Branch: m.Branch, Branches: slices.Clone(m.Branches), Replicas: slices.Clone(m.Replicas), Hops: slices.Clone(m.Hops), Compensations: slices.Clone(m.Compensations)}
+	out := &Manifest{Format: m.Format, Family: m.Family, TreeID: m.TreeID, Branch: m.Branch, Branches: slices.Clone(m.Branches), Replicas: slices.Clone(m.Replicas), Hops: slices.Clone(m.Hops), Compensations: slices.Clone(m.Compensations), Cleanups: slices.Clone(m.Cleanups)}
 	used := map[StateID]bool{}
 	for _, h := range m.Hops {
 		used[h.Source], used[h.Target] = true, true
@@ -676,7 +686,7 @@ func (m *Manifest) Merge(o *Manifest) error {
 		_ = json.Unmarshal(b, &x)
 		return x.ID
 	}
-	for _, pair := range [][2]any{{&next.Branches, incoming.Branches}, {&next.Replicas, incoming.Replicas}, {&next.Revisions, incoming.Revisions}, {&next.States, incoming.States}, {&next.Hops, incoming.Hops}, {&next.Compensations, incoming.Compensations}} {
+	for _, pair := range [][2]any{{&next.Branches, incoming.Branches}, {&next.Replicas, incoming.Replicas}, {&next.Revisions, incoming.Revisions}, {&next.States, incoming.States}, {&next.Hops, incoming.Hops}, {&next.Compensations, incoming.Compensations}, {&next.Cleanups, incoming.Cleanups}} {
 		b, err := union(pair[0], pair[1], key)
 		if err != nil {
 			return err
@@ -796,6 +806,81 @@ func (m *Manifest) UndoOperation(id string) error {
 		}
 	}
 	return fmt.Errorf("unknown transfer operation")
+}
+
+// MarkCleaned idempotently records that replica was intentionally deleted as an old copy.
+// Capturing the latest active hop on replica's line lets IsCleaned ignore older cleanups
+// if a later hop returns to the same replica ID.
+func (m *Manifest) MarkCleaned(replica ReplicaID) {
+	if m == nil || replica == "" {
+		return
+	}
+	after := ""
+	r := m.Replica(replica)
+	if r.ID != "" {
+		g := m.movementHistory()
+		var touched []Hop
+		for _, h := range g.active {
+			if h.Line == r.Line && (h.From == replica || h.To == replica) {
+				touched = append(touched, h)
+			}
+		}
+		if last, ok := g.latest(touched); ok {
+			after = last.ID
+		}
+	}
+	cid := hash([]string{m.Family, "cleanup", string(replica), after})
+	for _, c := range m.Cleanups {
+		if c.ID == cid {
+			return
+		}
+	}
+	m.Cleanups = append(m.Cleanups, Cleanup{ID: cid, Replica: replica, After: after})
+}
+
+// IsCleaned reports whether replica was cleaned up without a subsequent non-backup hop
+// recreating or departing it again.
+func (m *Manifest) IsCleaned(replica ReplicaID) bool {
+	if m == nil || replica == "" {
+		return false
+	}
+	var matched []Cleanup
+	for _, c := range m.Cleanups {
+		if c.Replica == replica {
+			matched = append(matched, c)
+		}
+	}
+	if len(matched) == 0 {
+		return false
+	}
+	g := m.movementHistory()
+	for _, c := range matched {
+		if c.After == "" {
+			reused := false
+			for _, h := range g.active {
+				if h.To == replica {
+					reused = true
+					break
+				}
+			}
+			if !reused {
+				return true
+			}
+			continue
+		}
+		anc := g.ancestors([]string{c.After})
+		reused := false
+		for _, h := range g.active {
+			if (h.From == replica || h.To == replica) && !anc[h.ID] {
+				reused = true
+				break
+			}
+		}
+		if !reused {
+			return true
+		}
+	}
+	return false
 }
 func (m *Manifest) LastHopTo(id ReplicaID) (Hop, bool) {
 	var best Hop
@@ -948,7 +1033,7 @@ func (m *Manifest) Validate() error {
 	if m.Format != Format {
 		return fmt.Errorf("lineage format %q is not %q", m.Format, Format)
 	}
-	if len(m.Revisions)+len(m.States)+len(m.Hops)+len(m.Replicas)+len(m.Branches)+len(m.Compensations) > 100000 {
+	if len(m.Revisions)+len(m.States)+len(m.Hops)+len(m.Replicas)+len(m.Branches)+len(m.Compensations)+len(m.Cleanups) > 100000 {
 		return fmt.Errorf("lineage exceeds graph limits")
 	}
 	if m.Family == "" || m.Branch == "" {
@@ -1130,6 +1215,21 @@ func (m *Manifest) Validate() error {
 		}
 		if !hops[c.Operation] {
 			return fmt.Errorf("undo references unknown operation")
+		}
+	}
+	cleanups := map[string]bool{}
+	for _, c := range m.Cleanups {
+		if c.Replica == "" || !reps[string(c.Replica)] {
+			return fmt.Errorf("cleanup references unknown replica")
+		}
+		if c.After != "" && !hops[c.After] {
+			return fmt.Errorf("cleanup references unknown operation")
+		}
+		if c.ID != hash([]string{m.Family, "cleanup", string(c.Replica), c.After}) {
+			return fmt.Errorf("invalid cleanup identity")
+		}
+		if err := add(cleanups, c.ID); err != nil {
+			return err
 		}
 	}
 	return nil

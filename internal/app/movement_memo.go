@@ -196,3 +196,16 @@ func (m *movementMemo) keepOutputs(family, fingerprint string, notices bool, out
 		m.families[family] = f
 	}
 }
+
+func (m *movementMemo) invalidate(family string) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if family == "" {
+		m.families = nil
+		return
+	}
+	delete(m.families, family)
+}

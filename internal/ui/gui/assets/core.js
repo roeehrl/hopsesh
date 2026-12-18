@@ -442,5 +442,6 @@ export const accountGroupLabel = e => e.profile ? `${ownerShown(e) || "Account n
 // accountKey files a session under its root and its recorded account's fingerprint, for
 // filters and groups: the same after any sign-in change. accountKeyLegacy is 0.4.5's,
 // so a saved filter keeps matching.
-export const accountKey = e => (e.profile?.id || "") + "\u0000" + (e.owner?.key || "");
+export const accountKeyRaw = e => (e.profile?.id || "") + "\u0000" + (e.owner?.key || "");
+export const accountKey = e => (e.profile?.id || "") + "\u0000" + (e.owner?.email ? "e:" + e.owner.email.toLowerCase() : (e.owner?.key || ""));
 export const accountKeyLegacy = e => (e.profile?.id || "") + "\u0000" + (e.owner?.email || (e.owner?.recorded ? (e.owner.current ? "current" : "other") : ""));

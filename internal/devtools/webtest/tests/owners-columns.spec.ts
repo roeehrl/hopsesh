@@ -76,6 +76,19 @@ test("the status column resizes by pointer and keyboard, fits, and is remembered
   await page.keyboard.press("Enter");
   await expect(handle).toHaveAttribute("aria-valuenow", "220");
 
+  // Dragging along a row's column border resizes the status column even away from the header.
+  const rowBorder = page.locator(".row .row-resize").first();
+  const rb = (await rowBorder.boundingBox())!;
+  await page.mouse.move(rb.x + rb.width / 2, rb.y + rb.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(rb.x - 70, rb.y + rb.height / 2, { steps: 4 });
+  await page.mouse.up();
+  expect(await stateWidth(page)).toBeGreaterThan(270);
+  await noClippedChips(page);
+  await handle.focus();
+  await page.keyboard.press("Enter");
+  await expect(handle).toHaveAttribute("aria-valuenow", "220");
+
   await handle.dblclick();
   const fit = await stateWidth(page);
   const need = await page.evaluate(() => Math.max(...[...document.querySelectorAll(".row .r-indicators")].map((r) => [...r.children].reduce((w, c) => w + (c as HTMLElement).scrollWidth, 0))));

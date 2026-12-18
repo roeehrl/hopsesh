@@ -81,6 +81,28 @@ test("blocked: a moved original is an old copy, blocked, and says so", async ({ 
   await expect(roleRow(page, "Find the codeword", "Moved from").locator(".oldcopy-chip")).toHaveCount(0);
 });
 
+test("cleanup: deleting an old copy removes it from disk, clears the card, and retires its return slot", async ({ page }) => {
+  test.setTimeout(120_000);
+  await world(page, "blocked");
+  await expect(page.getByRole("status", { name: "Movement protection" })).toHaveCount(0, { timeout: 30_000 });
+  await row(page, "Find the codeword").click();
+  await action(page, "move", /^Continue with Codex/);
+  await page.locator("#sheet").getByRole("button", { name: /Continue in Codex/ }).click();
+  await expect(page.getByRole("heading", { name: /is prepared for Codex/ })).toBeVisible({ timeout: 30_000 });
+  await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
+  const active = roleRow(page, "Find the codeword", "Moved from");
+  await active.click();
+  await expect(oldRow(page, "Find the codeword")).toHaveCount(1);
+  const oldCard = details(page).getByRole("region", { name: "Old copy" });
+  await expect(oldCard).toBeVisible();
+  await oldCard.getByRole("button", { name: "Delete old copy…" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Delete old copy", exact: true }).click();
+  await expect(page.locator("#toast")).toContainText("Deleted old copy", { timeout: 30_000 });
+  await expect(oldRow(page, "Find the codeword")).toHaveCount(0, { timeout: 30_000 });
+  await expect(details(page).getByRole("region", { name: "Old copy" })).toHaveCount(0);
+  await expect(details(page).locator(".ret-card.missing")).toHaveCount(0);
+});
+
 test("setup: one card, one action, agents named without account labels", async ({ page }) => {
   const r = await page.request.post("/reset?movement=1");
   expect(r.ok(), await r.text()).toBeTruthy();

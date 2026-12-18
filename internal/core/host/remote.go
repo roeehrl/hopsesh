@@ -332,7 +332,7 @@ const holdersScript = `for p in "$@"; do
     ino=$(stat -c %i "$p" 2>/dev/null) || continue
     awk -v ino=":$ino" -v p="$p" '$2 != "->" && substr($6, length($6)-length(ino)+1) == ino { printf "%s\t%s\n", p, $5 }' /proc/locks
   elif command -v lsof >/dev/null 2>&1; then
-    for pid in $(lsof -t -- "$p" 2>/dev/null); do printf '%s\t%s\n' "$p" "$pid"; done
+    lsof -F pa -- "$p" 2>/dev/null | awk -v p="$p" '/^p/{pid=substr($0,2)} /^a[wu]/{if(pid && !seen[pid]++){printf "%s\t%s\n", p, pid}}'
   else
     printf '%s\tunsupported\n' "$p"
   fi

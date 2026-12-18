@@ -804,7 +804,7 @@ func recordContinuation(ctx context.Context, p *Plan, in Input, j *journal.Journ
 	m := p.manifest.Clone()
 	now := j.Time.UTC()
 	from := p.sourceReplica
-	to := m.Upsert(lineage.Replica{Endpoint: in.Target.Machine.Facts.Endpoint, Binding: in.Target.Install.BindingID(), Key: p.Placement.Key, Line: p.targetLine, Location: p.Target.Location, AgentVersion: p.Target.Version, Time: now})
+	to := m.Upsert(lineage.Replica{Endpoint: in.Target.Machine.Facts.Endpoint, Binding: in.Target.Install.BindingID(), Key: p.Placement.Key, Line: p.targetLine, Location: p.Target.Location, AgentVersion: p.Target.Version, Store: placementStore(in.Target.Module, in.Target.Install, p.Placement), Time: now})
 	st := m.Deliver(to, w.Cursor, w.Projection, p.sourceState.Heads, append(append([]string(nil), p.sourceState.Loss...), conversionLoss(p.Continue.Report)...))
 	var rollover *lineage.Rollover
 	if p.Continue.Rollover != nil {

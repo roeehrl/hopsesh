@@ -22,8 +22,9 @@ import (
 
 type Store struct{ Dir string }
 type disk struct {
-	Version  int                    `json:"version"`
-	Profiles []agent.RuntimeProfile `json:"profiles"`
+	Version   int                    `json:"version"`
+	Profiles  []agent.RuntimeProfile `json:"profiles"`
+	Forgotten []string               `json:"forgotten,omitempty"`
 }
 
 func ID() string {
@@ -79,6 +80,10 @@ func (s Store) List() ([]agent.RuntimeProfile, error) { d, err := s.read(); retu
 
 // Update serializes read-modify-write across the GUI, TUI and separate CLI processes.
 func (s Store) Update(fn func(*[]agent.RuntimeProfile) error) error {
+	return s.updateDisk(func(d *disk) error { return fn(&d.Profiles) })
+}
+
+func (s Store) updateDisk(fn func(*disk) error) error {
 	if s.Dir == "" {
 		return errors.New("account state directory is not configured")
 	}
@@ -104,7 +109,7 @@ func (s Store) Update(fn func(*[]agent.RuntimeProfile) error) error {
 	if err != nil {
 		return err
 	}
-	if err = fn(&d.Profiles); err != nil {
+	if err = fn(&d); err != nil {
 		return err
 	}
 	b, err := json.MarshalIndent(d, "", "  ")
@@ -151,8 +156,8 @@ func (s Store) Register(p agent.RuntimeProfile) (agent.RuntimeProfile, error) {
 		return p, errors.New("invalid account profile ID")
 	}
 	p.Generation = 1
-	err = s.Update(func(ps *[]agent.RuntimeProfile) error {
-		for _, old := range *ps {
+	err = s.updateDisk(func(d *disk) error {
+		for _, old := range d.Profiles {
 			if old.ID == p.ID || old.Endpoint == p.Endpoint && old.Agent == p.Agent && old.Root == p.Root {
 				return errors.New("that account root is already registered")
 			}
@@ -162,7 +167,9 @@ func (s Store) Register(p agent.RuntimeProfile) (agent.RuntimeProfile, error) {
 				return fmt.Errorf("the port %d was given to the account folder %s meanwhile; add this one again", p.Port, old.Name)
 			}
 		}
-		*ps = append(*ps, p)
+		d.Profiles = append(d.Profiles, p)
+		rid := RootID(p.Endpoint, p.Agent, p.Root)
+		d.Forgotten = slices.DeleteFunc(d.Forgotten, func(x string) bool { return x == rid })
 		return nil
 	})
 	return p, err
@@ -194,19 +201,36 @@ func (s Store) Edit(id, name string, tags []string, generation int) error {
 	})
 }
 func (s Store) Forget(id string, generation int) error {
-	return s.Update(func(ps *[]agent.RuntimeProfile) error {
-		for i, p := range *ps {
+	return s.updateDisk(func(d *disk) error {
+		for i, p := range d.Profiles {
 			if p.ID != id {
 				continue
 			}
 			if p.Generation != generation {
 				return errors.New("account changed; refresh before removing")
 			}
-			*ps = append((*ps)[:i], (*ps)[i+1:]...)
+			rid := RootID(p.Endpoint, p.Agent, p.Root)
+			if !slices.Contains(d.Forgotten, rid) {
+				d.Forgotten = append(d.Forgotten, rid)
+			}
+			d.Profiles = append(d.Profiles[:i], d.Profiles[i+1:]...)
 			return nil
 		}
 		return errors.New("account not found")
 	})
+}
+
+// Forgotten returns the RootIDs that were explicitly forgotten on this store.
+func (s Store) Forgotten() (map[string]bool, error) {
+	d, err := s.read()
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]bool, len(d.Forgotten))
+	for _, id := range d.Forgotten {
+		out[id] = true
+	}
+	return out, nil
 }
 
 // Observe records public login metadata and rotates the opaque binding after an

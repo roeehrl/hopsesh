@@ -143,7 +143,7 @@ func manifestPrint(m *lineage.Manifest) string {
 		}
 		return id(n - 1)
 	}
-	b, _ := json.Marshal([]any{m.Family, m.Branch, len(m.Branches), len(m.Replicas), len(m.Revisions), len(m.States), len(m.Hops), len(m.Compensations),
+	b, _ := json.Marshal([]any{m.Family, m.Branch, len(m.Branches), len(m.Replicas), len(m.Revisions), len(m.States), len(m.Hops), len(m.Compensations), len(m.Cleanups),
 		last(len(m.Revisions), func(i int) string { return string(m.Revisions[i].ID) }),
 		last(len(m.States), func(i int) string { return string(m.States[i].ID) }),
 		last(len(m.Hops), func(i int) string { return m.Hops[i].ID }),
@@ -355,7 +355,7 @@ func committedGraph(inv *Inventory, family string, rows []int) *lineage.Manifest
 func recordCopy(g *lineage.Manifest, branch string) *lineage.Manifest {
 	c := *g
 	c.Branch = branch
-	c.Branches, c.Replicas, c.Revisions, c.States, c.Hops, c.Compensations = slices.Clone(g.Branches), slices.Clone(g.Replicas), slices.Clone(g.Revisions), slices.Clone(g.States), slices.Clone(g.Hops), slices.Clone(g.Compensations)
+	c.Branches, c.Replicas, c.Revisions, c.States, c.Hops, c.Compensations, c.Cleanups = slices.Clone(g.Branches), slices.Clone(g.Replicas), slices.Clone(g.Revisions), slices.Clone(g.States), slices.Clone(g.Hops), slices.Clone(g.Compensations), slices.Clone(g.Cleanups)
 	return &c
 }
 

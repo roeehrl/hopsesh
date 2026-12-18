@@ -72,12 +72,47 @@ func lockHolders(ctx context.Context, p string) ([]int, error) {
 		defer f.Close()
 		return parseProcLocks(bufio.NewScanner(f), st.Ino), nil
 	}
-	out, err := proc.CommandContext(ctx, "lsof", "-t", "--", p).Output()
+	out, err := proc.CommandContext(ctx, "lsof", "-F", "pa", "--", p).Output()
 	var ee *exec.ExitError
 	if err != nil && !(errors.As(err, &ee) && ee.ExitCode() == 1) { // 1: nobody has it open
 		return nil, err
 	}
-	return pidList(string(out)), nil
+	return parseLsofWritePIDs(string(out)), nil
+}
+
+// parseLsofWritePIDs extracts unique process IDs from `lsof -F pa` output that hold a
+// write or read-write descriptor (`aw`/`au`), ignoring read-only descriptors (`ar`, such
+// as macOS kqueue/fsnotify O_EVTONLY watches).
+func parseLsofWritePIDs(out string) []int {
+	var (
+		pids []int
+		seen = map[int]bool{}
+		cur  int
+	)
+	for _, line := range strings.Split(out, "\n") {
+		if len(line) < 2 {
+			continue
+		}
+		switch line[0] {
+		case 'p':
+			pid, err := strconv.Atoi(strings.TrimSpace(line[1:]))
+			if err == nil && pid > 0 {
+				cur = pid
+			} else {
+				cur = 0
+			}
+		case 'a':
+			if cur <= 0 || seen[cur] {
+				continue
+			}
+			mode := line[1:]
+			if strings.ContainsAny(mode, "wu") {
+				seen[cur] = true
+				pids = append(pids, cur)
+			}
+		}
+	}
+	return pids
 }
 
 // lockOpeners finds the processes holding a lock on each file (/proc/locks on Linux) or
@@ -118,16 +153,6 @@ func parseProcLocks(sc *bufio.Scanner, ino uint64) []int {
 		}
 		if pid, err := strconv.Atoi(f[4]); err == nil {
 			pids = append(pids, pid)
-		}
-	}
-	return pids
-}
-
-func pidList(s string) []int {
-	var pids []int
-	for _, f := range strings.Fields(s) {
-		if n, err := strconv.Atoi(f); err == nil {
-			pids = append(pids, n)
 		}
 	}
 	return pids

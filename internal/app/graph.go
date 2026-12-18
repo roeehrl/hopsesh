@@ -8,11 +8,8 @@ import (
 	"github.com/roeehrl/hopsesh/sdk/ir"
 )
 
-// DiscoverTree returns the session graph summary rooted at e. When the module
-// does not implement GraphDiscoverer or the source host is unavailable (e.g. a
-// cached listing), it returns a single-node summary containing only e.
-func (a *App) DiscoverTree(ctx context.Context, inv *Inventory, e Entry, opts agent.GraphOptions) (agent.GraphSummary, error) {
-	single := agent.GraphSummary{
+func singleGraphSummary(e Entry) agent.GraphSummary {
+	return agent.GraphSummary{
 		Root: e.Session.Key,
 		Nodes: []agent.GraphNodeSummary{{
 			Key:       e.Session.Key,
@@ -23,6 +20,13 @@ func (a *App) DiscoverTree(ctx context.Context, inv *Inventory, e Entry, opts ag
 			Live:      e.Live,
 		}},
 	}
+}
+
+// DiscoverTree returns the session graph summary rooted at e. When the module
+// does not implement GraphDiscoverer or the source host is unavailable (e.g. a
+// cached listing), it returns a single-node summary containing only e.
+func (a *App) DiscoverTree(ctx context.Context, inv *Inventory, e Entry, opts agent.GraphOptions) (agent.GraphSummary, error) {
+	single := singleGraphSummary(e)
 	if inv == nil || e.Location.IsCloud() {
 		return single, nil
 	}
@@ -82,22 +86,83 @@ func GraphNodeDepths(nodes []agent.GraphNodeSummary) map[agent.SessionID]int {
 	return depths
 }
 
-// DiscoverTreeSelected returns the session graph summary rooted at e, scanning
-// e.Machine on demand when inv does not currently hold a live host handle (e.g.
-// after an inventory snapshot has been closed or when e is cached).
+// DiscoverTreeSelected returns the session graph summary rooted at e, opening a
+// scoped host handle for e.Machine on demand when inv is nil, cached, or detached
+// (e.g. after an inventory snapshot has been closed or copied without transports).
 func (a *App) DiscoverTreeSelected(ctx context.Context, inv *Inventory, e Entry, opts agent.GraphOptions) (agent.GraphSummary, error) {
-	if !e.Location.IsCloud() && (e.Cached || inv == nil || inv.Machine(e.Machine) == nil || inv.Machine(e.Machine).host == nil) {
-		fresh := a.Scan(ctx, ScanOptions{SkipGit: true, Hosts: []string{e.Machine}})
-		defer fresh.Close()
-		for _, cand := range fresh.Entries {
-			if cand.Machine == e.Machine && cand.Session.Key == e.Session.Key {
-				e = cand
-				break
+	if e.Location.IsCloud() {
+		return singleGraphSummary(e), nil
+	}
+	if !e.Cached && inv != nil {
+		if src := inv.Machine(e.Machine); src != nil && src.host != nil {
+			return a.DiscoverTree(ctx, inv, e, opts)
+		}
+	}
+	mod, ok := a.Module(e.Agent)
+	if !ok {
+		return singleGraphSummary(e), nil
+	}
+	gd, ok := mod.(agent.GraphDiscoverer)
+	if !ok {
+		return singleGraphSummary(e), nil
+	}
+	m, err := a.accountMachine(ctx, e.Machine)
+	if err != nil {
+		return singleGraphSummary(e), err
+	}
+	defer m.Close()
+
+	bh, err := m.For(ctx, mod.Spec(), agent.Install{}, nil)
+	if err != nil {
+		return singleGraphSummary(e), err
+	}
+	base, err := mod.Detect(ctx, bh)
+	if err != nil {
+		return singleGraphSummary(e), err
+	}
+
+	sin := base
+	profID := e.Session.Key.Profile
+	if profID != "" || mod.Spec().Accounts != nil {
+		if installs, perr := a.profileInstalls(ctx, m, mod, base, false, true); perr == nil {
+			for _, cand := range installs {
+				if cand.ProfileID() == profID {
+					sin = cand
+					break
+				}
 			}
 		}
-		return a.DiscoverTree(ctx, fresh, e, opts)
 	}
-	return a.DiscoverTree(ctx, inv, e, opts)
+	if sin.ProfileID() != profID && e.Profile != nil && !e.Profile.Default && e.Profile.Root != "" {
+		p := *e.Profile
+		pinned := mod.Spec().PinMain(base, p.Root)
+		pinned.Profile = &p
+		if ph, perr := m.For(ctx, mod.Spec(), pinned, nil); perr == nil {
+			if det, derr := mod.Detect(ctx, ph); derr == nil {
+				pinned = det
+			}
+		}
+		pinned.Profile = &p
+		sin = pinned
+	}
+
+	h, err := m.For(ctx, mod.Spec(), sin, nil)
+	if err != nil {
+		return singleGraphSummary(e), err
+	}
+	lctx := a.limited(ctx)
+	if e.Session.Path == "" {
+		if listing, lerr := mod.List(lctx, h, sin); lerr == nil {
+			for _, s := range listing.Sessions {
+				s.Key.Profile = sin.ProfileID()
+				if s.Key == e.Session.Key {
+					e.Session = s
+					break
+				}
+			}
+		}
+	}
+	return gd.DiscoverGraph(lctx, h, sin, e.Session, opts)
 }
 
 // DiscoverTrees discovers session graphs for all entries concurrently, keyed by

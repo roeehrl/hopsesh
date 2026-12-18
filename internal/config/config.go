@@ -246,11 +246,14 @@ type Inspector struct {
 const (
 	SidebarWidth, SidebarMin, SidebarMax = 220, 180, 320
 	InspectorMin, InspectorMax           = 300, 960
-	StatusMin, StatusMax                 = 140, 560
+	StatusMin, StatusMax                 = 140, 800
 )
 
 // InspectorSections are the inspector's sections that open and close.
 var InspectorSections = []string{"conversation", "repository", "copies", "subsessions", "details"}
+
+// DefaultHideStaleDays is the default threshold for hiding inactive stale sessions in the GUI.
+const DefaultHideStaleDays = 30
 
 // List is how the app's session list shows sessions: grouped by one property, sorted
 // within the groups, comfortable or compact rows, the groups the user collapsed or
@@ -265,10 +268,37 @@ type List struct {
 	Density           string   `toml:"density,omitempty"`      // comfortable | compact
 	// CollapseInactive starts groups whose newest session is more than 14 days old
 	// collapsed, unless the user expanded them.
-	CollapseInactive bool       `toml:"collapse_inactive,omitempty"`
-	Collapsed        []string   `toml:"collapsed,omitempty"`
-	Expanded         []string   `toml:"expanded,omitempty"`
-	Filter           ListFilter `toml:"filter,omitempty"`
+	CollapseInactive bool `toml:"collapse_inactive,omitempty"`
+	// HideMoved hides old copies left behind after a move so only the active copy shows (nil: on).
+	HideMoved *bool `toml:"hide_moved,omitempty"`
+	// HideStaleDays hides inactive sessions older than this many days (nil: 30; 0: off).
+	HideStaleDays *int       `toml:"hide_stale_days,omitempty"`
+	Collapsed     []string   `toml:"collapsed,omitempty"`
+	Expanded      []string   `toml:"expanded,omitempty"`
+	Filter        ListFilter `toml:"filter,omitempty"`
+}
+
+// HideMovedOn reports whether moved-out old copies are hidden by default.
+func (l List) HideMovedOn() bool { return l.HideMoved == nil || *l.HideMoved }
+
+// HideStaleDaysValue returns the inactivity threshold in days (0 means off).
+func (l List) HideStaleDaysValue() int {
+	if l.HideStaleDays == nil {
+		return DefaultHideStaleDays
+	}
+	return *l.HideStaleDays
+}
+
+// IsZero reports whether the list has only default settings.
+func (l List) IsZero() bool {
+	f := l.Filter
+	return len(l.TerminalCollapsed) == 0 && l.GroupBy == "" && l.SortBy == "" && !l.SortReverse &&
+		l.Density == "" && !l.CollapseInactive && l.HideMovedOn() && l.HideStaleDaysValue() == DefaultHideStaleDays &&
+		len(l.Collapsed) == 0 && len(l.Expanded) == 0 &&
+		len(f.Account) == 0 && !f.AccountNot && len(f.Tag) == 0 && !f.TagNot &&
+		len(f.Status) == 0 && !f.StatusNot && len(f.Location) == 0 && !f.LocationNot &&
+		len(f.Agent) == 0 && !f.AgentNot && len(f.Repository) == 0 && !f.RepositoryNot &&
+		f.LastActive == "" && len(f.Has) == 0 && !f.HasNot
 }
 
 // ListFilter is the list's saved filters: within a facet the values combine with OR (or,
@@ -836,6 +866,9 @@ func (l List) check() error {
 		if err := oneOf("list.density", l.Density, ListDensities); err != nil {
 			return err
 		}
+	}
+	if l.HideStaleDays != nil && (*l.HideStaleDays < 0 || *l.HideStaleDays > 3650) {
+		return fmt.Errorf("list.hide_stale_days is %d: use 0 (off) or 1 to 3650", *l.HideStaleDays)
 	}
 	if len(l.Collapsed) > ListKeysMax || len(l.Expanded) > ListKeysMax {
 		return fmt.Errorf("list.collapsed and list.expanded hold at most %d groups each", ListKeysMax)

@@ -99,6 +99,10 @@ func TestOwnerOfPeopleRunsAndSharedOrganisations(t *testing.T) {
 	if got := l.OwnerOf(e); !got.Current || got.Email != "work@example.com" || got.Key != "p:u-roy" || got.Earlier != "me@example.com" {
 		t.Fatalf("changed accounts: %+v", got)
 	}
+	e.Session.Owners = []agent.OwnerRun{{Key: "k-work"}}
+	if got := l.OwnerOf(e); !got.Current || got.Email != "work@example.com" || got.Key != "p:u-roy" {
+		t.Fatalf("org-only run should normalize to p:u-roy: %+v", got)
+	}
 	e.Session.Owners = []agent.OwnerRun{{Key: "k-work", Person: "u-colleague"}}
 	if got := l.OwnerOf(e); got.Current || got.Email != "" || OwnerLabel(got) != "another account" {
 		t.Fatalf("a colleague in the same organisation is not the signed-in user: %+v", got)

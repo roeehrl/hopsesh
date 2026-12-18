@@ -178,6 +178,9 @@ func main() {
 			err = os.MkdirAll(h, 0o700)
 		} else {
 			err = testkit.DemoHome(h)
+			if err == nil {
+				err = disableDemoListHiding()
+			}
 		}
 		if err != nil {
 			log.Fatal(err)
@@ -195,7 +198,7 @@ func main() {
 	// where is where sessions and steps open ("terminal" unless a test asks); closeEnded is
 	// Settings → Terminal's "Close a tab when its program ends" (off unless a test asks: the
 	// older tests read ended tabs).
-	fresh := func(where string, closeEnded bool) error {
+	fresh := func(where string, closeEnded, displayDefaults bool) error {
 		mu.Lock()
 		defer mu.Unlock()
 		if svc != nil {
@@ -218,6 +221,11 @@ func main() {
 		if err := cloudWorld(h); err != nil {
 			return err
 		}
+		if !displayDefaults {
+			if err := disableDemoListHiding(); err != nil {
+				return err
+			}
+		}
 		svc = gui.NewApp(all.Registry(), gui.WithoutSessionWatching())
 		svc.Emitter = relay
 		if where == "" {
@@ -232,7 +240,7 @@ func main() {
 	if self, err := os.Executable(); err == nil {
 		gui.SetStepProgram(self)
 	}
-	if err := fresh("", false); err != nil {
+	if err := fresh("", false, false); err != nil {
 		log.Fatal(err)
 	}
 	var (
@@ -399,7 +407,7 @@ func main() {
 		linksMu.Lock()
 		links = nil
 		linksMu.Unlock()
-		if err := fresh(r.URL.Query().Get("terminal"), r.URL.Query().Get("close") == "1"); err != nil {
+		if err := fresh(r.URL.Query().Get("terminal"), r.URL.Query().Get("close") == "1", r.URL.Query().Get("display_defaults") == "1"); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 		}
 		if r.URL.Query().Get("movement") == "1" {
@@ -1077,4 +1085,18 @@ func protectionWorld(h, mode string) error {
 	os.Setenv("FAKE_CODEX_VERSION", "0.160.1")
 	os.Setenv("FAKE_CODEX_HOOKS", trust)
 	return nil
+}
+
+// disableDemoListHiding keeps moved and older demo sessions visible in browser fixtures so
+// existing tests that inspect moved originals or 2026 demo sessions see all 10 rows.
+func disableDemoListHiding() error {
+	c, err := config.Load()
+	if err != nil {
+		return err
+	}
+	off := false
+	zero := 0
+	c.List.HideMoved = &off
+	c.List.HideStaleDays = &zero
+	return config.Save(c)
 }

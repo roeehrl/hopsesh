@@ -788,6 +788,41 @@ func (m *Module) Delete(ctx context.Context, h agent.Host, in agent.Install, sid
 	return nil
 }
 
+// CleanupTargets enumerates subagent IDs and companion files/directories (annotations,
+// presence locks, brain/ folders, virtual anchors, and lineage sidecars) belonging to sid.
+func (m *Module) CleanupTargets(ctx context.Context, h agent.Host, in agent.Install, sid agent.SessionID) (children []agent.SessionID, paths []string, err error) {
+	st, err := locate(h, in, sid)
+	if err != nil {
+		return nil, nil, err
+	}
+	fam, err := familyOf(ctx, h, st, string(sid))
+	if err != nil {
+		return nil, nil, err
+	}
+	if fam2, err := placedFamily(h, in, sid); err == nil {
+		for _, c := range fam2 {
+			if !slices.Contains(fam, c.Header.ID) {
+				fam = append(fam, c.Header.ID)
+			}
+		}
+	}
+	for i, cid := range fam {
+		if i > 0 {
+			children = append(children, agent.SessionID(cid))
+		}
+		anchor := anchorOf(h, in, agent.SessionID(cid))
+		paths = append(paths,
+			st.annotation(h, cid),
+			st.presence(h, cid),
+			h.Path().Join(st.Dir, "brain", cid),
+			anchor,
+			anchor+".hopsesh.json",
+			anchor+".hopsesh-tree.json",
+		)
+	}
+	return children, paths, nil
+}
+
 // Restore makes a backed-up conversation's databases again (AfterInstall's way): one
 // there with the backup's rows is left, one with other rows is ErrDiverged.
 func (m *Module) Restore(ctx context.Context, h agent.Host, in agent.Install, sid agent.SessionID, backup string) (agent.SessionStamp, error) {

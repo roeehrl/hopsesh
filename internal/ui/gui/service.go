@@ -198,6 +198,8 @@ type AgentFacts struct {
 	ServiceTurns bool `json:"serviceTurns"`
 	// ResumeAcrossAccounts: a session continues under another account (agent.Spec).
 	ResumeAcrossAccounts bool `json:"resumeAcrossAccounts"`
+	// CanStop: hopsesh can cleanly exit a live session of this agent (agent.CapStop).
+	CanStop bool `json:"canStop,omitempty"`
 	// RemoteControlTyped is what to type in a session to turn remote control on there.
 	RemoteControlTyped string `json:"remoteControlTyped,omitempty"`
 }
@@ -229,6 +231,7 @@ func agentFacts(m agent.Module, goos string) AgentFacts {
 	}
 	f.HookReview = agent.ApprovesHooks(m)
 	f.Virtual = agent.IsVirtual(m)
+	f.CanStop = agent.Has(m, agent.CapStop)
 	if rc, ok := m.(agent.RemoteControlTyper); ok {
 		f.RemoteControlTyped = rc.RemoteControlInSession()
 	}

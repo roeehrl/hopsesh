@@ -335,3 +335,63 @@ func TestAccountCommandOverPeer(t *testing.T) {
 		t.Fatal("not removed")
 	}
 }
+
+func TestDiscoverManagedAccountFoldersAndRespectForget(t *testing.T) {
+	a, home := accountsApp(t)
+	root := filepath.Join(home, ".hopsesh", "accounts", "codex", "team-b")
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	want, _ := filepath.EvalSymlinks(root)
+	if want == "" {
+		want = root
+	}
+	if runtime.GOOS != "windows" {
+		cmdPath := filepath.Join(home, ".local", "bin", "codex-team-b")
+		if err := os.MkdirAll(filepath.Dir(cmdPath), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(cmdPath, []byte("#!/bin/sh\n"+commandMark+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	inv := a.Scan(context.Background(), ScanOptions{SkipGit: true})
+	inv.Close()
+
+	ps, err := a.Accounts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found *agent.RuntimeProfile
+	for i := range ps {
+		if ps[i].Agent == "codex" && ps[i].Root == want {
+			found = &ps[i]
+			break
+		}
+	}
+	if found == nil {
+		t.Fatalf("expected auto-discovered codex/team-b in Accounts(), got %+v", ps)
+	}
+	if !found.Managed || found.Name != "team-b" {
+		t.Fatalf("unexpected discovered profile: %+v", *found)
+	}
+	if runtime.GOOS != "windows" && found.Command != "codex-team-b" {
+		t.Fatalf("expected command codex-team-b, got %+v", *found)
+	}
+
+	if err := a.ForgetAccount(found.ID, found.Generation); err != nil {
+		t.Fatal(err)
+	}
+	inv2 := a.Scan(context.Background(), ScanOptions{SkipGit: true})
+	inv2.Close()
+
+	ps2, err := a.Accounts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range ps2 {
+		if p.Agent == "codex" && p.Root == want {
+			t.Fatalf("forgotten folder was re-registered on rescan: %+v", p)
+		}
+	}
+}

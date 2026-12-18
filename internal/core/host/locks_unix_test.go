@@ -93,3 +93,57 @@ func TestParseProcLocks(t *testing.T) {
 		t.Fatalf("got %v", got)
 	}
 }
+
+func TestParseLsofWritePIDs(t *testing.T) {
+	in := strings.Join([]string{
+		"p2870",
+		"au",
+		"p84016",
+		"ar",
+		"p9999",
+		"aw",
+		"p1234",
+		"aw",
+	}, "\n")
+	got := parseLsofWritePIDs(in)
+	if len(got) != 3 || got[0] != 2870 || got[1] != 9999 || got[2] != 1234 {
+		t.Fatalf("got %v, want [2870 9999 1234]", got)
+	}
+}
+
+func TestLockOpenersIgnoresReadOnlyWatcherFD(t *testing.T) {
+	dir := t.TempDir()
+	watched := filepath.Join(dir, "watched.lock")
+	f, err := os.Create(watched)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+
+	// Another process holding only a read-only descriptor (no write/flock) must not
+	// be reported as an active session lock holder on macOS lsof.
+	cmd := exec.Command("perl", "-e", `open(my $f, "<", $ARGV[0]) or die; print "opened\n"; $| = 1; sleep 30`, watched)
+	out, _ := cmd.StdoutPipe()
+	if err := cmd.Start(); err != nil {
+		t.Skip("perl is not available")
+	}
+	defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }()
+	if line, _ := bufio.NewReader(out).ReadString('\n'); !strings.HasPrefix(line, "opened") {
+		t.Fatal("failed to open read-only descriptor")
+	}
+	var l agent.Locks = localLocks{}
+	o, ok := l.(agent.LockOpeners)
+	if !ok {
+		t.Fatal("this machine's locks name no openers")
+	}
+	got, err := o.Openers(context.Background(), []string{watched})
+	if errors.Is(err, agent.ErrUnsupported) {
+		t.Skip(err)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 0 {
+		t.Fatalf("read-only descriptor reported as opener: %v", got)
+	}
+}

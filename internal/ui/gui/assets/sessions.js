@@ -5,8 +5,9 @@
 import { isAppPlace, hopMark, accountLabel, accountShown, accountTitle, loadError, api, on, h, fill, icon, ICONS, view, state, screen, go, current, loading, toast, fail, cap, ago, agentBadge, machineStatus, sys, keys,
   entries, selected, copyEntry, scanEntry, here, agentInfo, $, count, clouds, cloudOf, cloudState, cloudChip, dialog, errText, rich, cloudTitle, sizeOf } from "./core.js";
 import { planPicked } from "./plan.js";
+import { onDeletedOldCopy } from "./returns.js";
 import { healthNotice, loadHookHealth, hookHealth, withCLI, chip as roleChip, isOldCopy, movedTo, oldCopyMarks, oldCopySummary, markChip } from "./guard.js";
-import { dividers, apply as applyLayout, statusHeader } from "./layout.js";
+import { dividers, apply as applyLayout, statusHeader, statusRowHandle } from "./layout.js";
 import { exitOf, exitWords, waiting, strayWaiting, showTerminal, tabs, onTabs } from "./term.js";
 import { model, statusOf, statusKey, placesOf, liveOf, placeCount, placeName, showPlace, cloudBlock, onSelect, onTurnOn, key as entryKey } from "./actions.js";
 import { list, load as loadList, toolbar, counts, apply as applyFilters, groupsOf, tree, adoptTree, onChange, onRows, decide, toggleDisplay, clearFilters, activeFacets,
@@ -430,7 +431,7 @@ async function toggleTree(e) {
     render();
     try {
       const res = await api("SessionTree", e.machine, e.key, true);
-      treeCache.set(k, res);
+      if ((res?.nodes || []).length > 1 || !e.subagents) treeCache.set(k, res);
     } catch (err) {
       treeCache.set(k, { error: cap(errText(err)), nodes: [] });
     } finally {
@@ -458,7 +459,7 @@ function treeChip(e) {
 
 function parentChip(e) {
   if (e.cloud || (!e.parentKey && !e.nativeParent && !e.parentSession)) return null;
-  const isFork = !!(e.nativeParent || (e.journey?.fork && !e.parentSession));
+  const isFork = e.parentEdge ? e.parentEdge === "fork" : !!(e.nativeParent || (e.journey?.fork && !e.parentSession));
   const kindWord = isFork ? "branch of " : "sub-session of ";
   const pTitle = e.parentTitle || (e.nativeParent || e.parentSession || "").slice(0, 8);
   return h("button", {
@@ -469,7 +470,7 @@ function parentChip(e) {
     onclick: (ev) => {
       ev.stopPropagation();
       if (e.parentKey) {
-        showEntry({ machine: e.machine, key: e.parentKey });
+        showEntry({ machine: e.parentMachine || e.machine, key: e.parentKey });
         reveal();
       }
     },
@@ -551,7 +552,7 @@ function presenceChips(e) {
   if (ps.length > 2) out.push(h("button", { class: "pchip more", type: "button", tabindex: "-1", title: ps.slice(2).map((p) => placeName(p, e)).join(", "),
     onclick: (ev) => { ev.stopPropagation(); openMenu(ev.currentTarget, ps.map((p) => ({ label: `Show in ${placeName(p, e)}`, sub: p.count > 1 ? `${p.count} processes` : "", run: () => showPlace(e, p) })), { label: "Open in" }); } },
     `+${ps.length - 2}`));
-  if (placeCount(ps) >= 2) out.push(h("span", { class: "chip st-warn twice keep" }, icon(["M12 4 2.5 20h19z", "M12 10v4M12 17v.5"], 11), "Open twice"));
+  if (placeCount(ps) >= 2) out.push(h("span", { class: "chip st-warn twice keep" }, icon(["M12 4 2.5 20h19z", "M12 10v4M12 17v.5"], 11), h("span", { class: "chip-t" }, "Open twice")));
   return out;
 }
 
@@ -599,8 +600,9 @@ function row(e, level) {
  const chips = presenceChips(e);
 if(accountShown(e)) chips.push(h("span", {class:"chip account-chip"+(e.owner?.recorded?"":" unrecorded"),title:accountTitle(e)},h("span",{class:"chip-t"},accountShown(e))));
   if (e.cloud) chips.push(cloudChip(e.machine));
-  for (const k of e.kinds || []) if (!e.storeLabel || k.id !== "app") chips.push(h("span", { class: "chip kind-chip", title: k.name.replace(/s$/, "") }, k.id));
-  if (e.storeLabel) chips.push(h("span", { class: "chip store-chip keep", title: `Stored in ${e.storeLabel}` }, h("span", { class: "chip-t" }, e.storeLabel)));
+  for (const k of e.kinds || []) if (!e.storeLabel || k.id !== "app") chips.push(h("span", { class: "chip kind-chip", title: k.name.replace(/s$/, "") }, h("span", { class: "chip-t" }, k.id)));
+  const shownInPresence = e.storeLabel && chips.some((c) => c.classList?.contains("pchip") && c.querySelector?.(".pc-w")?.textContent?.startsWith(e.storeLabel));
+  if (e.storeLabel && !shownInPresence) chips.push(h("span", { class: "chip store-chip keep", title: `Stored in ${e.storeLabel}` }, h("span", { class: "chip-t" }, e.storeLabel)));
   const pc = parentChip(e);
   if (pc) chips.push(pc);
   const tc = treeChip(e);
@@ -611,16 +613,19 @@ if(accountShown(e)) chips.push(h("span", {class:"chip account-chip"+(e.owner?.re
   const marks = away ? oldCopyMarks(e) : [];
   const summary = away ? null : oldCopySummary(e);
   const rc = away ? marks.map((m, i) => markChip(m, i ? "" : "keep")) : [summary ? markChip(summary, "keep oldcopy-chip") : null, roleChip(e)];
-  if (e.cloud?.pr) chips.push(h("span", { class: "chip st-moved" }, "PR " + e.cloud.pr));
+  if (e.cloud?.pr) chips.push(h("span", { class: "chip st-moved" }, h("span", { class: "chip-t" }, "PR " + e.cloud.pr)));
   const remote = remoteChip(e);
   if (remote) chips.push(remote);
   const ext = !e.live && e.machine === here() && !placesOf(e).length ? exitOf(e) : null;
-  if (ext) chips.push(h("span", { class: "chip " + (ext.code === 0 ? "st-idle" : ext.closed ? "st-ended" : "st-error"), title: `How its last run in ${ext.terminal} ended` }, `${exitWords(ext)} in ${ext.terminal}`));
+  if (ext) chips.push(h("span", { class: "chip " + (ext.code === 0 ? "st-idle" : ext.closed ? "st-ended" : "st-error"), title: `How its last run in ${ext.terminal} ended` }, h("span", { class: "chip-t" }, `${exitWords(ext)} in ${ext.terminal}`)));
   // The other copies the scan carries are rows of their own; one it doesn't stays a chip.
   for (const c of (e.copies || []).filter((c) => !(c.machine === e.machine && c.key === e.key)))
-    if (!scanEntry(c.machine, c.key)) chips.push(h("span", { class: "chip" + (c.newest ? " st-warn" : "") }, `${c.newest ? "newest: " : "also "}${copyWhere(c)}`));
+    if (!scanEntry(c.machine, c.key)) chips.push(h("span", { class: "chip" + (c.newest ? " st-warn" : "") }, h("span", { class: "chip-t" }, `${c.newest ? "newest: " : "also "}${copyWhere(c)}`)));
+  const presence = chips.find((c) => c.matches?.(".pchip.keep"));
+  const extras = chips.filter((c) => c !== presence);
+  const compactChips = [...rc, ...extras].filter((c) => c && c.matches?.(".keep, .role-chip")).length;
   const where = e.cloud ? "cloud" : e.machine === here() ? sys.here : e.machine;
-  return h("div", { class: "row" + (rc.some(Boolean) ? " has-role" : "") + (away ? " moved-away" : ""), role: "treeitem", "aria-level": String(level), "aria-selected": sel ? "true" : "false", tabindex: sel ? "0" : "-1", "data-key": entryKey(e),
+  return h("div", { class: "row" + (rc.some(Boolean) ? " has-role" : "") + (away ? " moved-away" : "") + (compactChips >= 3 ? " wrap-chips" : ""), role: "treeitem", "aria-level": String(level), "aria-selected": sel ? "true" : "false", tabindex: sel ? "0" : "-1", "data-key": entryKey(e),
       "aria-label": away ? [`Old copy of “${e.title}” on ${where}, moved to ${movedTo(e)}`, ...marks.map((m) => m.words)].join(" · ") : null,
       onclick: () => select(e), ondblclick: () => { const fresh = entries().find(x => entryKey(x) === entryKey(e)) || copyEntry(e.machine, e.key) || e; const action = model(fresh).primary; if (action && !action.disabled) return action.run(); } },
     h("span", { class: "r-ic" }, agentBadge(e.agent, e.agentName, e.cloud ? cloudTitle(e.machine) : "")),
@@ -628,7 +633,8 @@ if(accountShown(e)) chips.push(h("span", {class:"chip account-chip"+(e.owner?.re
       h("span", { class: "r-line" }, h("span", { class: "t", title: e.title }, e.title),
         h("span", { class: "b" }, [repoWord, branch].filter(Boolean).join(" · "))),
       h("span", { class: "s" }, bits.join(" · ") || " ")),
-    rowStatus(k, words, rc, chips, [where, ago(e.lastActive), sizeOf(e)].filter(Boolean).join(" · "), away));
+    rowStatus(k, words, rc, chips, [where, ago(e.lastActive), sizeOf(e)].filter(Boolean).join(" · "), away),
+    statusRowHandle());
 }
 
 // Status and movement indicators share the metadata column, clear of the title. An old
@@ -916,6 +922,16 @@ screen("sessions", async (rescan = false) => {
 
 onRenamed(async () => { await refreshHere(); render(); });
 onChangedDir(async () => { await refreshHere(); render(); });
+onDeletedOldCopy(async (old, res) => {
+  const wasSelected = state.sel?.machine === old.machine && state.sel?.key === old.key;
+  if (old.machine === here()) await refreshHere();
+  else await scan();
+  if (wasSelected && res?.activeMachine && res?.activeKey) {
+    const active = scanEntry(res.activeMachine, res.activeKey);
+    if (active) { select(active); return; }
+  }
+  render();
+});
 
 // inView scrolls the list (never the window) to a row: to its middle, or just enough
 // (below the toolbar and its group's sticky header).

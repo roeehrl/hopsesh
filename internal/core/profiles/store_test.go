@@ -220,3 +220,32 @@ func TestRegisterRefusesAPortGivenMeanwhile(t *testing.T) {
 		}
 	}
 }
+
+func TestForgottenTracksForgetAndClearsOnRegister(t *testing.T) {
+	s := Store{Dir: t.TempDir()}
+	p, err := s.Register(agent.RuntimeProfile{Endpoint: "e", Agent: "claude", Name: "de", Root: "/u/.hopsesh/accounts/claude/de"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rid := RootID("e", "claude", "/u/.hopsesh/accounts/claude/de")
+	if err := s.Forget(p.ID, p.Generation); err != nil {
+		t.Fatal(err)
+	}
+	fg, err := s.Forgotten()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !fg[rid] {
+		t.Fatalf("expected forgotten RootID %s after Forget, got %v", rid, fg)
+	}
+	if _, err := s.Register(agent.RuntimeProfile{Endpoint: "e", Agent: "claude", Name: "de", Root: "/u/.hopsesh/accounts/claude/de"}); err != nil {
+		t.Fatal(err)
+	}
+	fg, err = s.Forgotten()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fg[rid] {
+		t.Fatalf("expected forgotten RootID %s cleared after Register, got %v", rid, fg)
+	}
+}

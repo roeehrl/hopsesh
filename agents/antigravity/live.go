@@ -66,20 +66,50 @@ func (m *Module) Live(ctx context.Context, h agent.Host, in agent.Install, ids [
 		}
 		// The app's and the IDE's stores are opened by their own language servers; a
 		// process that is the app's (by its name or its arguments) is the app's whatever
-		// the store.
+		// the store. Deduplicate inherited FDs of the same kind within a single lock file
+		// so Electron helper/child processes do not count as independent open copies.
+		// Never treat hopsesh's own file-watcher descriptors as an open conversation.
 		info := agent.LiveInfo{State: agent.Live, App: l.st.Kind != ""}
+		var seenApp, seenCLI bool
 		for _, pid := range pids {
+			if isHopseshProcess(names[pid], commands[pid]) {
+				continue
+			}
 			app := l.st.Kind != "" || appProcess(names[pid], commands[pid])
 			info.App = info.App || app
+			if app {
+				if seenApp {
+					continue
+				}
+				seenApp = true
+			} else {
+				if seenCLI {
+					continue
+				}
+				seenCLI = true
+			}
 			info.Procs = append(info.Procs, agent.LiveProc{PID: pid, App: app})
 		}
-		if len(pids) > 0 {
-			info.PID = pids[0]
+		if len(pids) > 0 && len(info.Procs) == 0 {
+			continue
+		}
+		if len(info.Procs) > 0 {
+			info.PID = info.Procs[0].PID
 		}
 		if statuses[l.st.Dir] == nil {
 			statuses[l.st.Dir] = summaries(ctx, h, l.st)
 		}
 		info.Status = runStatus(statuses[l.st.Dir][string(l.sid)].Status)
+		if prev := out[l.sid]; prev.State == agent.Live {
+			info.App = info.App || prev.App
+			info.Procs = append(prev.Procs, info.Procs...)
+			if info.PID == 0 {
+				info.PID = prev.PID
+			}
+			if info.Status == "" {
+				info.Status = prev.Status
+			}
+		}
 		out[l.sid] = info
 	}
 	return out, nil
@@ -185,4 +215,28 @@ func appProcess(name, command string) bool {
 		}
 	}
 	return false
+}
+
+// isHopseshProcess reports whether a process holding a descriptor on a lock file is
+// hopsesh itself (for example, macOS fsnotify kqueue watchers).
+func isHopseshProcess(name, command string) bool {
+	base := name
+	if idx := strings.LastIndexAny(base, `/\`); idx >= 0 {
+		base = base[idx+1:]
+	}
+	if base == "hopsesh" || base == "hopsesh-app" {
+		return true
+	}
+	if command == "" {
+		return false
+	}
+	fields := strings.Fields(command)
+	if len(fields) == 0 {
+		return false
+	}
+	prog := fields[0]
+	if idx := strings.LastIndexAny(prog, `/\`); idx >= 0 {
+		prog = prog[idx+1:]
+	}
+	return prog == "hopsesh" || prog == "hopsesh-app"
 }

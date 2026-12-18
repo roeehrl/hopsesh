@@ -36,7 +36,7 @@ test("a session on an SSH-only machine is brought here; continuing there needs h
 test("a copy that moved away goes to its active copy, never continued, brought or moved without asking", async ({ page }) => {
   const m = await actionsOn(page, "atelier", "login", true);
   expect(m.primary).toBe("Go to the active copy here");
-  expect(m.chevron.map((c) => c.label)).toEqual(["Continue this old copy anyway…"]);
+  expect(m.chevron.map((c) => c.label)).toEqual(["Continue this old copy anyway…", "Delete old copy…"]);
   expect(m.move).toEqual([]);
   expect(m.more.find((i) => i.label === "Change folder…")).toMatchObject({ disabled: true, why: expect.stringContaining("change the active copy's folder instead") });
   // The palette's flat list never reaches Continue on, Bring, Resume or Move either.

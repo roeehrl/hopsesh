@@ -81,6 +81,23 @@ func TestRoleWords(t *testing.T) {
 	if a.Role(Entry{}) != nil {
 		t.Fatal("a copy that never moved has no role")
 	}
+
+	sameAgentStore := Entry{
+		Machine: "tnt-mini",
+		Session: agent.Summary{Key: agent.SessionKey{Agent: "antigravity", Session: "app-s"}},
+		Arrival: &Arrival{Kind: "moved", Agent: "antigravity", AgentName: "Antigravity", StoreLabel: "agy CLI", Machine: "tnt-mini"},
+	}
+	if r := a.Role(sameAgentStore); r == nil || r.Word != "Moved from agy CLI" || r.Line != "moved from agy CLI on tnt-mini; continue here" {
+		t.Fatalf("same-agent store arrival: %+v", r)
+	}
+	sameAgentOld := Entry{
+		Machine:   "tnt-mini",
+		Session:   agent.Summary{Key: agent.SessionKey{Agent: "antigravity", Session: "cli-s"}},
+		Departure: &MovementNotice{Operation: "op-store", Status: "prepared", Agent: "antigravity", AgentName: "Antigravity", StoreLabel: "Antigravity app", Machine: "tnt-mini"},
+	}
+	if r := a.Role(sameAgentOld); r == nil || r.Word != "Moved to Antigravity app" {
+		t.Fatalf("same-agent store departure: %+v", r)
+	}
 }
 
 // A copy a move left behind is refused, saying where its session went, until the user

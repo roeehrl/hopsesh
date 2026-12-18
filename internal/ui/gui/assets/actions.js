@@ -8,7 +8,7 @@ import { refreshSelection } from "./sessions.js";
 import { changeDirDialog } from "./cd-dialog.js";
 import { role, removeBlock, restoreBlock, isOldCopy, askOldCopy, onContinueOld, destination, movedTo } from "./guard.js";
 import { go, api, state, sys, here, agentInfo, agentShort, agentHas, localAgents, appPlace, isAppPlace, words, cloudOf, cloudTitle, toast, fail, errText, cap, entries, count, ago, h, icon, ICONS, agentBadge, pending, onMachine } from "./core.js";
-import { returnActions, returnChooser, showMovementDestination } from "./returns.js";
+import { returnActions, returnChooser, showMovementDestination, deleteOldCopy } from "./returns.js";
 import { planFor, chooseTarget, bringLive } from "./plan.js";
 import { tabs, resume, showTerminal, moveToTerminal, openShell, associateShell, signIn } from "./term.js";
 import { planHandoff } from "./handoff.js";
@@ -207,6 +207,9 @@ function oldCopyModel(e) {
   m.chevron.push({ id: "continue-old", label: "Continue this old copy anyway…", sub: why ? "" : "Not recommended: the two copies diverge", danger: true, disabled: !!why, why, run: () => { continueOldCopy(e); } });
   if (local && g.mode === "block") m.chevron.push({ id: "remove-block", label: "Remove block…", sub: "Continue here; moving back then needs a comparison", run: () => removeBlock(e, () => refreshSelection()) });
   if (local && g.mode === "released") m.chevron.push({ id: "restore-block", label: "Block again", sub: "Until you move the session back", run: () => restoreBlock(e, () => refreshSelection()) });
+  if ((local || e.agent !== "antigravity") && !e.cloud && e.departure?.status !== "forked") {
+    m.chevron.push({ id: "delete-old", label: "Delete old copy…", sub: "Permanently remove this old copy from disk", danger: true, run: () => { deleteOldCopy(e); } });
+  }
   return m;
 }
 

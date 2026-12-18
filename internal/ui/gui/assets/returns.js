@@ -1,7 +1,7 @@
 // Candidates come only from the app's verified branch inventory. Never infer a
 // return from copy timestamps or from a fork's parent journey.
 import { refreshSelection } from "./sessions.js";
-import { api, h, dialog, here, sys, state, entries, when, ago, agentBadge, fail, go, manyAccounts, icon, ICONS, toast } from "./core.js";
+import { api, ask, h, dialog, here, sys, state, entries, when, ago, agentBadge, agentInfo, errText, fail, go, manyAccounts, icon, ICONS, toast } from "./core.js";
 import { removeBlock, restoreBlock, removeTreeBlock, restoreTreeBlock, withCLI, loadHookHealth, movedTo, activeAt, protectionOf, protectionLine, driftOf, stillOpen, oldCopiesOf, day } from "./guard.js";
 import { planFor } from "./plan.js";
 import { sessionExitHelp } from "./session-exit.js";
@@ -64,10 +64,12 @@ export function returnCard(a) {
   return h("div", {class:"return-blocked"},
     h("div", {class:"return-blocked-head"}, agentBadge(r.agent,r.agentName), h("strong", {}, "Original conversation still open")),
     h("span", {class:"return-original-name"}, destination?.title || r.title || "Original conversation"),
-    h("span", {class:"muted"}, `${r.local ? sys.Here : r.machine}${manyAccounts(r.agent) && r.profileLabel ? " · " + r.profileLabel : ""}`),
-    h("p", {}, destination?.guard?.mode === "block" && destination.guard.effective
+    h("span", {class:"muted"}, `${r.local ? sys.Here : r.machine}${r.storeLabel ? " · " + r.storeLabel : ""}${manyAccounts(r.agent) && r.profileLabel ? " · " + r.profileLabel : ""}`),
+    h("p", {}, agentInfo(r.agent)?.canStop && destination?.guard?.mode === "block" && destination.guard.effective
       ? "Hopsesh can close this protected conversation’s agent, add your new work, and reopen the same original. Nothing is archived."
-      : "Review the move back to check whether this open original can receive your new work."),
+      : !agentInfo(r.agent)?.canStop
+        ? `Close this conversation in ${r.storeLabel || r.agentName || r.agent} before moving back, or review moving back to see your options.`
+        : "Review the move back to check whether this open original can receive your new work."),
     h("div", {class:"return-card-actions"}, h("button", {class:"btn outline",onclick:a.run}, "Review move back…"),
       h("button", {class:"btn",onclick:a.showOriginal}, "Show original session")));
 }
@@ -174,17 +176,63 @@ const toneOf = (e) => driftOf(e) ? "err" : protectionLine(e).tone === "warn" || 
 // be dismissed: where the session went and where to continue, whether the copies drifted
 // apart, whether this one is still open, and how it is protected. Its tone is its most
 // severe line.
+let deletedFn = null;
+export function onDeletedOldCopy(fn) { deletedFn = fn; }
+
+export async function deleteOldCopy(old) {
+  const where = `${old.agentName || old.agent}${old.storeLabel ? ` (${old.storeLabel})` : ""} on ${machineWord(old.machine)}`;
+  const sub = old.subagents > 0 ? ` and its ${old.subagents} sub-session${old.subagents === 1 ? "" : "s"}` : "";
+  const ok = await ask({
+    title: "Delete old copy?",
+    body: `Permanently delete "${old.title || old.key}"${sub} in ${where}? The active copy and its work stay intact, and future move-backs will create a new session cleanly.`,
+    ok: "Delete old copy",
+    danger: true,
+  });
+  if (!ok) return null;
+  const finish = (res) => {
+    toast("Deleted old copy");
+    deletedFn?.(old, res);
+    return res;
+  };
+  try {
+    return finish(await api("DeleteOldCopy", old.machine, old.key, false));
+  } catch (err) {
+    const msg = errText(err);
+    const m = /(diverged-old-copy|released-old-copy|unverified-active-copy|dependent-fork):\s*([\s\S]+)$/.exec(msg);
+    if (!m) {
+      fail(err);
+      return null;
+    }
+    const forceOk = await ask({
+      title: "Delete old copy anyway?",
+      body: m[2],
+      ok: "Delete anyway",
+      danger: true,
+    });
+    if (!forceOk) return null;
+    try {
+      return finish(await api("DeleteOldCopy", old.machine, old.key, true));
+    } catch (err2) {
+      fail(err2);
+      return null;
+    }
+  }
+}
+
 export function oldCopyBanner(e, viewJourney) {
   const n = e.departure, tone = toneOf(e);
   const checked = Date.parse(n.checkedAt) > 0;
   const work = !checked ? `Checking for work in the active copy; the saved movement receipt doesn't show its current state.`
     : driftOf(e) === "diverged" ? "" : (e.cached ? "Last known: " : "") + ({ prepared: "the active copy has no new work yet.", continued: "work continued in the active copy." }[n.status] || "");
+  const canDelete = (e.machine === here() || e.agent !== "antigravity") && !e.cloud && n?.status !== "forked";
   return h("section", { class: "oldcopy " + tone, role: tone === "err" ? "alert" : "status", "aria-label": "Old copy" },
     h("b", { class: "oc-h" }, icon(ICONS.movedOut, 14), `Old copy · moved to ${movedTo(e)}${day(n.at) ? " on " + day(n.at) : ""}`),
     h("span", {}, `The active copy is ${activeAt(e)}. Continue there so the work stays in one conversation.`),
     driftRow(e), openRow(e), protectionRow(e),
     work || checked ? h("span", { class: "oc-note" }, work ? work[0].toUpperCase() + work.slice(1) : "", checked ? `${work ? " · " : ""}Active copy ${e.cached ? "last checked" : "checked"} ${when(n.checkedAt)}` : "") : null,
-    h("span", { class: "oc-foot" }, h("button", { class: "link", onclick: viewJourney }, "View journey")));
+    h("span", { class: "oc-foot" },
+      h("button", { class: "link", onclick: viewJourney }, "View journey"),
+      canDelete ? h("button", { class: "btn small danger", onclick: () => deleteOldCopy(e) }, "Delete old copy…") : null));
 }
 
 // oldCopiesSection is the active copy's view of the copies its moves left behind: where
@@ -195,8 +243,16 @@ export function oldCopiesSection(e, show) {
   if (!xs.length) return null;
   const title = xs.length === 1 ? "Old copy" : "Old copies";
   return h("section", { class: "sec oldcopies", "aria-label": title }, h("span", { class: "sec-h" }, title),
-    xs.map((x) => h("div", { class: "oc-item " + toneOf(x) },
-      h("span", { class: "oc-where" }, agentBadge(x.agent, x.agentName), `On ${machineWord(x.machine)}${x.agent !== e.agent ? " in " + x.agentName : ""} · last used ${ago(x.lastActive)}`),
-      driftRow(x, true), openRow(x), protectionRow(x),
-      h("span", { class: "oc-foot" }, h("button", { class: "btn small", onclick: () => show(x) }, "Show old copy")))));
+    xs.map((x) => {
+      const where = x.agent !== e.agent
+        ? " in " + x.agentName + (x.storeLabel ? " (" + x.storeLabel + ")" : "")
+        : (x.storeLabel && x.storeLabel !== e.storeLabel ? " in " + x.storeLabel : "");
+      const canDelete = (x.machine === here() || x.agent !== "antigravity") && !x.cloud;
+      return h("div", { class: "oc-item " + toneOf(x) },
+        h("span", { class: "oc-where" }, agentBadge(x.agent, x.agentName), `On ${machineWord(x.machine)}${where} · last used ${ago(x.lastActive)}`),
+        driftRow(x, true), openRow(x), protectionRow(x),
+        h("span", { class: "oc-foot" },
+          h("button", { class: "btn small", onclick: () => show(x) }, "Show old copy"),
+          canDelete ? h("button", { class: "btn small danger", onclick: () => deleteOldCopy(x) }, "Delete old copy…") : null));
+    }));
 }

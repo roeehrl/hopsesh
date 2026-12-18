@@ -105,15 +105,21 @@ func (l Logins) OwnerOf(e Entry) SessionOwner {
 	if last.Person != "" {
 		o.Key = "p:" + last.Person
 	}
-	email, name := l.match(e, last)
+	email, name, person := l.match(e, last)
 	o.Email, o.Profile = email, name
 	if p := e.Profile; p != nil && runOf(last, p.Account) && (last.Person != "" || !shared(p.Account)) {
 		o.Current, o.Profile = true, ""
+		if person == "" && p.Account.Person != "" {
+			person = p.Account.Person
+		}
+	}
+	if last.Person == "" && person != "" {
+		o.Key = "p:" + person
 	}
 	var earlier []string
 	for _, r := range runs[:len(runs)-1] {
 		label := "another account"
-		if em, _ := l.match(e, r); em != "" {
+		if em, _, _ := l.match(e, r); em != "" {
 			label = em
 		}
 		if label != o.Email && !slices.Contains(earlier, label) {
@@ -125,8 +131,8 @@ func (l Logins) OwnerOf(e Entry) SessionOwner {
 	return o
 }
 
-func (l Logins) match(e Entry, r agent.OwnerRun) (email, profile string) {
-	var emails, names []string
+func (l Logins) match(e Entry, r agent.OwnerRun) (email, profile, person string) {
+	var emails, names, persons []string
 	for _, p := range l[string(e.Agent)+"\x00"+r.Key] {
 		if !runOf(r, p.Account) || r.Person == "" && shared(p.Account) {
 			continue
@@ -134,17 +140,23 @@ func (l Logins) match(e Entry, r agent.OwnerRun) (email, profile string) {
 		if p.Account.Email != "" && !slices.Contains(emails, p.Account.Email) {
 			emails = append(emails, p.Account.Email)
 		}
+		if p.Account.Person != "" && !shared(p.Account) && !slices.Contains(persons, p.Account.Person) {
+			persons = append(persons, p.Account.Person)
+		}
 		if e.Profile == nil || p.ID != e.Profile.ID {
 			names = append(names, p.Name)
 		}
 	}
 	if len(emails) != 1 {
-		return "", ""
+		return "", "", ""
 	}
 	if len(names) > 0 {
 		profile = names[0]
 	}
-	return emails[0], profile
+	if len(persons) == 1 {
+		person = persons[0]
+	}
+	return emails[0], profile, person
 }
 
 // OwnerLabel names a session's account for people: its email, "another account" for one

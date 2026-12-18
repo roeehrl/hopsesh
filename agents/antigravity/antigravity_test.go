@@ -582,6 +582,77 @@ func TestLiveAppProcesses(t *testing.T) {
 	}
 }
 
+func TestLiveDeduplicatesInheritedAppOpeners(t *testing.T) {
+	fh, m, in := fixture(t)
+	h := confined(fh, m, in)
+	ctx := context.Background()
+
+	appLock := appDir + "/presence/" + convApp + ".lock"
+	fh.Put(appLock, nil, time.Now())
+	fh.LocksHeld[appLock] = true
+	fh.LockHolders[appLock] = []int{5101, 5102, 5103}
+	fh.PIDs[5101], fh.PIDs[5102], fh.PIDs[5103] = true, true, true
+	fh.PIDNames[5101] = "Antigravity"
+	fh.PIDNames[5102] = "Antigravity Help"
+	fh.PIDNames[5103] = "language_server"
+	fh.PIDCommands = map[int]string{
+		5101: "/Applications/Antigravity.app/Contents/MacOS/Antigravity",
+		5102: "/Applications/Antigravity.app/Contents/Frameworks/Antigravity Helper.app/Contents/MacOS/Antigravity Helper",
+		5103: "/Applications/Antigravity.app/Contents/Resources/bin/language_server --app_data_dir antigravity",
+	}
+
+	got, err := m.Live(ctx, h, in, []agent.SessionID{convApp})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := got[convApp]
+	if g.State != agent.Live || !g.App || len(g.Procs) != 1 || !g.Procs[0].App {
+		t.Fatalf("expected 1 deduplicated app proc, got %+v", g)
+	}
+
+	// Separate locks held across CLI and App stores still aggregate both places.
+	cliLock := cliDir + "/presence/" + convApp + ".lock"
+	fh.Put(cliLock, nil, time.Now())
+	fh.LocksHeld[cliLock] = true
+	fh.LockHolders[cliLock] = []int{6101}
+	fh.PIDs[6101] = true
+	fh.PIDNames[6101] = "agy"
+	fh.PIDCommands[6101] = "/Users/u/.local/bin/agy -r " + convApp
+
+	got, err = m.Live(ctx, h, in, []agent.SessionID{convApp})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g = got[convApp]
+	if g.State != agent.Live || !g.App || len(g.Procs) != 2 {
+		t.Fatalf("expected 2 procs across separate store locks, got %+v", g)
+	}
+}
+
+func TestLiveIgnoresHopseshProcessOnLock(t *testing.T) {
+	fh, m, in := fixture(t)
+	h := confined(fh, m, in)
+	ctx := context.Background()
+
+	cliLock := cliDir + "/presence/" + convMain + ".lock"
+	fh.Put(cliLock, nil, time.Now())
+	fh.LocksHeld[cliLock] = true
+	fh.LockHolders[cliLock] = []int{84016}
+	fh.PIDs[84016] = true
+	fh.PIDNames[84016] = "hopsesh"
+	fh.PIDCommands = map[int]string{
+		84016: "/Applications/hopsesh.app/Contents/MacOS/hopsesh",
+	}
+
+	got, err := m.Live(ctx, h, in, []agent.SessionID{convMain})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g := got[convMain]; g.State != agent.Ended || len(g.Procs) != 0 {
+		t.Fatalf("expected hopsesh-only lock to report Ended, got %+v", g)
+	}
+}
+
 func TestAppProcess(t *testing.T) {
 	for _, c := range []struct {
 		name, command string
