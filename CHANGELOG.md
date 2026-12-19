@@ -6,10 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+## [0.10.0] - 2026-12-18
+
 Google Antigravity joins Claude Code, Codex and OpenCode, as an experimental fourth agent:
 hopsesh lists, moves and continues the conversations of `agy`, Antigravity's command line, and
 lists the desktop app's, between machines and between agents, and protects a moved
-conversation's original with a hook.
+conversation's original with a hook. Full session trees (sub-sessions, subagents, teammates,
+and shared notes) can now move, round-trip, and inspect across agents, alongside default-on
+moved/stale filtering, account folder auto-discovery, and safe old-copy cleanup.
 
 ### Added
 
@@ -88,6 +92,19 @@ conversation's original with a hook.
   session's details (#192).
 - Settings › Agents names each agent's desktop app found on this machine, with its version
   ("Desktop app installed on this Mac: Antigravity 2.40.0") (#192).
+- **Old-copy cleanup in the desktop app (#199).** Permanently remove a moved-out old copy
+  and its native files, databases, and sub-sessions (`Delete old copy…` from the old-copy
+  banner, action menu, or active session's Old copy card) while keeping Codex parent-fork
+  rollouts intact, refusing live/open copies, guarding diverged, unblocked, unverified, or
+  fork-dependent copies behind confirmation, retiring its stale return slot so future
+  move-backs create a clean new session on the same lineage family, and marking the move
+  journal so `Undo` will not delete the remaining active copy.
+- **Default-on moved & stale hiding, resizable Status column, and account auto-discovery (#199).**
+  Display options enable **Hide moved sessions** and **Hide stale sessions** (over 30 days)
+  by default while persisting explicit off/day overrides in config, allow resizing the
+  `Session | Status` boundary across all table rows (up to 800 px), auto-discover
+  hopsesh-managed account folders under `~/.hopsesh/accounts/<agent>/<name>` unless
+  forgotten, and deduplicate `Filter → Account` entries by email and account state.
 - For contributors: a stand-in `agy` (`internal/testkit/fakeagy`) and Antigravity scenarios;
   the scenario matrix, the lineage routes and the context tests run Antigravity through it
   (nightly, mesh and release runs; pull requests leave it out, as they do OpenCode). The
@@ -118,6 +135,13 @@ conversation's original with a hook.
 - A closed OpenCode or Antigravity database on a remote Mac, which macOS's own `sqlite3`
   cannot open read only once its side files are gone, is now read with `python3` when it is
   there (#193).
+- macOS lock checks (`lsof`) no longer mistake read-only file-watcher descriptors (`O_EVTONLY`)
+  for live open Antigravity sessions, inherited Electron helper descriptors on a single lock
+  file are deduplicated, and old-copy and return cards display store labels (`agy CLI` vs
+  `Antigravity app`) and only offer automatic closing for agents that support `CapStop` (#199).
+- Tree-fork parent resolution now uses local `.hopsesh-tree.json` manifests so active copies
+  link to active parents instead of departed originals, scoped sub-session discovery avoids
+  stale single-node caches when sub-sessions exist, and multi-badge compact rows wrap cleanly (#199).
 
 ### Security
 
@@ -1453,6 +1477,7 @@ is refused and set aside (the app offers this), and machines are added again.
 - The terminal UI no longer carries out a plan you pressed `y` on while a changed one was
   still being worked out.
 
+[0.10.0]: https://github.com/roeehrl/hopsesh/releases/tag/v0.10.0
 [0.9.1]: https://github.com/roeehrl/hopsesh/releases/tag/v0.9.1
 [0.9.0]: https://github.com/roeehrl/hopsesh/releases/tag/v0.9.0
 [0.8.0]: https://github.com/roeehrl/hopsesh/releases/tag/v0.8.0
