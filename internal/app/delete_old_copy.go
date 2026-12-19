@@ -68,8 +68,8 @@ func (a *App) DeleteOldCopy(ctx context.Context, inv *Inventory, machine, key st
 	if !ok {
 		return nil, fmt.Errorf("%s is turned off", a.agentName(old.Agent))
 	}
-	if mod.Spec().ID == "antigravity" && !oldMachine.Local && !oldMachine.host.IsSnapshot() {
-		return nil, errors.New("this Antigravity conversation can only be cleaned up on the machine where it lives")
+	if (mod.Spec().ID == "antigravity" || mod.Spec().ID == "grok") && !oldMachine.Local && !oldMachine.host.IsSnapshot() {
+		return nil, fmt.Errorf("this %s conversation can only be cleaned up on the machine where it lives", mod.Spec().Name)
 	}
 	in, installed := oldMachine.InstallProfile(old.Agent, old.Session.Key.Profile)
 	if !installed {

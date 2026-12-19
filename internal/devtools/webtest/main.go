@@ -63,6 +63,7 @@ import (
 	"github.com/roeehrl/hopsesh/internal/testkit"
 	"github.com/roeehrl/hopsesh/internal/testkit/fakeagent"
 	"github.com/roeehrl/hopsesh/internal/testkit/fakecloud"
+	"github.com/roeehrl/hopsesh/internal/testkit/fakegrok"
 	"github.com/roeehrl/hopsesh/internal/testkit/termfake"
 	"github.com/roeehrl/hopsesh/internal/ui/cli"
 	"github.com/roeehrl/hopsesh/internal/ui/gui"
@@ -139,6 +140,8 @@ func main() {
 		os.Exit(fakeagent.OpenCode())
 	case "agy":
 		os.Exit(fakeagent.Agy())
+	case "grok-build":
+		os.Exit(fakeagent.Grok())
 	case "termfake":
 		os.Exit(termfake.Main())
 	}
@@ -429,6 +432,12 @@ func main() {
 				return
 			}
 		}
+		if r.URL.Query().Get("grok") == "app" {
+			if err := fakegrok.WriteMockBundle(filepath.Join(h, "Applications", "Grok Build.app"), fakegrok.Version); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+		}
 		if r.URL.Query().Get("owners") == "1" {
 			// Claude Code is signed in to alice@example.com (org-fixture) now; one demo
 			// session records that it ran under another account, one under alice's.
@@ -625,7 +634,7 @@ func cloudWorld(h string) error {
 	if err != nil {
 		return err
 	}
-	for _, name := range []string{"claude", "codex", "opencode", "agy", "gh", "jules"} {
+	for _, name := range []string{"claude", "codex", "opencode", "agy", "grok-build", "gh", "jules"} {
 		if runtime.GOOS == "windows" {
 			b, err := os.ReadFile(self)
 			if err == nil {

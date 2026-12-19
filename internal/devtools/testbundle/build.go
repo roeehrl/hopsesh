@@ -23,6 +23,7 @@ import (
 	"github.com/roeehrl/hopsesh/internal/devtools/schemalite"
 	"github.com/roeehrl/hopsesh/internal/testkit/fakeagy"
 	"github.com/roeehrl/hopsesh/internal/testkit/fakecloud"
+	"github.com/roeehrl/hopsesh/internal/testkit/fakegrok"
 	"github.com/roeehrl/hopsesh/internal/testkit/fakeopencode"
 )
 
@@ -30,7 +31,7 @@ import (
 var platforms = []string{"darwin-amd64", "darwin-arm64", "linux-amd64", "linux-arm64", "windows-amd64", "windows-arm64"}
 
 // standInNames are the names the program answers to (internal/devtools/fakeagent).
-var standInNames = []string{"claude", "codex", "opencode", "agy", "gh", "jules", "devin", "amp", "fakecloud"}
+var standInNames = []string{"claude", "codex", "opencode", "agy", "grok-build", "gh", "jules", "devin", "amp", "fakecloud"}
 
 var semver = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$`)
 
@@ -110,7 +111,7 @@ func build(root, version, commit, out string) (string, error) {
 	m.StandIns.Program = "fakeagent"
 	m.StandIns.Names = standInNames
 	m.StandIns.Platforms = platforms
-	m.StandIns.Versions = map[string]string{"claude": fakecloud.ClaudeVersionLine, "codex": fakecloud.CodexVersionLine, "opencode": fakecloud.OpenCodeVersionLine, "agy": fakeagy.Version}
+	m.StandIns.Versions = map[string]string{"claude": fakecloud.ClaudeVersionLine, "codex": fakecloud.CodexVersionLine, "opencode": fakecloud.OpenCodeVersionLine, "agy": fakeagy.Version, "grok-build": fakegrok.Version}
 	m.StandIns.Env = map[string]string{
 		"FAKE_AGENT_LOG":                "a file each call is appended to: the program, its arguments, app-server methods",
 		"FAKE_CLOUD_DIR":                "the stand-in clouds' state (sessions as JSON files)",

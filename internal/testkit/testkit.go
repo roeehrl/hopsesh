@@ -16,6 +16,7 @@ import (
 
 	"github.com/roeehrl/hopsesh/agents/claude"
 	"github.com/roeehrl/hopsesh/internal/testkit/fakeagy"
+	"github.com/roeehrl/hopsesh/internal/testkit/fakegrok"
 	"github.com/roeehrl/hopsesh/internal/testkit/fakeopencode"
 )
 
@@ -33,6 +34,8 @@ func Env(h string) map[string]string {
 		"OPENCODE_CONFIG_DIR": "", "OPENCODE_DB": "",
 		// Antigravity's gemini folder: never this machine's real one.
 		"HOPSESH_ANTIGRAVITY_GEMINI_DIR": "",
+		// Grok Build folders: never this machine's real ones.
+		"GROK_HOME": "", "HOPSESH_GROK_HOME": "", "HOPSESH_GROK_CONFIG_DIR": "",
 		"HOPSESH_TAILSCALE":              "off", // never show this machine's real tailnet
 		"HOPSESH_APP_RUNTIMES":           "off", // never run an agent bundled in this machine's real desktop app
 	}
@@ -86,7 +89,8 @@ func Environ(base []string, env map[string]string) []string {
 // own environment from this process's must not pass them on: on a machine that sets them,
 // hopsesh under test would read (and run the agents on) the machine's real sessions.
 var AgentVars = []string{"CLAUDE_CONFIG_DIR", "CODEX_HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME",
-	"XDG_CACHE_HOME", "OPENCODE_CONFIG_DIR", "OPENCODE_DB", "HOPSESH_ANTIGRAVITY_GEMINI_DIR"}
+	"XDG_CACHE_HOME", "OPENCODE_CONFIG_DIR", "OPENCODE_DB", "HOPSESH_ANTIGRAVITY_GEMINI_DIR",
+	"GROK_HOME", "HOPSESH_GROK_HOME", "HOPSESH_GROK_CONFIG_DIR"}
 
 // UnsetAgentEnv unsets AgentVars for a test (restored after it), for a test with a home of
 // its own: the agents then keep their data under that home. Set the variables a test
@@ -113,6 +117,9 @@ func OpenCodeEnv(dir string) map[string]string {
 // the person titled. The desktop app's fakeagy.DemoAppConv is there too, a kind hidden by
 // default.
 var DemoAntigravity = []string{fakeagy.DemoMain, fakeagy.DemoRenamed}
+
+// DemoGrok lists the top-level Grok Build sessions seeded in DemoHome.
+var DemoGrok = []string{fakegrok.DemoMain}
 
 // DemoHome fills h (which should be empty) with a repository at git/demo whose remote is
 // github.com/example/demo, Claude Code 2.1.284 sessions, Codex 0.153.2 threads, OpenCode
@@ -168,7 +175,10 @@ func DemoHome(h string) error {
 	if err := demoOpenCode(filepath.Join(h, ".local", "share", "opencode", "opencode.db"), demo); err != nil {
 		return err
 	}
-	return fakeagy.Demo(filepath.Join(h, ".gemini"), demo)
+	if err := fakeagy.Demo(filepath.Join(h, ".gemini"), demo); err != nil {
+		return err
+	}
+	return fakegrok.Demo(filepath.Join(h, ".grok"), demo)
 }
 
 // DemoOpenCode are the OpenCode sessions of the demo home, from the 2.3.0 sandbox capture:

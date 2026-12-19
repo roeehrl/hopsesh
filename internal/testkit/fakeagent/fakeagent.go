@@ -16,6 +16,7 @@ import (
 
 	"github.com/roeehrl/hopsesh/internal/testkit/fakeagy"
 	"github.com/roeehrl/hopsesh/internal/testkit/fakecloud"
+	"github.com/roeehrl/hopsesh/internal/testkit/fakegrok"
 	"github.com/roeehrl/hopsesh/internal/testkit/fakeopencode"
 )
 
@@ -78,6 +79,13 @@ func OpenCode() int {
 func Agy() int {
 	dir, _ := os.Getwd()
 	return fakeagy.Main(fakeagy.Proc{Args: os.Args[1:], Dir: dir, Stdout: os.Stdout, Stderr: os.Stderr})
+}
+
+// Grok is the stand-in grok-build 3.35.11 CLI (internal/testkit/fakegrok).
+func Grok() int {
+	logCall("grok-build " + strings.Join(os.Args[1:], " "))
+	dir, _ := os.Getwd()
+	return fakegrok.Main(fakegrok.Proc{Args: os.Args[1:], Dir: dir, Stdout: os.Stdout, Stderr: os.Stderr})
 }
 
 // Vendor is the stand-in for a second-wave cloud's CLI (gh, jules, devin, amp), by the

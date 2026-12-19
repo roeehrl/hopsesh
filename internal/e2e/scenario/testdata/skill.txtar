@@ -3,7 +3,7 @@
 # --force, adds approval rules on request (OpenCode's in a file its hopsesh plugin reads,
 # Antigravity's in one its hopsesh hook reads), and comes out again.
 exec hopsesh skill install
-stdout 'current .*\.agents.skills.hopsesh \(Codex, OpenCode, Antigravity\)'
+stdout 'current .*\.agents.skills.hopsesh \(Codex, OpenCode, Antigravity, Grok Build\)'
 stdout 'current .*\.claude.skills.hopsesh \(Claude Code\)'
 exists $HOME/.claude/skills/hopsesh/SKILL.md
 exists $HOME/.agents/skills/hopsesh/SKILL.md
@@ -29,6 +29,8 @@ grep '"bin": "[^"]*hopsesh' $HOME/.config/opencode/.hopsesh/rules.json
 grep '"pull"' $HOME/.config/opencode/.hopsesh/rules.json
 grep '"bin": "[^"]*hopsesh' $HOME/.gemini/hopsesh/antigravity/rules.json
 grep '"pull"' $HOME/.gemini/hopsesh/antigravity/rules.json
+grep '"bin": "[^"]*hopsesh' $HOME/.grok/hopsesh/grok/rules.json
+grep '"pull"' $HOME/.grok/hopsesh/grok/rules.json
 
 exec hopsesh skill remove
 exec hopsesh skill --json
@@ -37,6 +39,7 @@ stdout '"state": "absent"'
 ! exists $HOME/.agents/skills/hopsesh/SKILL.md
 ! exists $HOME/.config/opencode/.hopsesh/rules.json
 ! exists $HOME/.gemini/hopsesh/antigravity/rules.json
+! exists $HOME/.grok/hopsesh/grok/rules.json
 
 -- edited.md --
 ---

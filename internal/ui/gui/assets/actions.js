@@ -106,8 +106,8 @@ export function watchRemote(machine, k, title) {
 
 // resumePlaces are where a session on this machine can resume, with what each means.
 export function resumePlaces(e) {
-  const desktopOnlyStore = e.store === "antigravity";
-  const cliNote = desktopOnlyStore ? "Desktop app sessions cannot resume from CLI; move to agy CLI first" : "";
+  const desktopOnlyStore = e.store === "antigravity" || e.agent === "grok";
+  const cliNote = e.agent === "grok" ? "Grok Build conversations open in the Grok Build desktop app" : desktopOnlyStore ? "Desktop app sessions cannot resume from CLI; move to agy CLI first" : "";
   const out = [{ id: "here", disabled: desktopOnlyStore, why: cliNote, name: "hopsesh Terminal", note: cliNote || "Tab ends when hopsesh quits" },
     { id: "terminal", disabled: desktopOnlyStore, why: cliNote, name: sys.terminal, note: cliNote || "Keeps running after hopsesh quits" }];
   if (agentInfo(e.agent)?.capabilities?.includes("app")) out.push({ id: "app", disabled:e.canApp===false, why:e.appWhy, name: `${agentShort(e.agent, e.agentName)} app`, note: e.appWhy || `Opens this conversation in the ${agentShort(e.agent, e.agentName)} app` });
@@ -119,7 +119,8 @@ export function resumePlaces(e) {
 export function defaultPlace(e) {
   const ids = resumePlaces(e).filter(p=>!p.disabled).map((p) => p.id);
   const p = state.info?.places?.[e.agent];
-  return p && ids.includes(p) ? p : state.info?.where === "terminal" ? "terminal" : "here";
+  const pref = state.info?.where === "terminal" ? "terminal" : "here";
+  return p && ids.includes(p) ? p : ids.includes(pref) ? pref : (ids[0] || pref);
 }
 
 // resumeIn resumes a session in a place; picked from the menu, the place becomes the
@@ -207,7 +208,7 @@ function oldCopyModel(e) {
   m.chevron.push({ id: "continue-old", label: "Continue this old copy anyway…", sub: why ? "" : "Not recommended: the two copies diverge", danger: true, disabled: !!why, why, run: () => { continueOldCopy(e); } });
   if (local && g.mode === "block") m.chevron.push({ id: "remove-block", label: "Remove block…", sub: "Continue here; moving back then needs a comparison", run: () => removeBlock(e, () => refreshSelection()) });
   if (local && g.mode === "released") m.chevron.push({ id: "restore-block", label: "Block again", sub: "Until you move the session back", run: () => restoreBlock(e, () => refreshSelection()) });
-  if ((local || e.agent !== "antigravity") && !e.cloud && e.departure?.status !== "forked") {
+  if ((local || (e.agent !== "antigravity" && e.agent !== "grok")) && !e.cloud && e.departure?.status !== "forked") {
     m.chevron.push({ id: "delete-old", label: "Delete old copy…", sub: "Permanently remove this old copy from disk", danger: true, run: () => { deleteOldCopy(e); } });
   }
   return m;
@@ -272,6 +273,9 @@ function localModel(e) {
       else m.primary = { id: "bring-newest", label: "Bring the newest copy…", short: "Bring…", disabled: true, why: "The newest copy is on a machine that isn't reached now" };
       m.chevron = resumePlaces(e).map((p) => resumeItem(p, true));
       m.chevronLabel = "Resume this older copy";
+    } else if (e.agent === "grok" && !e.canApp) {
+      m.primary = { id: "resume:app", label: `Resume in ${agentShort(e.agent, e.agentName)} app`, short: "Open", disabled: true, why: e.appWhy || "Grok Build desktop app was not found on this machine", run: () => {} };
+      m.caption = e.appWhy || "Grok Build desktop app was not found on this machine.";
     } else if (e.store === "antigravity") {
       const cliStore = (e.stores || []).find((s) => s.id !== e.store);
       if (cliStore) {

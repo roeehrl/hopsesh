@@ -246,15 +246,17 @@ func movementHookFile(ctx context.Context, action string, st *MovementHookStatus
 	if action == "status" || action == "install" && !st.Supported {
 		return nil
 	}
+	subDir := f.Dir != "" || (f.Root != "" && f.Root != in.MainRoot)
 	edit := f.Merge
 	if action == "remove" {
-		if old == nil && f.Dir != "" {
+		if old == nil && subDir {
 			return nil // no file, maybe no folder: nothing to remove
 		}
 		edit = f.Remove
-	} else if f.Dir != "" {
-		// A file in a folder of the root (Antigravity's {gemini}/config), which the agent
-		// makes on its first start: made here for an install before that.
+	} else if subDir {
+		// A file in a subfolder of the root (Antigravity's {gemini}/config) or in a
+		// secondary config root (Grok Build's {cursor}), which the agent makes on demand:
+		// made here for an install before that.
 		if err := os.MkdirAll(filepath.Dir(st.Path), 0o700); err != nil {
 			return err
 		}

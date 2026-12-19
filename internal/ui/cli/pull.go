@@ -619,6 +619,8 @@ func (r *run) renderResult(p *move.Plan, res *move.Result) {
 	r.printf("  Undo with: hopsesh undo %s\n\n", res.Journal)
 	if res.Command != "" {
 		r.printf("Continue it:\n\n  %s\n", res.Command)
+	} else if p.Placement.Key.Agent == "grok" {
+		r.printf("Open it in the Grok Build desktop app.\n")
 	} else if p.Placement.TargetStore == "antigravity" {
 		r.printf("Open it in the Antigravity desktop app.\n")
 	} else if p.Placement.TargetStore != "" {
