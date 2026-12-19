@@ -1309,11 +1309,52 @@ func (a *App) Plan(machine, key, target string, o OptsDTO) (*PlanDTO, error) {
 	return a.planEntry(core, generation, inv, e, target, o)
 }
 
+// CancelPlan cancels any active plan computation in the window.
+func (a *App) CancelPlan() {
+	a.mu.Lock()
+	cancel := a.planCancel
+	a.planCancel = nil
+	a.planCancelSeq++
+	a.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+// CancelApply cancels an active transfer if one is running.
+func (a *App) CancelApply() {
+	a.mu.Lock()
+	cancel := a.applyCancel
+	a.applyCancel = nil
+	a.applyCancelSeq++
+	a.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
 // planEntry plans a session (a row, or a cloud session not listed) and keeps the plan for
 // Apply.
 func (a *App) planEntry(core *app.App, generation uint64, inv *app.Inventory, e app.Entry, target string, o OptsDTO) (*PlanDTO, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
+	a.mu.Lock()
+	if a.planCancel != nil {
+		a.planCancel()
+	}
+	a.planCancelSeq++
+	seq := a.planCancelSeq
+	a.planCancel = cancel
+	a.mu.Unlock()
+	defer func() {
+		cancel()
+		a.mu.Lock()
+		if a.planCancelSeq == seq {
+			a.planCancel = nil
+		}
+		a.mu.Unlock()
+	}()
+	ctx = move.WithProgressDetail(ctx, func(u move.ProgressUpdate) { a.emit(ProgressDetailEvent, u) })
+	a.emit(ProgressDetailEvent, move.ProgressUpdate{Label: "reading session…", Phase: "plan", Percent: 5})
 	inv, e, err := a.selectionInventory(ctx, core, inv, e, generation)
 	if err != nil {
 		return nil, err
@@ -1540,7 +1581,19 @@ func (a *App) Apply() (*DoneDTO, error) {
 	}
 	defer release()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
-	defer cancel()
+	a.mu.Lock()
+	a.applyCancelSeq++
+	seq := a.applyCancelSeq
+	a.applyCancel = cancel
+	a.mu.Unlock()
+	defer func() {
+		cancel()
+		a.mu.Lock()
+		if a.applyCancelSeq == seq {
+			a.applyCancel = nil
+		}
+		a.mu.Unlock()
+	}()
 	ctx = move.WithProgressDetail(ctx, func(u move.ProgressUpdate) { a.emit(ProgressDetailEvent, u) })
 	res, err := core.Apply(ctx, p, in, func(step string) { a.emit(ProgressEvent, step) })
 	if err != nil {

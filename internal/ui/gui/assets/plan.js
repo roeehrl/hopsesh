@@ -10,7 +10,49 @@ import { heldBack, refused, isRefusal } from "./guard.js";
 import { watchRemote } from "./actions.js";
 
 const sheet = $("#sheet");
-let cur = null; // { e, target, sendTo, opts, plan, busy, applying }
+let cur = null; // { e, target, sendTo, opts, plan, busy, applying, cancelled, prog }
+
+sheet.addEventListener("cancel", (ev) => {
+  if (cur?.applying) {
+    ev.preventDefault();
+    return;
+  }
+  if (cur) {
+    ev.preventDefault();
+    cancelPlan();
+  }
+});
+
+function showInitialPlanProgress(c, heading) {
+  c.prog?.stop();
+  const prog = startMoveProgress(heading, { onCancel: cancelPlan, cancelLabel: "Cancel" });
+  c.prog = prog;
+  fill(sheet, h("div", { class: "sheet-in" },
+    h("div", { class: "sheet-body plan-loading-body" },
+      h("div", { class: "plan-loading-box" }, prog.box))));
+  if (!sheet.open) sheet.showModal();
+}
+
+function cancelPlan() {
+  const c = cur;
+  if (!c) { sheet.close(); return; }
+  c.cancelled = true;
+  c.revision = (c.revision || 0) + 1;
+  c.busy = false;
+  c.prog?.stop();
+  c.prog = null;
+  cur = null;
+  api("CancelPlan").catch(() => {});
+  sheet.close();
+}
+
+function cancelApply(btn) {
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "Stopping…";
+  }
+  api("CancelApply").catch(() => {});
+}
 
 function defaults() {
   const d = state.info.defaults;
@@ -25,10 +67,8 @@ function defaults() {
 export async function planFor(e, { target = "", sendTo = "", codeOnly = false, targetProfile = "", targetStore = "", targetSession = "", bounded = false, fork = false, returnCandidate = null, launch = "" }) {
   // Nothing is planned from a copy a move left behind: that would make a third copy.
   if (heldBack(e)) return;
-  cur = { e, target, sendTo, opts: Object.assign(defaults(), { operationId: crypto.randomUUID() }, { codeOnly, targetProfile, targetStore, targetSession, bounded, fork, newReplica: fork || returnCandidate?.status === "missing", conflict: "" }), returnCandidate, plan: null, busy: false, applying: false };
-  fill(sheet, h("div", { class: "sheet-in" }, h("div", { class: "loading", role: "status", style: "min-height:240px" },
-    sendTo ? `Asking hopsesh on ${sendTo} to plan it…` : "Working out the plan…")));
-  if (!sheet.open) sheet.showModal();
+  cur = { e, target, sendTo, opts: Object.assign(defaults(), { operationId: crypto.randomUUID() }, { codeOnly, targetProfile, targetStore, targetSession, bounded, fork, newReplica: fork || returnCandidate?.status === "missing", conflict: "" }), returnCandidate, plan: null, busy: false, applying: false, cancelled: false, prog: null };
+  showInitialPlanProgress(cur, sendTo ? `Asking hopsesh on ${sendTo} to plan it…` : "Working out the plan…");
   const c=cur;
   c.launch = launch || state.info.places?.[target || e.agent] || opensIn();
   try {c.profiles = e.cloud?[]:await api("AccountDestinations", sendTo, target || e.agent);} catch (err) { if (cur === c) problem(errText(err), { label: "Try again", run: () => planFor(e, { target, sendTo, codeOnly, targetProfile, targetSession, bounded, fork, returnCandidate }) }); return; }
@@ -111,9 +151,9 @@ export function bringLive(e) {
     h("div", { class: "sheet-body" }, h("h2", {}, `Bring “${e.title}” from ${e.machine}`),
       h("div", { role: "note", class: "banner warn" }, `It's working on ${e.machine} right now (hopsesh there sees it). Bringing it takes a snapshot; whatever ${e.machine} writes after that stays only on ${e.machine}.`),
       h("div", { class: "choices" },
-        h("button", { class: "btn choice", onclick: wait }, h("b", {}, "Wait until it's idle, then bring it"), h("span", { class: "muted" }, `hopsesh checks ${e.machine} until the turn ends.`)),
-        h("button", { class: "btn choice", onclick: () => { waiting = false; sheet.close(); onMachine(e).catch(fail); } }, h("b", {}, `Join it on ${e.machine} instead`), h("span", { class: "muted" }, "Shows it here when hopsesh runs it there; nothing moves.")),
-        h("button", { class: "btn choice", onclick: () => { waiting = false; planFor(e, { target: "" }); } }, h("b", {}, "Bring the snapshot now"), h("span", { class: "muted" }, `What ${e.machine} writes later stays there.`))),
+        h("button", { class: "btn choice", "data-busy-label": "Wait until it's idle", onclick: wait }, h("b", {}, "Wait until it's idle, then bring it"), h("span", { class: "muted" }, `hopsesh checks ${e.machine} until the turn ends.`)),
+        h("button", { class: "btn choice", "data-busy-label": `Join it on ${e.machine}`, onclick: () => { waiting = false; sheet.close(); onMachine(e).catch(fail); } }, h("b", {}, `Join it on ${e.machine} instead`), h("span", { class: "muted" }, "Shows it here when hopsesh runs it there; nothing moves.")),
+        h("button", { class: "btn choice", "data-busy-label": "Bring the snapshot now", onclick: () => { waiting = false; planFor(e, { target: "" }); } }, h("b", {}, "Bring the snapshot now"), h("span", { class: "muted" }, `What ${e.machine} writes later stays there.`))),
       status),
     h("div", { class: "sheet-foot" }, h("span", { class: "spacer" }), h("button", { class: "btn", onclick: () => { waiting = false; sheet.close(); } }, "Cancel"))));
   if (!sheet.open) sheet.showModal();
@@ -122,29 +162,41 @@ export function bringLive(e) {
 // planPicked opens the sheet for a cloud session that is not a row: id "" leaves the
 // choice to the vendor's own picker, in a new worktree of the checkout chosen here.
 export async function planPicked(cloud, id, checkout, target = "") {
-  cur = { e: null, picked: { cloud, id, checkout }, target, sendTo: "", opts: Object.assign(defaults(), { operationId: crypto.randomUUID() }, { targetDir: checkout }), plan: null, busy: false, applying: false };
-  fill(sheet, h("div", { class: "sheet-in" }, h("div", { class: "loading", role: "status", style: "min-height:240px" }, "Working out the plan…")));
-  if (!sheet.open) sheet.showModal();
+  cur = { e: null, picked: { cloud, id, checkout }, target, sendTo: "", opts: Object.assign(defaults(), { operationId: crypto.randomUUID() }, { targetDir: checkout }), plan: null, busy: false, applying: false, cancelled: false, prog: null };
+  showInitialPlanProgress(cur, "Working out the plan…");
   await replan();
 }
 
 let planning = Promise.resolve();
 async function replan() {
   const c = cur;
-  if (!c) return;
+  if (!c || c.cancelled) return;
+  if (c.busy) api("CancelPlan").catch(() => {});
   const revision = c.revision = (c.revision || 0) + 1;
   c.busy = true;
-  const btn = sheet.querySelector("#go");
-  if (btn) { btn.disabled = true; btn.firstChild.textContent = "Updating the plan…"; }
+  let replanProg = null;
+  if (c.plan) {
+    const btn = sheet.querySelector("#go");
+    if (btn) { btn.disabled = true; btn.firstChild.textContent = "Updating the plan…"; }
+    const foot = sheet.querySelector(".sheet-foot");
+    sheet.querySelector(".replan-progress")?.remove();
+    if (foot) {
+      replanProg = startMoveProgress("Updating the plan…", { onCancel: cancelPlan, cancelLabel: "Cancel" });
+      replanProg.box.classList.add("replan-progress");
+      foot.prepend(replanProg.box);
+    }
+  } else if (!c.prog) {
+    showInitialPlanProgress(c, c.sendTo ? `Asking hopsesh on ${c.sendTo} to plan it…` : "Working out the plan…");
+  }
   try {
     const request = planning.then(() => {
-      if (cur !== c || c.revision !== revision) return null;
+      if (cur !== c || c.cancelled || c.revision !== revision) return null;
       return c.picked ? api("PlanPicked", c.picked.cloud, c.picked.id, c.opts.targetDir || c.picked.checkout, c.target, c.opts)
       : c.sendTo ? api("PushPlan", c.e.key, c.sendTo, c.target, c.opts) : api("Plan", c.e.machine, c.e.key, c.target, c.opts);
     });
     planning = request.catch(() => {});
     const p = await request;
-    if (cur !== c || c.revision !== revision || !p) return;
+    if (cur !== c || c.cancelled || c.revision !== revision || !p) return;
     const newConflict = !!p.conflict && !c.plan?.conflict;
     c.plan = p;
     if (p.graph?.nodes?.length > 1 || p.graph?.sharedNotes?.length > 0 || p.subagents > 0 || p.sourceEntry?.forks > 0) c.hadGraph = true;
@@ -156,14 +208,23 @@ if(p.sourceEntry && c.e) c.e={...c.e,...p.sourceEntry};
       if(c.opts.app!==app || (app && c.opts.go)){c.opts.app=app;if(app)c.opts.go=false;return replan();}
     }
     c.busy = false;
+    c.prog?.stop();
+    c.prog = null;
     const scrollTop=newConflict ? 0 : sheet.querySelector('.sheet-body')?.scrollTop||0;
     render();
     const body=sheet.querySelector('.sheet-body');if(body)body.scrollTop=scrollTop;
   } catch (err) {
-    if (cur !== c || c.revision !== revision) return;
+    if (cur !== c || c.cancelled || c.revision !== revision) return;
     c.busy = false;
+    c.prog?.stop();
+    c.prog = null;
     if (c.e && isRefusal(err)) { sheet.close(); refused(err, c.e); return; }
     if (cur === c) problem(errText(err), { label: "Try again", run: replan });
+  } finally {
+    if (replanProg) {
+      replanProg.stop();
+      replanProg.box.remove();
+    }
   }
 }
 
@@ -220,7 +281,7 @@ function item(kind, title, desc, ...extra) {
 const plain = (s) => cap(s.split(/;\s*/).filter((x) => !/--[a-z]/.test(x)).join("; ").replace(/\s*\([^)]*--[a-z][^)]*\)/g, ""));
 
 function check(label, key, desc, value = cur.opts[key], to = (on) => on, disabled = false) {
-  return h("label", { class: "opt" + (disabled ? " off" : "") }, h("input", { type: "checkbox", checked: value, disabled, "data-opt": key, onchange: (ev) => set(key, to(ev.target.checked)) }),
+  return h("label", { class: "opt" + (disabled ? " off" : "") }, h("input", { type: "checkbox", checked: value, disabled, "data-opt": key, "data-busy-label": label, onchange: (ev) => set(key, to(ev.target.checked)) }),
     h("span", {}, h("b", {}, label), desc ? h("span", { class: "muted" }, desc) : null));
 }
 
@@ -608,15 +669,21 @@ function fmtDuration(sec) {
   return r ? `${m}m ${r}s` : `${m}m`;
 }
 
-function startMoveProgress(heading) {
+function startMoveProgress(heading, { onCancel = null, cancelLabel = "Cancel" } = {}) {
   const startedAt = Date.now();
   let pct = 0, hasPct = false;
   const meta = h("span", { class: "move-progress-meta mono muted" }, "0s elapsed");
   const fillBar = h("div", { class: "move-progress-bar is-indeterminate" });
   const track = h("div", { class: "move-progress", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100", "aria-label": heading }, fillBar);
   const steps = h("span", { class: "mono muted move-progress-step" }, "starting…");
+  const cancelBtn = onCancel ? h("button", { type: "button", class: "btn small", onclick: (ev) => {
+    const b = ev.currentTarget;
+    b.disabled = true;
+    b.textContent = cancelLabel === "Stop" ? "Stopping…" : "Cancelling…";
+    onCancel(b);
+  } }, cancelLabel) : null;
   const box = h("div", { role: "status", class: "move-progress-box" },
-    h("div", { class: "move-progress-head" }, h("b", {}, heading), meta),
+    h("div", { class: "move-progress-head" }, h("b", {}, heading), h("span", { class: "move-progress-actions" }, meta, cancelBtn)),
     track,
     steps);
   const refreshMeta = () => {
@@ -675,7 +742,7 @@ async function apply() {
   c.applying = true;
   sheet.querySelector(".sheet-body").inert = true;
   const heading = c.sendTo ? `Sending to ${c.sendTo}…` : c.plan.continue ? `Continuing in ${c.plan.agent}…` : "Copying, rewriting and checking…";
-  const prog = startMoveProgress(heading);
+  const prog = startMoveProgress(heading, { onCancel: cancelApply, cancelLabel: "Stop" });
   fill(sheet.querySelector(".sheet-foot"), prog.box);
   try {
     const d = await api(c.sendTo ? "PushApply" : "Apply");
@@ -688,7 +755,8 @@ async function apply() {
     if(!d.machine&&!d.noWork&&c.launch&&c.plan.canLaunch!==false&&d.command) await openResult(c.launch==='app'?'':c.launch, d.agent);
   } catch (err) {
     c.applying = false;
-    problem(errText(err), { label: "Back to the plan", run: () => replan() });
+    const msg = errText(err);
+    problem(/context canceled/i.test(msg) ? "Transfer stopped." : msg, { label: "Back to the plan", run: () => replan() });
   } finally {
     prog.stop();
   }

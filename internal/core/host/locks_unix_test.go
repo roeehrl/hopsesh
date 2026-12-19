@@ -111,6 +111,42 @@ func TestParseLsofWritePIDs(t *testing.T) {
 	}
 }
 
+func TestParseLsofOpeners(t *testing.T) {
+	pathByReal := map[string]string{
+		"/private/var/tmp/a.lock": "/var/tmp/a.lock",
+		"/var/tmp/a.lock":         "/var/tmp/a.lock",
+		"/tmp/b.lock":             "/tmp/b.lock",
+		"/tmp/c.lock":             "/tmp/c.lock",
+	}
+	in := strings.Join([]string{
+		"p101",
+		"au",
+		"n/private/var/tmp/a.lock",
+		"au",
+		"n/private/var/tmp/a.lock",
+		"ar",
+		"n/tmp/b.lock",
+		"p202",
+		"aw",
+		"n/tmp/b.lock",
+		"ar",
+		"n/tmp/c.lock",
+		"p303",
+		"aw",
+		"n/tmp/unknown.lock",
+	}, "\n")
+	got := parseLsofOpeners(in, pathByReal)
+	if len(got) != 2 {
+		t.Fatalf("got %v, want 2 held files", got)
+	}
+	if len(got["/var/tmp/a.lock"]) != 1 || got["/var/tmp/a.lock"][0] != 101 {
+		t.Fatalf("a.lock: got %v, want [101]", got["/var/tmp/a.lock"])
+	}
+	if len(got["/tmp/b.lock"]) != 1 || got["/tmp/b.lock"][0] != 202 {
+		t.Fatalf("b.lock: got %v, want [202]", got["/tmp/b.lock"])
+	}
+}
+
 func TestLockOpenersIgnoresReadOnlyWatcherFD(t *testing.T) {
 	dir := t.TempDir()
 	watched := filepath.Join(dir, "watched.lock")

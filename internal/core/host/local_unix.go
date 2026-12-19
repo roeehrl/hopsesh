@@ -116,10 +116,30 @@ func parseLsofWritePIDs(out string) []int {
 }
 
 // lockOpeners finds the processes holding a lock on each file (/proc/locks on Linux) or
-// having it open (lsof elsewhere), without taking any lock. Missing files, and files
-// nobody has open, are left out; a machine without lsof cannot tell (ErrUnsupported).
+// having it open (batched lsof elsewhere), without taking any lock. Missing files, and
+// files nobody has open, are left out; a machine without lsof cannot tell (ErrUnsupported).
 func lockOpeners(ctx context.Context, paths []string) (map[string][]int, error) {
-	out := map[string][]int{}
+	if runtime.GOOS == "linux" {
+		out := map[string][]int{}
+		for _, p := range paths {
+			if _, err := os.Stat(p); err != nil {
+				if errors.Is(err, os.ErrNotExist) {
+					continue
+				}
+				return nil, err
+			}
+			pids, err := lockHolders(ctx, p)
+			if err != nil {
+				return nil, err
+			}
+			if len(pids) > 0 {
+				out[p] = pids
+			}
+		}
+		return out, nil
+	}
+	var existing []string
+	pathByKey := make(map[string]string, len(paths)*2)
 	for _, p := range paths {
 		if _, err := os.Stat(p); err != nil {
 			if errors.Is(err, os.ErrNotExist) {
@@ -127,18 +147,94 @@ func lockOpeners(ctx context.Context, paths []string) (map[string][]int, error) 
 			}
 			return nil, err
 		}
-		pids, err := lockHolders(ctx, p)
+		existing = append(existing, p)
+		pathByKey[p] = p
+		if real, err := filepath.EvalSymlinks(p); err == nil && real != "" {
+			pathByKey[real] = p
+		}
+	}
+	out := map[string][]int{}
+	const chunkSize = 200
+	for start := 0; start < len(existing); start += chunkSize {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		end := start + chunkSize
+		if end > len(existing) {
+			end = len(existing)
+		}
+		args := append([]string{"-F", "pna", "--"}, existing[start:end]...)
+		raw, err := proc.CommandContext(ctx, "lsof", args...).Output()
 		if errors.Is(err, exec.ErrNotFound) {
 			return nil, fmt.Errorf("%w: lsof is not installed", agent.ErrUnsupported)
 		}
-		if err != nil {
+		var ee *exec.ExitError
+		if err != nil && !(errors.As(err, &ee) && ee.ExitCode() == 1) { // 1: nobody has any of them open
 			return nil, err
 		}
-		if len(pids) > 0 {
-			out[p] = pids
+		for orig, pids := range parseLsofOpeners(string(raw), pathByKey) {
+			out[orig] = pids
 		}
 	}
 	return out, nil
+}
+
+// parseLsofOpeners parses `lsof -F pna` output for multiple files, tracking p<pid>,
+// a<mode>, and n<path> per file descriptor and recording unique PIDs only for write or
+// read-write descriptors (mode containing `w` or `u`).
+func parseLsofOpeners(out string, pathByReal map[string]string) map[string][]int {
+	res := map[string][]int{}
+	seen := map[string]map[int]bool{}
+	var (
+		curPID   int
+		curWrite bool
+		haveMode bool
+	)
+	flush := func(rawPath string) {
+		if curPID <= 0 || !haveMode || !curWrite {
+			return
+		}
+		orig, ok := pathByReal[rawPath]
+		if !ok {
+			return
+		}
+		s := seen[orig]
+		if s == nil {
+			s = map[int]bool{}
+			seen[orig] = s
+		}
+		if !s[curPID] {
+			s[curPID] = true
+			res[orig] = append(res[orig], curPID)
+		}
+	}
+	for _, line := range strings.Split(out, "\n") {
+		if len(line) < 2 {
+			continue
+		}
+		switch line[0] {
+		case 'p':
+			pid, err := strconv.Atoi(strings.TrimSpace(line[1:]))
+			if err == nil && pid > 0 {
+				curPID = pid
+			} else {
+				curPID = 0
+			}
+			curWrite = false
+			haveMode = false
+		case 'f':
+			curWrite = false
+			haveMode = false
+		case 'a':
+			haveMode = true
+			curWrite = strings.ContainsAny(line[1:], "wu")
+		case 'n':
+			flush(line[1:])
+			curWrite = false
+			haveMode = false
+		}
+	}
+	return res
 }
 
 // parseProcLocks reads /proc/locks lines ("1: FLOCK ADVISORY WRITE 4242 08:02:131 0 EOF")

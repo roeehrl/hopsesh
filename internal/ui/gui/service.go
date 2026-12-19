@@ -51,6 +51,10 @@ type App struct {
 	selectionReads   int
 	scanCancel       context.CancelFunc
 	scanRevision     atomic.Uint64
+	planCancel       context.CancelFunc
+	planCancelSeq    uint64
+	applyCancel      context.CancelFunc
+	applyCancelSeq   uint64
 	desktopMu        sync.Mutex
 	quick            quickState
 	mu               sync.Mutex

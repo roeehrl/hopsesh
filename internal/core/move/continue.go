@@ -181,6 +181,7 @@ func buildContinue(ctx context.Context, in Input, opt Options) (*Plan, error) {
 		if gd, ok := src.Module.(agent.GraphDiscoverer); ok {
 			if gr, okR := src.Module.(agent.GraphReader); okR {
 				if _, okGW := tgt.Module.(agent.GraphWriter); okGW {
+					emitProgress(ctx, Env{}, ProgressUpdate{Label: "discovering sub-sessions…", Phase: "plan", Percent: 10})
 					gs, err := gd.DiscoverGraph(ctx, srcHost, src.Install, s, agent.GraphOptions{
 						IncludeChildren: opt.IncludeChildren(),
 						IncludeForks:    opt.WithForks,

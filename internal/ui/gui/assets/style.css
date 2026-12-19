@@ -684,8 +684,9 @@ code { font-family: var(--mono); font-size: .92em; padding: 0 3px; border-radius
 .return-card-actions .btn { height:auto; min-height:32px; white-space:normal; text-align:left; }
 
 /* Activity feedback is visible without blocking navigation or claiming progress. */
-.operation-status { position:fixed; right:16px; max-width:min(440px, calc(100vw - 32px)); padding:10px 14px; border:1px solid var(--line); border-radius:10px; background:var(--bg); color:var(--ink); box-shadow:0 3px 16px #0002; z-index:1500; font-size:12px; pointer-events:none; overflow-wrap:anywhere; }
+.operation-status { position:fixed; right:16px; max-width:min(440px, calc(100vw - 32px)); padding:10px 14px; border:1px solid var(--line); border-radius:10px; background:var(--bg); color:var(--ink); box-shadow:0 3px 16px #0002; z-index:1500; font-size:12px; pointer-events:none; overflow-wrap:anywhere; display:flex; align-items:center; gap:8px; }
 .operation-status::before, .loading[role=status]::before, button.is-pending::before { content:""; display:inline-block; width:12px; height:12px; margin-right:8px; border:2px solid currentColor; border-right-color:transparent; border-radius:50%; vertical-align:middle; animation:busy-turn .8s linear infinite; flex-shrink:0; }
+.operation-status::before { margin-right:0; }
 .is-pending { cursor:progress; }
 .load-error { padding:24px; line-height:1.5; }
 @keyframes busy-turn { to { transform:rotate(360deg); } }
@@ -1068,12 +1069,16 @@ body.terminal-right .divider[data-pane="inspector"]{display:none}
 
 /* Move / continuation progress bar with ETA. */
 .move-progress-box { display: flex; flex-direction: column; gap: 6px; flex: 1; min-width: 0; }
-.move-progress-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.move-progress-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.move-progress-actions { display: flex; align-items: center; gap: 10px; }
 .move-progress-meta { font-size: 11.5px; white-space: nowrap; }
 .move-progress-step { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .move-progress { position: relative; height: 6px; width: 100%; border-radius: 999px; background: var(--line2); overflow: hidden; }
 .move-progress-bar { height: 100%; width: 0%; border-radius: 999px; background: var(--accent); transition: width 180ms ease-out; }
 .move-progress-bar.is-indeterminate { width: 32%; animation: move-progress-slide 1.15s ease-in-out infinite; }
+.plan-loading-body { display: flex; align-items: center; justify-content: center; min-height: 220px; }
+.plan-loading-box { width: min(460px, 100%); padding: 18px 20px; border: 1px solid var(--line2); border-radius: 12px; background: var(--bg2, var(--bg)); }
+.replan-progress { flex: 1 1 260px; max-width: 440px; }
 @keyframes move-progress-slide {
   0% { transform: translateX(-110%); }
   100% { transform: translateX(340%); }

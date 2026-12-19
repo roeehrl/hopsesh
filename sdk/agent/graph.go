@@ -8,10 +8,13 @@ import (
 
 // GraphOptions selects which descendant nodes of a session tree to discover or read.
 type GraphOptions struct {
-	IncludeChildren bool     `json:"includeChildren,omitempty"`
-	IncludeForks    bool     `json:"includeForks,omitempty"`
-	MaxDepth        int      `json:"maxDepth,omitempty"` // 0: no fixed depth limit
-	OnlyChildren    []string `json:"onlyChildren,omitempty"`
+	IncludeChildren bool                          `json:"includeChildren,omitempty"`
+	IncludeForks    bool                          `json:"includeForks,omitempty"`
+	MaxDepth        int                           `json:"maxDepth,omitempty"` // 0: no fixed depth limit
+	OnlyChildren    []string                      `json:"onlyChildren,omitempty"`
+	Summary         *GraphSummary                 `json:"-"` // optional pre-discovered graph summary for ReadGraph
+	Skip            map[string]bool               `json:"-"` // optional node IDs to skip reading (never skips root)
+	Progress        func(done, total int, label string) `json:"-"` // optional per-node read progress callback
 }
 
 // DefaultGraphOptions enables child sub-sessions/subagents while keeping user forks opt-in.

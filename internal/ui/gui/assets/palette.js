@@ -131,7 +131,7 @@ function paint() {
   const kids = [];
   items.forEach((it, i) => {
     if (it.group !== group) { group = it.group; kids.push(h("div", { class: "pal-grp", role: "presentation" }, group)); }
-    kids.push(h("button", { class: "pal-item", role: "option", id: "pal-" + i, "aria-selected": i === sel ? "true" : "false", tabindex: "-1",
+    kids.push(h("button", { class: "pal-item", role: "option", id: "pal-" + i, "aria-selected": i === sel ? "true" : "false", tabindex: "-1", "data-busy-label": it.label,
         onmousemove: () => { if (sel !== i) { sel = i; paint(); } }, onclick: () => runAt(i, false) },
       it.session ? agentBadge(it.session.agent, it.session.agentName, it.session.cloud ? cloudTitle(it.session.machine) : "") : icon(ICONS.arrow, 13),
       h("span", { style: "flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" }, it.label, it.sub ? h("span", { class: "muted" }, " · " + it.sub) : null),
