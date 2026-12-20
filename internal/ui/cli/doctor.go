@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"fmt"
 	"os/exec"
 
 	"github.com/spf13/cobra"
@@ -96,6 +97,7 @@ func doctorCmd() *cobra.Command {
 					default:
 						add(where+": "+name, true, "not installed")
 					}
+					strayChecks(add, where+": "+name+" lineage", a.Strays)
 				}
 			}
 			// Account commands hopsesh added here (a restore can leave ~/.local/bin behind).
@@ -196,6 +198,27 @@ func doctorCmd() *cobra.Command {
 	cmd.Flags().Bool("json", false, "output JSON")
 	cmd.Flags().Bool("all-machines", false, "check every allowed machine: hopsesh, its protection hooks and the skill there")
 	return cmd
+}
+
+// strayChecks reports hopsesh files an agent left behind when it moved a transcript itself
+// (Claude Code does when a session changes working folder): the ones the scan moved after
+// their transcript, and the ones it left where they are, which a session's lineage misses.
+func strayChecks(add func(string, bool, string), name string, strays []app.StrayLineage) {
+	moved := map[string]int{}
+	var journals []string
+	for _, s := range strays {
+		if s.Moved == "" {
+			add(name, false, s.Path+" is beside no transcript: "+s.Problem)
+			continue
+		}
+		if moved[s.Journal] == 0 {
+			journals = append(journals, s.Journal)
+		}
+		moved[s.Journal]++
+	}
+	for _, j := range journals {
+		add(name, true, fmt.Sprintf("moved %d file(s) after transcripts the agent moved to another folder (hopsesh undo %s)", moved[j], j))
+	}
 }
 
 // configHost is a machine named only on the command line.

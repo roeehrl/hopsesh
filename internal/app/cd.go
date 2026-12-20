@@ -233,11 +233,13 @@ func (a *App) ChangeDir(ctx context.Context, c *DirChange) (string, error) {
 		err = j.ChangedDir(host.LocalFS(), m.Name, e.Session.Key, c.Plan.Main, c.Plan.From, c.Plan.To)
 	}
 	if err == nil && c.Plan.Main != e.Session.Path {
-		// The lineage file beside the transcript goes with it: the same session, the same
-		// replica.
-		side := lineage.PathFor(e.Session.Path)
-		if _, serr := host.LocalFS().Stat(side); serr == nil {
-			err = jh.FS().Rename(side, lineage.PathFor(c.Plan.Main))
+		// The lineage and tree files beside the transcript go with it: the same session,
+		// the same replica.
+		for _, at := range []func(string) string{lineage.PathFor, lineage.TreePathFor} {
+			side := at(e.Session.Path)
+			if _, serr := host.LocalFS().Stat(side); serr == nil && err == nil {
+				err = jh.FS().Rename(side, at(c.Plan.Main))
+			}
 		}
 	}
 	if err == nil {

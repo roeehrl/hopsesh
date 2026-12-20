@@ -137,6 +137,9 @@ func (m *Module) List(ctx context.Context, h agent.Host, in agent.Install) (agen
 		unreadable []agent.SessionError // project folders that could not be read
 		wg         sync.WaitGroup
 		sem        = make(chan struct{}, workers)
+		folders    = map[string][]string{} // transcript file name -> the project folders that have it
+		sides      []string                // hopsesh files whose transcript is not beside them
+		hasSide    = map[string]bool{}     // every hopsesh file's path
 	)
 	for _, d := range dirs {
 		if !d.IsDir() {
@@ -161,15 +164,35 @@ func (m *Module) List(ctx context.Context, h agent.Host, in agent.Install) (agen
 				}
 			}
 			var local []job
+			names := map[string]bool{}
+			for _, e := range entries {
+				names[e.Name()] = true
+			}
+			var mains, lost, own []string
 			for _, e := range entries {
 				n := e.Name()
+				if t, ok := sideOf(n); ok && !e.IsDir() {
+					own = append(own, pa.Join(dir, n))
+					if !names[t] {
+						lost = append(lost, pa.Join(dir, n))
+					}
+					continue
+				}
 				if e.IsDir() || !strings.HasSuffix(n, ".jsonl") || strings.Contains(n, ".orphaned-") {
 					continue
 				}
+				mains = append(mains, n)
 				local = append(local, job{file: pa.Join(dir, n), info: e, sidecar: subdirs[strings.TrimSuffix(n, ".jsonl")]})
 			}
 			mu.Lock()
 			jobs = append(jobs, local...)
+			for _, n := range mains {
+				folders[n] = append(folders[n], dir)
+			}
+			sides = append(sides, lost...)
+			for _, p := range own {
+				hasSide[p] = true
+			}
 			mu.Unlock()
 		}()
 	}
@@ -206,7 +229,7 @@ func (m *Module) List(ctx context.Context, h agent.Host, in agent.Install) (agen
 	close(next)
 	wg.Wait()
 
-	out := agent.Listing{Errors: unreadable}
+	out := agent.Listing{Errors: unreadable, Strays: strays(pa, sides, folders, hasSide)}
 	for i, s := range infos {
 		if errs[i] != nil {
 			out.Errors = append(out.Errors, agent.SessionError{Path: jobs[i].file, Err: errs[i]})
@@ -256,6 +279,46 @@ func (m *Module) List(ctx context.Context, h agent.Host, in agent.Install) (agen
 		out.Sessions[i].Key.Profile = in.ProfileID()
 	}
 	return out, nil
+}
+
+// hopsesh's own files beside a transcript: its lineage and, for a root session, its tree.
+var sideSuffixes = []string{".hopsesh.json", ".hopsesh-tree.json"}
+
+// sideOf is the transcript a hopsesh file belongs beside ("<id>.jsonl"), if it is one.
+func sideOf(name string) (string, bool) {
+	for _, suf := range sideSuffixes {
+		if t, ok := strings.CutSuffix(name, suf); ok && strings.HasSuffix(t, ".jsonl") && t != ".jsonl" {
+			return t, true
+		}
+	}
+	return "", false
+}
+
+// strays places each hopsesh file whose transcript is gone from its project folder. When a
+// session changes its working folder, Claude Code moves the transcript (and its side
+// folder) to the new folder's project and leaves hopsesh's files behind; the file belongs
+// beside the one transcript of that name elsewhere. Two such transcripts, none, or one that
+// has its own file already, and where it belongs is not clear: Want stays empty.
+func strays(pa agent.Path, sides []string, folders map[string][]string, hasSide map[string]bool) []agent.StrayFile {
+	sort.Strings(sides)
+	var out []agent.StrayFile
+	for _, p := range sides {
+		name := pa.Base(p)
+		t, _ := sideOf(name)
+		st := agent.StrayFile{Session: agent.SessionID(strings.TrimSuffix(t, ".jsonl")), Path: p}
+		switch dirs := folders[t]; {
+		case len(dirs) == 0:
+			st.Why = "its transcript is in no project folder"
+		case len(dirs) > 1:
+			st.Why = fmt.Sprintf("its transcript is in %d project folders", len(dirs))
+		case hasSide[pa.Join(dirs[0], name)]:
+			st.Why = "the transcript in " + dirs[0] + " has its own"
+		default:
+			st.Want = pa.Join(dirs[0], name)
+		}
+		out = append(out, st)
+	}
+	return out
 }
 
 func (s *info) summary() agent.Summary {

@@ -185,6 +185,9 @@ const (
 	// KindCleanupCopies: superseded copies of a session archived (or deleted) once the user
 	// continues another copy (hopsesh cleanup).
 	KindCleanupCopies = "cleanup-copies"
+	// KindRelocate: hopsesh's lineage files moved after a transcript its agent moved
+	// (Claude Code does when a session changes working folder).
+	KindRelocate = "relocate-lineage"
 )
 
 // New starts a journal of one operation.

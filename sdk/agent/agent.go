@@ -376,6 +376,21 @@ type Module interface {
 type Listing struct {
 	Sessions []Summary
 	Errors   []SessionError
+	// Strays are hopsesh's own files (lineage, tree) the module found beside a transcript
+	// that is no longer there, because the agent moved the session's transcript itself.
+	Strays []StrayFile
+}
+
+// StrayFile is a hopsesh file left beside a transcript path the agent no longer uses:
+// Claude Code moves a session's transcript to another project folder when the session
+// changes its working folder, and hopsesh's files beside it stay behind.
+type StrayFile struct {
+	Session SessionID
+	Path    string // where the file is now
+	// Want is where it belongs: the same name beside the session's transcript now. Empty
+	// when that is not clear, with Why saying what is in the way.
+	Want string
+	Why  string
 }
 
 // SessionError is one session that could not be read.
