@@ -91,7 +91,8 @@ As `agy` it plays Antigravity's CLI 1.5.30 on the gemini folder (`--gemini_dir`,
 `--resume`; `-p` and `--output-format` are accepted) checks that agy's own store holds the
 conversation and that it reads in the format hopsesh reads, prints one line and runs no
 turn, or exits 1 with `conversation "<id>" not found`; `conversations list` prints agy's
-table (`--limit`, `--sort size|age`), titles from the store's summaries cache. With
+table as agy 1.6.1 does (`--limit`; `--sort size|age`, age oldest first; a bad flag exits 1
+with agy's `Error:` line), titles from the store's summaries cache. With
 `$FAKE_AGY_HOLD` set to a file, `-r` holds the conversation's presence lock, as agy does while
 it has a conversation open, writes that file, and keeps the lock until the file is removed.
 Anything else exits 2, saying the stand-in does not implement it. `agents/antigravity` has no

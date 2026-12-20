@@ -12,7 +12,11 @@
 //     presence/<id>.lock), writes that file once the lock is held, and keeps it until the
 //     file is removed;
 //   - conversations list [--limit N] [--sort size|age] prints agy's table of its saved
-//     conversations.
+//     conversations, as agy 1.6.1 does (CI compares the stand-in with the latest agy):
+//     largest first (then newest), or with --sort age oldest first, and a "Showing N of M"
+//     line when --limit cuts the table short. A bad --sort or --limit exits 1 with agy's
+//     "Error: ..." line on stderr (after the sub-command's usage when the flag does not
+//     parse).
 //
 // The gemini folder is --gemini_dir (or --gemini-dir), else ~/.gemini. Everything else
 // exits 2 with a message saying the stand-in does not implement it. Every call is
@@ -77,6 +81,28 @@ type errUsage string
 
 func (e errUsage) Error() string { return string(e) }
 
+// errAgy is a command line agy itself refuses: it prints "Error: <message>" on stderr,
+// after the sub-command's usage when a flag does not parse, and exits 1 (agy 1.6.1).
+type errAgy struct {
+	msg   string
+	usage bool
+}
+
+func (e errAgy) Error() string { return e.msg }
+
+// listUsage is what agy prints for `conversations list` when one of its flags does not
+// parse (agy 1.6.1).
+const listUsage = `Usage: agy conversations list [flags]
+
+List saved conversations and disk usage
+
+Flags:
+  -h       Show help
+  --help   Show help
+  --limit  Maximum conversations to show (0 for all) (default 20)
+  --sort   Sort order: size or age (default size)
+`
+
 func notImplemented(what string) error {
 	return errUsage("stand-in agy does not implement " + what + " (it plays agy " + Version + " for hopsesh's tests: --version, -r <id>, conversations list)")
 }
@@ -101,6 +127,9 @@ func parse(in []string) (args, error) {
 				return val, nil
 			}
 			if i+1 >= len(in) {
+				if name == "limit" || name == "sort" {
+					return "", errAgy{"flag needs an argument: -" + name, true}
+				}
 				return "", errUsage("flag needs an argument: -" + name)
 			}
 			i++
@@ -127,13 +156,17 @@ func parse(in []string) (args, error) {
 		case "limit":
 			var v string
 			if v, err = value(); err == nil {
-				if a.limit, err = strconv.Atoi(v); err != nil || a.limit < 0 {
-					err = errUsage("invalid value " + strconv.Quote(v) + " for flag -limit")
+				var perr error
+				switch a.limit, perr = strconv.Atoi(v); {
+				case perr != nil:
+					err = errAgy{"invalid value " + strconv.Quote(v) + " for flag -limit: strconv.ParseInt: parsing " + strconv.Quote(v) + ": invalid syntax", true}
+				case a.limit < 0:
+					err = errAgy{"--limit must be non-negative", false}
 				}
 			}
 		case "sort":
 			if a.sort, err = value(); err == nil && a.sort != "size" && a.sort != "age" {
-				err = errUsage(fmt.Sprintf("invalid --sort %q (want size or age)", a.sort))
+				err = errAgy{fmt.Sprintf("invalid --sort %q (want size or age)", a.sort), false}
 			}
 		default:
 			err = notImplemented("the flag " + arg)
@@ -164,6 +197,13 @@ func (p Proc) geminiDir(a args) string {
 func Main(p Proc) int {
 	p.log("agy " + strings.Join(p.Args, " "))
 	a, err := parse(p.Args)
+	if e, ok := err.(errAgy); ok {
+		if e.usage {
+			fmt.Fprint(p.Stderr, listUsage)
+		}
+		fmt.Fprintln(p.Stderr, "Error: "+e.msg)
+		return 1
+	}
 	if err != nil {
 		fmt.Fprintln(p.Stderr, err)
 		return 2
