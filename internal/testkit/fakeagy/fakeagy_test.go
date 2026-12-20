@@ -122,16 +122,25 @@ func TestList(t *testing.T) {
 		t.Fatalf("%q", r.stdout)
 	}
 	// agy's own store only (not the app's); the subagent's too; the cache's title, else none.
-	for _, want := range []string{DemoMain + ` .* idle +Speed up the search index$`, DemoChild + ` .* idle +Time the search handler\.$`, DemoRenamed + ` .* - +\(untitled\)$`} {
+	for _, want := range []string{DemoMain + ` .* idle +Speed up the search index$`, DemoChild + ` .* idle +Time the search handler\.$`, DemoRenamed + ` .* idle +\(untitled\)$`} {
 		if !regexp.MustCompile(`(?m)^` + want).MatchString(r.stdout) {
 			t.Errorf("no line %q in\n%s", want, r.stdout)
 		}
 	}
+	// By age, oldest first (agy 1.6.1: the subagent, whose last step is the earliest), and a note when --limit cuts the table short.
 	if r := run(t, home, "conversations", "list", "--sort", "age", "--limit", "1"); r.code != 0 || !strings.Contains(r.stdout, "Saved conversations: 3") ||
-		!strings.Contains(r.stdout, DemoRenamed) || strings.Contains(r.stdout, DemoMain) {
+		!strings.Contains(r.stdout, DemoChild) || strings.Contains(r.stdout, DemoRenamed) ||
+		!strings.HasSuffix(r.stdout, "\nShowing 1 of 3 conversations (use --limit 0 to show all).\n") {
 		t.Fatalf("%+v", r)
 	}
-	if r := run(t, home, "conversations", "list", "--sort", "name"); r.code != 2 || !strings.Contains(r.stderr, `invalid --sort "name" (want size or age)`) {
+	if r := run(t, home, "conversations", "list", "--sort", "name"); r.code != 1 || r.stderr != `Error: invalid --sort "name" (want size or age)`+"\n" {
+		t.Fatalf("%+v", r)
+	}
+	if r := run(t, home, "conversations", "list", "--limit", "-1"); r.code != 1 || r.stderr != "Error: --limit must be non-negative\n" {
+		t.Fatalf("%+v", r)
+	}
+	if r := run(t, home, "conversations", "list", "--limit", "x"); r.code != 1 || !strings.HasPrefix(r.stderr, "Usage: agy conversations list [flags]\n") ||
+		!strings.HasSuffix(r.stderr, `Error: invalid value "x" for flag -limit: strconv.ParseInt: parsing "x": invalid syntax`+"\n") {
 		t.Fatalf("%+v", r)
 	}
 }

@@ -93,7 +93,8 @@ type listed struct {
 
 // list prints agy's own store's conversations: every database in its conversations
 // folder (subagents' too), with its size (the database and its -wal), its time, and its
-// title and status from the summaries cache ("(untitled)" without one).
+// title and status from the summaries cache ("(untitled)" and "idle" without one, as agy
+// 1.6.1 shows a conversation the cache does not have).
 func (p Proc) list(a args) int {
 	if len(a.positional) != 2 {
 		fmt.Fprintln(p.Stderr, notImplemented("agy "+strings.Join(a.positional, " ")))
@@ -113,7 +114,7 @@ func (p Proc) list(a args) int {
 		if err != nil {
 			continue
 		}
-		c := listed{id: sid, size: fi.Size(), modified: fi.ModTime(), title: "(untitled)", status: "-"}
+		c := listed{id: sid, size: fi.Size(), modified: fi.ModTime(), title: "(untitled)", status: "idle"}
 		if w, err := os.Stat(filepath.Join(store, "conversations", sid+".db-wal")); err == nil {
 			c.size += w.Size()
 			if w.ModTime().After(c.modified) {
@@ -135,17 +136,26 @@ func (p Proc) list(a args) int {
 		fmt.Fprintln(p.Stdout, "No saved conversations found.")
 		return 0
 	}
+	// As agy 1.6.1 sorts: by size, largest first, then newest first; by age, oldest first;
+	// then by id.
 	sort.Slice(convs, func(i, j int) bool {
+		ci, cj := convs[i], convs[j]
 		if a.sort == "age" {
-			if !convs[i].modified.Equal(convs[j].modified) {
-				return convs[i].modified.After(convs[j].modified)
+			if !ci.modified.Equal(cj.modified) {
+				return ci.modified.Before(cj.modified)
 			}
-		} else if convs[i].size != convs[j].size {
-			return convs[i].size > convs[j].size
+		} else {
+			if ci.size != cj.size {
+				return ci.size > cj.size
+			}
+			if !ci.modified.Equal(cj.modified) {
+				return ci.modified.After(cj.modified)
+			}
 		}
-		return convs[i].id < convs[j].id
+		return ci.id < cj.id
 	})
 	fmt.Fprintf(p.Stdout, "Saved conversations: %d (total %s)\n\n", len(convs), humanSize(total))
+	all := len(convs)
 	if a.limit > 0 && len(convs) > a.limit {
 		convs = convs[:a.limit]
 	}
@@ -155,6 +165,9 @@ func (p Proc) list(a args) int {
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", c.id, humanSize(c.size), c.modified.Local().Format("2006-01-02 15:04"), c.status, c.title)
 	}
 	tw.Flush()
+	if len(convs) < all {
+		fmt.Fprintf(p.Stdout, "\nShowing %d of %d conversations (use --limit 0 to show all).\n", len(convs), all)
+	}
 	return 0
 }
 
