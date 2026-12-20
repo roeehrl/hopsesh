@@ -173,6 +173,7 @@ func buildContinue(ctx context.Context, in Input, opt Options) (*Plan, error) {
 		// The original is not written, so whether it is open no longer matters.
 		p.Blockers = slices.DeleteFunc(p.Blockers, func(b string) bool { return b == "the destination copy is open; quit it first" })
 		p.Warnings = slices.DeleteFunc(p.Warnings, func(w string) bool { return w == openBlockedNote(spec.Name) })
+		p.dropHereCopyRestart()
 	}
 	if cp.AppendTo != nil && capacity.Existing > capacity.EffectiveWindow()*7/10 {
 		p.Warnings = append(p.Warnings, "The original is near its context limit. It may need the agent's own compaction before answering; complete conversation history remains preserved.")
@@ -442,8 +443,15 @@ func relateContinue(ctx context.Context, p *Plan, in Input, seg *ir.Segment, opt
 			if c.Live.State == agent.Live {
 				if opt.OpenBlockedOriginal != "" && opt.OpenBlockedOriginal == c.Summary.Key.String() {
 					p.Warnings = append(p.Warnings, openBlockedNote(in.Target.Module.Spec().Name))
+				} else if app, appPIDs, companions, held := targetAppHold(ctx, in, c.Live); held && opt.RestartApp {
+					working := c.Live.Status == "working" || c.Live.Status == "busy"
+					p.addAppRestart(in.Target, app, hereCopy, appPIDs, companions, working)
+					appendUniqueWarning(p, restartAppNote(hereCopy, app.Name, working))
 				} else {
 					p.Blockers = append(p.Blockers, "the destination copy is open; quit it first")
+					if held {
+						appendUniqueWarning(p, restartAppHint(hereCopy, app.Name))
+					}
 				}
 			}
 			seg.Nodes = missingNodes(seg.Nodes, target)

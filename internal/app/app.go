@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/roeehrl/hopsesh/internal/config"
+	"github.com/roeehrl/hopsesh/internal/core/appctl"
 	"github.com/roeehrl/hopsesh/internal/core/audit"
 	"github.com/roeehrl/hopsesh/internal/core/catalog"
 	"github.com/roeehrl/hopsesh/internal/core/move"
@@ -57,6 +58,10 @@ type App struct {
 	// Login is set in hopsesh serve, which runs in the user's login session (nil
 	// elsewhere).
 	Login *Login
+	// AppControl quits and opens desktop apps for --restart-app (nil: this machine's,
+	// appctl.System), and AppQuitTimeout bounds the wait for them to go (0: appctl's).
+	AppControl     appctl.Controller
+	AppQuitTimeout time.Duration
 }
 
 // New returns an App for the modules and configuration.

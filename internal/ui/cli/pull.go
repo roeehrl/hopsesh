@@ -42,7 +42,8 @@ func addPullFlags(cmd *cobra.Command) {
 	f.Bool("rc", false, "turn the agent's remote control on, where it has one")
 	f.Bool("notify", false, "protect the original until you move back: blocked or warned as set by hopsesh's original setting (default on unless set to off; --notify=false leaves it alone)")
 	f.Bool("redact", false, "redact likely secrets in the copy")
-	f.Bool("stop-local", false, "if this session is open on this machine, quit it first")
+	f.Bool("stop-local", false, "if this session, or one of its sub-sessions, is open on this machine (in a terminal hopsesh can stop), quit it first")
+	f.Bool("restart-app", false, "if an agent's desktop app here has the session or a sub-session open (Antigravity, on a Mac), quit the app, transfer, and open it again (also when the transfer fails)")
 	f.Bool("no-sync", false, "do not fetch or fast-forward the checkout here to the session's commit")
 	f.Bool("push", false, "first push the session branch's unpushed commits on the other machine")
 	f.Bool("replace", false, "when the copy here changed too, replace it anyway (hopsesh undo brings it back)")
@@ -96,6 +97,9 @@ func (r *run) pullOptions(cmd *cobra.Command) (move.Options, error) {
 	}
 	o.Redact, _ = f.GetBool("redact")
 	o.StopLocal, _ = f.GetBool("stop-local")
+	if f.Lookup("restart-app") != nil {
+		o.RestartApp, _ = f.GetBool("restart-app")
+	}
 	o.App, _ = f.GetBool("app")
 	o.Native, _ = f.GetBool("native")
 	o.Bounded, _ = f.GetBool("bounded")
@@ -187,6 +191,12 @@ and back gets only the new work added to its original, which stays byte for byte
 The copy left behind keeps its title; hopsesh ls shows where it went. The checkout here is
 fetched and, when clean, fast-forwarded to the session's commit (--no-sync to skip). Nothing changes until
 you confirm (or pass --yes).
+
+An open session or sub-session on this machine stops the transfer, except a sub-session a
+desktop app only has loaded and idle, which moves as it is now. --stop-local quits one hopsesh
+can stop (in a terminal tab). --restart-app quits the agent's desktop app when it has one open
+(Antigravity on a Mac; also an agy remote-control serve that holds it), waits for it to go,
+transfers, and opens the app again, also when the transfer fails.
 
 From a cloud (<cloud>:<id>, or the session's link; hopsesh clouds lists them): hopsesh
 brings the cloud's code into a new worktree of the repository (your checkout stays as it

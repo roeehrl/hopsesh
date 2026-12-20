@@ -411,6 +411,9 @@ func (a *App) Apply(ctx context.Context, p *move.Plan, in move.Input, progress f
 		// rather than checking the destination against the pre-close cursor again.
 		*p = *fresh
 	}
+	if len(p.AppRestarts) > 0 && len(p.Blockers) == 0 {
+		return a.applyRestartingApps(ctx, p, in, progress)
+	}
 	return move.Apply(ctx, p, in, move.Env{StateDir: a.StateDir, Audit: a.Audit, Progress: progress, Step: a.Steps})
 }
 

@@ -1524,7 +1524,8 @@ func planNativeGraph(ctx context.Context, p *Plan, in Input, opt Options, srcHos
 				np.ParentTargetID = targetIDFromFiles(p.Files, gn.ParentID, p.Placement.Key.Session)
 			}
 			if gn.Live.State == agent.Live && !opt.Fork {
-				if opt.SkipLive {
+				switch liveChildGate(ctx, p, in, opt, srcHost, gn) {
+				case childSkip:
 					if agent.InstallsViaVendor(src.Module) {
 						appendUniqueWarning(p, fmt.Sprintf("bundled live sub-session %q (%s) moves as a snapshot with the root conversation under --skip-live", nonEmpty(gn.Title, string(gn.Key.Session)), gn.Key.Session))
 					} else {
@@ -1533,7 +1534,7 @@ func planNativeGraph(ctx context.Context, p *Plan, in Input, opt Options, srcHos
 						np.Action = graphActionSkip
 						appendUniqueWarning(p, fmt.Sprintf("skipping live sub-session %q (%s) per --skip-live", nonEmpty(gn.Title, string(gn.Key.Session)), gn.Key.Session))
 					}
-				} else {
+				case childBlocks:
 					p.Blockers = append(p.Blockers, fmt.Sprintf("sub-session %q (%s) is open on %s; close it or pass --skip-live", nonEmpty(gn.Title, string(gn.Key.Session)), gn.Key.Session, src.Machine.Name))
 				}
 			}

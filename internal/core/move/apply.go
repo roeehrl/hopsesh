@@ -128,6 +128,13 @@ func applyPlan(ctx context.Context, p *Plan, in Input, env Env) (*Result, error)
 	case KindHandoff:
 		return applyHandoff(ctx, p, env)
 	}
+	if len(p.AppRestarts) > 0 {
+		// The app layer quits the apps, plans again and applies that plan.
+		return nil, fmt.Errorf("%w: quit %s first, or apply with --restart-app", ErrBlocked, appNames(p.AppRestarts))
+	}
+	if err := stopSources(ctx, p, in, env.Progress); err != nil {
+		return nil, err
+	}
 	if p.manifest != nil {
 		for _, side := range []Side{in.Source, in.Target} {
 			if err := side.Machine.CommitIdentity(ctx); err != nil {

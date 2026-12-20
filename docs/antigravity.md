@@ -86,6 +86,23 @@ hopsesh pull antigravity/8d0c41f2 --in codex          # continue an Antigravity 
   `/proc/locks` on Linux) and never takes the lock itself. Where it cannot tell, the
   conversation's state is unknown, and hopsesh does not write it. Antigravity's own cache
   says whether an open conversation is working or idle.
+- **Open in the desktop app.** The app keeps every conversation you have looked at open
+  (its language server holds the presence lock), so "open" there often means only loaded. A
+  transfer reads a conversation in one read transaction and never writes the copy it takes
+  from: whatever the app writes to it later (its next save, a new turn) stays with the copy
+  left behind, which hopsesh's hook guards. So a sub-session or fork the app has loaded and
+  idle moves as it is now, with a warning. One that is working, whose state can't be told, or
+  that `agy` (a terminal, or `agy remote-control serve`) also has open still stops the
+  transfer. Writing *to* a conversation the app has open is never done: a copy here that the
+  app has open is not replaced.
+- **`--restart-app`** (on a Mac): when the app, or `agy remote-control serve`, has the
+  conversation or one of its sub-sessions open, hopsesh quits the app as you would
+  (`quit app "Antigravity"`), stops a `remote-control serve` that holds it, waits up to 30
+  seconds for them to go (else stops with nothing transferred), reads again what is open,
+  transfers, and opens the app again (`open -a Antigravity`), also when the transfer fails.
+  The Remote Control server is not started again by hopsesh (launchd does, when it is set to).
+  A conversation an `agy` in a terminal has open is not freed this way: quit it, or pass
+  `--stop-local` for one in a hopsesh tab.
 - **Rename** writes the title into the conversation's annotation, where Antigravity keeps a
   title you gave it, and only while no program has the conversation open. hopsesh shows the
   new title at once; `agy` shows it only for a conversation it has not listed yet (such as one
@@ -157,7 +174,9 @@ level:
   children. Pass `--root-only` to transfer only the root, `--skip-live` to skip open
   children, or `--children` to choose a subset. Finished subagents whose working directory
   no longer exists (a worktree removed after they finished) are skipped with a warning in the
-  plan; `--include-missing-cwd` brings them too, working in the root session's folder.
+  plan; `--include-missing-cwd` brings them too, working in the root session's folder. A
+  sub-session or fork that the desktop app only has loaded, idle, does not stop the transfer:
+  it moves as it is now (see below).
 
 ## Protecting the copy left behind
 

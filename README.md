@@ -790,7 +790,11 @@ Codex that works only between turns, because Codex has no graceful way to stop m
 it's working, hopsesh asks you to let it finish. An OpenCode session is not moved while a
 turn runs (`--stop-local` interrupts it through OpenCode), nor while a turn cut off when
 OpenCode's background service stopped waits to resume. hopsesh can't stop `agy`, so an
-Antigravity conversation open here is not replaced until you quit it (or close the app).
+Antigravity conversation open here is not replaced until you quit it (or close the app);
+`--restart-app` quits the Antigravity desktop app (and an `agy remote-control serve` that
+holds the conversation), transfers, and opens the app again, also when the transfer fails.
+`--stop-local` also quits open sub-sessions here that hopsesh can stop. A sub-session the
+desktop app only has loaded, idle, doesn't stop a tree transfer: it moves as it is now.
 Listings show running sessions as "live working" or "live idle".
 </details>
 

@@ -338,6 +338,32 @@ func TestGraphContinueLiveChildGateAndSkipLive(t *testing.T) {
 	if pSkip.Graph == nil || len(pSkip.Graph.Nodes) != 2 || !pSkip.Graph.Nodes[1].Skipped {
 		t.Fatalf("expected node 1 skipped, got %+v", pSkip.Graph)
 	}
+
+	// Only loaded, idle, in the desktop app: it moves as it is now, with a warning.
+	writeJSON(filepath.Join(claudeDir, "sessions", "live-side.json"), map[string]any{"pid": os.Getpid(), "sessionId": sideID, "status": "idle", "entrypoint": "claude-desktop"})
+	pIdle, err := Build(ctx, in, Options{TargetDir: repoDir, Worktree: WorktreeMain})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pIdle.Blockers) > 0 {
+		t.Fatalf("an idle child loaded in the app should not block, got %v", pIdle.Blockers)
+	}
+	if !strings.Contains(strings.Join(pIdle.Warnings, "\n"), "loaded in the desktop app on mac but idle") {
+		t.Fatalf("expected the idle-in-app warning, got %v", pIdle.Warnings)
+	}
+	if pIdle.Graph == nil || len(pIdle.Graph.Nodes) != 2 || pIdle.Graph.Nodes[1].Skipped {
+		t.Fatalf("expected the idle child to move, got %+v", pIdle.Graph)
+	}
+
+	// Working in the app: still blocked.
+	writeJSON(filepath.Join(claudeDir, "sessions", "live-side.json"), map[string]any{"pid": os.Getpid(), "sessionId": sideID, "status": "busy", "entrypoint": "claude-desktop"})
+	pBusy, err := Build(ctx, in, Options{TargetDir: repoDir, Worktree: WorktreeMain})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(pBusy.Blockers, "\n"), "Live Child") {
+		t.Fatalf("expected a blocker for a child working in the app, got %v", pBusy.Blockers)
+	}
 }
 
 func TestClaudeAntigravityRoundTripGraph(t *testing.T) {

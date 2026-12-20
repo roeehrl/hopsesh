@@ -68,7 +68,8 @@ a hand-off (a cloud session itself stays in the cloud).
 | `--rc` | turn the agent's remote control on, where it has one |
 | `--notify` | protect the original until the session moves back: blocked or warned, per the user's setting (default on; `--notify=false` leaves it alone) |
 | `--redact` | redact likely secrets in the copy |
-| `--stop-local` | quit a copy of this session open here first |
+| `--stop-local` | quit a copy of this session, or an open sub-session, open here first (in a terminal hopsesh can stop) |
+| `--restart-app` | when an agent's desktop app here has the session or a sub-session open (Antigravity on a Mac): quit the app, transfer, and open it again, also when the transfer fails; ask the user first |
 | `--keep-both` / `--replace` | when both copies changed: keep both / replace the copy here |
 | `--no-sync` | leave the checkout alone (default: fetch, and fast-forward when clean) |
 | `--push` | push the source branch's unpushed commits first |

@@ -41,6 +41,29 @@ type Stopper interface {
 	Stop(ctx context.Context, h Host, in Install, s Summary, grace time.Duration) error
 }
 
+// AppRestarter is an agent whose desktop app hopsesh may quit and reopen around a transfer
+// when the app (or a companion process of it) has a session of the transfer open
+// (--restart-app). The core never quits an app on its own: the person opts in.
+type AppRestarter interface {
+	// DesktopApp is the agent's desktop app on the machine h is, ok false where it has none
+	// hopsesh can quit and reopen (not installed, or an OS hopsesh cannot drive).
+	DesktopApp(h Host, in Install) (DesktopApp, bool)
+}
+
+// DesktopApp is an agent's desktop app as hopsesh quits and reopens it.
+type DesktopApp struct {
+	// Name is the app as the OS knows it: on macOS, quit app "<Name>" and open -a "<Name>".
+	Name string `json:"name"`
+	// Owns says a process is the app's own (the app, its helpers, the language server it
+	// starts), from its name and command line: those end when the app quits, and a straggler
+	// is stopped once the app has gone.
+	Owns func(name, command string) bool `json:"-"`
+	// Companion says a process is not the app's but may hold the agent's sessions open, and
+	// hopsesh may stop it (and does not start it again): Antigravity's
+	// agy remote-control serve. nil: none.
+	Companion func(name, command string) bool `json:"-"`
+}
+
 // AccountProber identifies the login the agent uses on a machine, without reading
 // credentials.
 type AccountProber interface {

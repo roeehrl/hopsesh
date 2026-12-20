@@ -71,6 +71,9 @@ func NewFakeHost(home string) *FakeHost {
 	return h
 }
 
+// SetOS makes the machine report another OS (darwin, linux, windows).
+func (h *FakeHost) SetOS(os string) { h.facts.OS = os }
+
 // SetEnv sets a variable the module's Spec declares.
 func (h *FakeHost) SetEnv(k, v string) { h.facts.Env[k] = v }
 

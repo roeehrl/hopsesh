@@ -56,6 +56,22 @@ All notable changes to this project are documented here. The format follows
 - A transfer blocked by an open sub-session told you to "pass --fork", an option `pull`
   and `plan` no longer have. It now says to close it or pass `--skip-live`, and a test
   checks that every flag the planner's texts suggest exists on `plan` and `pull`.
+### Added
+
+- **`--restart-app`** for `pull` and `plan`: when an agent's desktop app on this machine has
+  the session, a sub-session or a fork open (Antigravity on a Mac, and an
+  `agy remote-control serve` that holds it), hopsesh quits the app gracefully, waits for it to
+  go (bounded; nothing is transferred if it does not), plans again, transfers, and opens the
+  app again, also when the transfer fails. Agent modules plug in through
+  `agent.AppRestarter`.
+
+### Changed
+
+- A sub-session or fork that a desktop app only has loaded, idle, no longer blocks a tree
+  transfer: it moves as it is now, with a warning (the transfer never writes the source copy).
+  One that is working, of unknown state, or also open in a terminal still blocks, and the plan
+  points at `--restart-app` when that would free it.
+- `--stop-local` also quits open sub-sessions on this machine that the agent can stop.
 
 ## [0.11.0] - 2026-12-20
 

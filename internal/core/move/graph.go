@@ -119,10 +119,11 @@ func buildGraphContinue(
 			continue
 		}
 		if gn.Live.State == agent.Live && !opt.Fork {
-			if opt.SkipLive {
+			switch liveChildGate(ctx, p, in, opt, srcHost, gn) {
+			case childSkip:
 				skipped[sid] = "live (--skip-live)"
 				p.Warnings = append(p.Warnings, fmt.Sprintf("skipping live sub-session %q (%s) per --skip-live", nonEmpty(gn.Title, sid), sid))
-			} else {
+			case childBlocks:
 				p.Blockers = append(p.Blockers, fmt.Sprintf("sub-session %q (%s) is open on %s; close it or pass --skip-live", nonEmpty(gn.Title, sid), sid, src.Machine.Name))
 			}
 		}
