@@ -259,7 +259,14 @@ acknowledgment from another destination. An owned lock survives a process exit a
 recovered by the same journal; other operations remain pending. Activity's **Retry
 acknowledgement** and `hopsesh lineage retry <journal-id>` repair metadata without native
 writes. Receipt recovery updates only metadata undo guards, so later authored native work
-still blocks destructive undo. Peer pushes retain explicit destination/operation IDs and
+still blocks destructive undo. A receipt may move its session to another branch only along
+the branch graph: when the receipt's branch grows from the session's current one (a
+`--keep-both` move of a copy whose history changed since an earlier move takes it on as a
+new branch), it is recorded as an additional branch; when the session is already further
+along, it keeps its branch and gains the receipt's records. Branches that do not grow from
+one another are a conflict (`ErrBranchConflict`); `hopsesh lineage retry <journal-id>
+--skip-conflicts` drops those receipts unwritten (marked `skipped`), and `--json` reports
+the counts. Peer pushes retain explicit destination/operation IDs and
 use the same transfer identity in both undo journals; portable undo identity does not
 use either machine's clock. Alias-rename recovery is covered by the native crash test.
 

@@ -72,6 +72,19 @@ All notable changes to this project are documented here. The format follows
   One that is working, of unknown state, or also open in a terminal still blocks, and the plan
   points at `--restart-app` when that would free it.
 - `--stop-local` also quits open sub-sessions on this machine that the agent can stop.
+### Fixed
+
+- **`--keep-both` no longer leaves "receipt would replace another branch" warnings.** When a
+  session moved earlier had its history change and was then moved again with `--keep-both`,
+  the move went ahead as a separate conversation but the source's lineage acknowledgement
+  (for the root and each fork) stayed pending, because the new branch differed from the one
+  the earlier move recorded. A receipt whose branch grows from the session's current branch
+  is now recorded as an additional branch; one made before the session was acknowledged
+  further along keeps the newer branch and adds its records. `hopsesh lineage retry
+  <journal-id>` resolves receipts left pending by earlier versions. A true conflict (branches
+  that do not grow from one another) now says so and names the command:
+  `hopsesh lineage retry <journal-id> --skip-conflicts` drops such receipts without writing.
+  `lineage retry` also takes `--json`.
 
 ## [0.11.0] - 2026-12-20
 

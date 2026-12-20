@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/roeehrl/hopsesh/internal/core/host"
@@ -163,5 +164,123 @@ func TestUnreachableSourceReceiptIsDurableBeforeConnection(t *testing.T) {
 	b, _ := os.ReadFile(native)
 	if string(b) != "untouched" {
 		t.Fatal("recovery changed native history")
+	}
+}
+
+// keepBothReceipt is the source's lineage after an earlier move (on branch "old" after a
+// fork), and the receipt a keep-both move of that source writes once its history changed:
+// the same records plus a branch growing from "old".
+func keepBothReceipt(t *testing.T) (current, receipt *lineage.Manifest) {
+	t.Helper()
+	key := agent.SessionKey{Agent: "antigravity", Session: "source"}
+	base := lineage.New("keep-both")
+	base.Upsert(lineage.Replica{Endpoint: "here", Location: "here", Key: agent.SessionKey{Agent: "claude", Session: "first"}})
+	old := base.Fork("earlier-move", nil)
+	base.Branch = old
+	base.Upsert(lineage.Replica{Endpoint: "here", Location: "here", Key: key, Line: old})
+	current = base.Clone()
+	receipt = base.Clone()
+	line := receipt.Fork("keep-both/rewritten", nil)
+	receipt.Branch = line
+	receipt.Upsert(lineage.Replica{Endpoint: "here", Location: "here", Key: key, Line: line})
+	receipt.Upsert(lineage.Replica{Endpoint: "here", Location: "here", Key: agent.SessionKey{Agent: "claude", Session: "kept-both"}, Line: line})
+	return current, receipt
+}
+
+func TestReceiptAddsKeepBothBranchAfterEarlierMove(t *testing.T) {
+	state, data := t.TempDir(), t.TempDir()
+	native := filepath.Join(data, "source.jsonl")
+	os.WriteFile(native, []byte("native"), 0600)
+	current, receipt := keepBothReceipt(t)
+	os.WriteFile(lineage.PathFor(native), current.Encode(), 0600)
+	j, _ := New(state, KindContinue, "keep both")
+	if err := j.WriteReceipt(host.LocalFS(), "here", lineage.PathFor(native), receipt.Encode(), false); err != nil {
+		t.Fatalf("keep-both receipt refused: %v", err)
+	}
+	got, err := lineage.Read(host.LocalFS(), native)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Branch != receipt.Branch || len(got.Branches) != 3 || len(got.Replicas) != 4 {
+		t.Fatalf("branch %s (want %s), %d branches, %d replicas", got.Branch, receipt.Branch, len(got.Branches), len(got.Replicas))
+	}
+	if c := j.Counts(); c.Pending != 0 || c.Applied != 1 {
+		t.Fatalf("counts %+v", c)
+	}
+}
+
+// The journal of the real-world case: the receipt failed with the old check and stayed
+// pending. lineage retry must now write it.
+func TestReceiptRetryResolvesPendingKeepBothReceipt(t *testing.T) {
+	state, data := t.TempDir(), t.TempDir()
+	native := filepath.Join(data, "source.jsonl")
+	os.WriteFile(native, []byte("native"), 0600)
+	current, receipt := keepBothReceipt(t)
+	os.WriteFile(lineage.PathFor(native), current.Encode(), 0600)
+	j, _ := New(state, KindContinue, "keep both")
+	j.Receipts = append(j.Receipts, Receipt{Machine: "here", Path: lineage.PathFor(native), Body: receipt.Encode()})
+	must(t, j.Save())
+	disk, err := Load(state, j.ID)
+	if err != nil || !disk.PendingReceipts() {
+		t.Fatal("pending receipt not saved", err)
+	}
+	if err := disk.RecoverReceipts(func(string) (host.FS, error) { return host.LocalFS(), nil }); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	if disk.PendingReceipts() {
+		t.Fatal("still pending")
+	}
+	if got, _ := lineage.Read(host.LocalFS(), native); got.Branch != receipt.Branch {
+		t.Fatal("source not moved on to the keep-both branch")
+	}
+}
+
+// A receipt made before the session was acknowledged further along keeps the session where
+// it is and adds only its own records.
+func TestReceiptBehindCurrentBranchKeepsCurrent(t *testing.T) {
+	state, data := t.TempDir(), t.TempDir()
+	native := filepath.Join(data, "source.jsonl")
+	os.WriteFile(native, []byte("native"), 0600)
+	older, newer := keepBothReceipt(t)
+	older.Upsert(lineage.Replica{Endpoint: "there", Location: "there", Key: agent.SessionKey{Agent: "codex", Session: "elsewhere"}, Line: older.Branch})
+	os.WriteFile(lineage.PathFor(native), newer.Encode(), 0600)
+	j, _ := New(state, KindMove, "late receipt")
+	if err := j.WriteReceipt(host.LocalFS(), "here", lineage.PathFor(native), older.Encode(), false); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := lineage.Read(host.LocalFS(), native)
+	if got.Branch != newer.Branch || len(got.Replicas) != 5 {
+		t.Fatalf("branch %s (want %s), %d replicas", got.Branch, newer.Branch, len(got.Replicas))
+	}
+}
+
+// Branches that do not grow from one another are a real conflict: the error says so and
+// names the command; --skip-conflicts drops the receipt without writing.
+func TestReceiptUnrelatedBranchConflictCanBeSkipped(t *testing.T) {
+	state, data := t.TempDir(), t.TempDir()
+	native := filepath.Join(data, "source.jsonl")
+	os.WriteFile(native, []byte("native"), 0600)
+	base := lineage.New("siblings")
+	base.Upsert(lineage.Replica{Endpoint: "here", Location: "here", Key: agent.SessionKey{Agent: "claude", Session: "s"}})
+	one, two := base.Clone(), base.Clone()
+	one.Branch = one.Fork("one", nil)
+	two.Branch = two.Fork("two", nil)
+	os.WriteFile(lineage.PathFor(native), one.Encode(), 0600)
+	j, _ := New(state, KindMove, "conflict")
+	err := j.WriteReceipt(host.LocalFS(), "here", lineage.PathFor(native), two.Encode(), false)
+	if !errors.Is(err, ErrBranchConflict) || !strings.Contains(err.Error(), "hopsesh lineage retry "+j.ID+" --skip-conflicts") {
+		t.Fatalf("want an actionable branch conflict, got %v", err)
+	}
+	if err := j.RecoverReceipts(func(string) (host.FS, error) { return host.LocalFS(), nil }); !errors.Is(err, ErrBranchConflict) {
+		t.Fatalf("plain retry: %v", err)
+	}
+	if err := j.RecoverReceiptsOpts(context.Background(), Files(func(string) (host.FS, error) { return host.LocalFS(), nil }), RecoverOptions{SkipConflicts: true}); err != nil {
+		t.Fatal(err)
+	}
+	if c := j.Counts(); c.Pending != 0 || c.Skipped != 1 {
+		t.Fatalf("counts %+v", c)
+	}
+	if got, _ := lineage.Read(host.LocalFS(), native); got.Branch != one.Branch {
+		t.Fatal("a skipped receipt changed the session's lineage")
 	}
 }
