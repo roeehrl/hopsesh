@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+### Fixed
+
+- **Remote Control for every session: off stays off.** Turning it off now writes
+  `remoteControlAtStartup: false` in each Claude Code folder's settings instead of removing
+  the key. Claude Code reads a missing key as *default* (its `/config` toggle is now on, off
+  or default), which follows the organization's admin default and may turn auto-connect on.
+  The Machines page shows each folder as on, off or not set; a folder an earlier hopsesh
+  turned off shows as not set until you switch it off again.
+
 ## [0.11.0] - 2026-12-20
 
 xAI's **Grok Build** desktop app joins Claude Code, Codex, OpenCode, and Antigravity as an

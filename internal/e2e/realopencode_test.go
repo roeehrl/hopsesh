@@ -127,6 +127,19 @@ func (oc realOC) at(l location) agent.Install {
 	return in
 }
 
+// reach is ocReach with each location's install of the installed opencode (oc.at): its
+// version is the real one, not the stand-in's 2.3.0, so a standalone change through it
+// is judged against the OpenCode that wrote the database, as hopsesh's own detection
+// does.
+func (oc realOC) reach(m *opencode.Module, ls ...location) journal.Reach {
+	r := ocReach(m, ls...)
+	sides := r.Sessions.(move.SideSessions)
+	for i, l := range ls {
+		sides[i].Install = oc.at(l)
+	}
+	return r
+}
+
 // run runs the installed opencode (through its guard) on a location's folders.
 func (oc realOC) run(t *testing.T, in agent.Install, dir string, args ...string) (stdout, stderr string, code int) {
 	t.Helper()
@@ -462,7 +475,7 @@ func TestRealOpenCodeLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := j.Undo(ctx, ocReach(m, box, here), false); err != nil {
+	if err := j.Undo(ctx, oc.reach(m, box, here), false); err != nil {
 		t.Fatal(err)
 	}
 	if oc.export(t, hereIn, here.repo, p.Placement.Key.Session) != nil {
@@ -489,7 +502,7 @@ func TestRealOpenCodeLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := cj.Undo(ctx, ocReach(m, here), false); err != nil {
+	if err := cj.Undo(ctx, oc.reach(m, here), false); err != nil {
 		t.Fatal(err)
 	}
 	if oc.export(t, hereIn, here.repo, cp.Placement.Key.Session) != nil {

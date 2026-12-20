@@ -455,6 +455,12 @@ func (m *Module) Verify(_ context.Context, h agent.Host, mp agent.MovePlan, stag
 func (m *Module) RemoteControlInSession() string { return "/remote-control" }
 
 // Resume is `claude [--desktop] --resume <id> [--fork-session] [--remote-control [name]]`.
+// It is always interactive (a terminal or Claude desktop), never `claude -p`: from 2.1.341
+// a print-mode resume stops with "This session was started with" before continuing
+// another account's or API key's session unless given --allow-account-switch (or
+// CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1), while an interactive one asks the person in
+// Claude Code's own "This session belongs to another account" dialog. hopsesh passes
+// neither: the person decides there.
 func (m *Module) Resume(in agent.Install, key agent.SessionKey, p agent.Placement, o agent.ResumeOptions) agent.Command {
 	in.Accounts = m.Spec().Accounts
 	argv := []string{"claude"}

@@ -221,6 +221,26 @@ func TestResume(t *testing.T) {
 	}
 }
 
+// Every resume is interactive: from 2.1.341 `claude -p --resume` stops before continuing
+// another account's or API key's session unless --allow-account-switch is given, while an
+// interactive resume asks in its own "This session belongs to another account" dialog. A
+// print-mode resume here would need that flag (and its version gate) and the stop handled.
+func TestResumeIsNeverPrintMode(t *testing.T) {
+	for _, o := range []agent.ResumeOptions{{}, {Fork: true}, {RemoteControl: true, Name: "n"}, {Prompt: "go on"}} {
+		c := New().Resume(agent.Install{}, agent.SessionKey{Agent: id, Session: "x"}, agent.Placement{CWD: "/r"}, o)
+		for _, a := range c.Argv {
+			if a == "-p" || a == "--print" || a == "--allow-account-switch" || strings.HasPrefix(a, "--output-format") {
+				t.Fatalf("a print-mode resume: %v", c.Argv)
+			}
+		}
+		for _, e := range c.Env {
+			if strings.HasPrefix(e, "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=") {
+				t.Fatalf("the account dialog turned off: %v", c.Env)
+			}
+		}
+	}
+}
+
 // A resumed session must not inherit the markers of a Claude Code session that started the
 // terminal: with CLAUDE_CODE_CHILD_SESSION it would save no transcript.
 func TestResumeDropsSessionMarkers(t *testing.T) {
