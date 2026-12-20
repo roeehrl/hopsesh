@@ -70,6 +70,13 @@ func planRepo(ctx context.Context, p *Plan, in Input, opt Options) (string, erro
 		}
 		return abs, nil
 	}
+	if in.Source.Machine.Name == in.Target.Machine.Name && s.CWD != "" && folderGone(ctx, in, s.CWD) {
+		// Here the session works in its own folder; when that is gone (a removed worktree,
+		// say) the agent cannot open it there, so say it now rather than while writing.
+		p.Repo.Action = RepoNone
+		p.Blockers = append(p.Blockers, fmt.Sprintf("the session's working directory %s no longer exists on %s; restore it, or choose a folder here with --to", s.CWD, in.Target.Machine.Name))
+		return s.CWD, nil
+	}
 	if g == nil && in.GitErr != "" {
 		// Unknown is not "no repository": guessing would place the session without its code.
 		p.Repo.Action = RepoNone
@@ -297,6 +304,18 @@ func joinLocal(base, relSlash string) string {
 		return base
 	}
 	return filepath.Join(base, filepath.FromSlash(relSlash))
+}
+
+// folderGone reports whether dir is known not to exist on the target machine.
+func folderGone(ctx context.Context, in Input, dir string) bool {
+	if in.Target.Machine == nil {
+		return false
+	}
+	fsys, err := in.Target.Machine.FS(ctx)
+	if err != nil {
+		return false
+	}
+	return dirMissing(fsys, dir)
 }
 
 // realIntended resolves symbolic links of the deepest existing ancestor and appends the

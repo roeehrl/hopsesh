@@ -155,7 +155,9 @@ level:
   scratch files in `brain/`) transfer with the root by default into Claude Code, Codex, or
   OpenCode, and round trips delta-append new child turns where supported or create linked
   children. Pass `--root-only` to transfer only the root, `--skip-live` to skip open
-  children, or `--children` to choose a subset.
+  children, or `--children` to choose a subset. Finished subagents whose working directory
+  no longer exists (a worktree removed after they finished) are skipped with a warning in the
+  plan; `--include-missing-cwd` brings them too, working in the root session's folder.
 
 ## Protecting the copy left behind
 

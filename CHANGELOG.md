@@ -23,6 +23,13 @@ All notable changes to this project are documented here. The format follows
   lists the threads it started (in an unknown state) and refuses to bring one back, saying
   what was removed and what to do instead; the cloud test says so too. Codex before 0.175
   works as before. (#172)
+- **Session trees with removed worktrees.** A tree transfer no longer stops halfway when a
+  finished subagent ran in a worktree that has since been deleted. `plan` now checks every
+  child's working directory: finished subagents whose folder is gone are skipped with a
+  warning naming each (id and path), other sub-sessions in that state block the plan, and a
+  root session whose own folder is gone on the same machine is a blocker. The new
+  `--include-missing-cwd` flag brings such children anyway, working in the root session's
+  folder.
 
 ## [0.11.0] - 2026-12-20
 

@@ -207,6 +207,9 @@ type PlanParams struct {
 	WithForks    bool     `json:"withForks,omitempty"`
 	SkipLive     bool     `json:"skipLive,omitempty"`
 	OnlyChildren []string `json:"onlyChildren,omitempty"`
+	// IncludeMissingCWD brings finished subagents and sub-sessions whose working directory
+	// no longer exists, in the root session's folder, instead of skipping or blocking on them.
+	IncludeMissingCWD bool `json:"includeMissingCwd,omitempty"`
 }
 
 // PlanGraphNode describes one node inside a planned session tree transfer.

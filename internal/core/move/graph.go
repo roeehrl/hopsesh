@@ -3,7 +3,9 @@ package move
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
+	"io/fs"
 	"path"
 	"slices"
 	"strings"
@@ -123,6 +125,9 @@ func buildGraphContinue(
 			} else {
 				p.Blockers = append(p.Blockers, fmt.Sprintf("sub-session %q (%s) is open on %s; close it, pass --skip-live, or pass --fork", nonEmpty(gn.Title, sid), sid, src.Machine.Name))
 			}
+		}
+		if _, isSkipped := skipped[sid]; !isSkipped {
+			planMissingChildCWD(p, in, opt, targetHost, gn, skipped)
 		}
 	}
 
@@ -839,6 +844,9 @@ func applyGraphContinue(
 			}
 		}
 	}
+	if n := missingCWDSkips(gp); n > 0 {
+		res.Warnings = append(res.Warnings, fmt.Sprintf("left out %d finished subagent(s) whose working directory is missing (listed in the plan); pass --include-missing-cwd to bring them too", n))
+	}
 	finishResume(ctx, p, tgt, h, res)
 	if err := j.SealWith(ctx, reachOf(ctx, p, in)); err != nil {
 		res.Warnings = append(res.Warnings, "could not record what this changed, for a safe undo: "+err.Error())
@@ -846,6 +854,17 @@ func applyGraphContinue(
 	emitProgress(ctx, env, ProgressUpdate{Label: "done", Phase: "done", Percent: 100})
 	step("done")
 	return res, nil
+}
+
+// missingCWDSkips counts the subagents a plan leaves out because their folder is gone.
+func missingCWDSkips(gp *GraphPlan) int {
+	n := 0
+	for _, np := range gp.Nodes {
+		if np.Skipped && strings.HasPrefix(np.SkipReason, skipMissingCWD) {
+			n++
+		}
+	}
+	return n
 }
 
 func allocateChildID(tgt agent.Module, tin agent.Install, opID, srcNodeID string, seq int) agent.SessionID {
@@ -859,26 +878,90 @@ func allocateChildID(tgt agent.Module, tin agent.Install, opID, srcNodeID string
 	return agent.SessionID(fmt.Sprintf("%x-%x-%x-%x-%x", sum[0:4], sum[4:6], sum[6:8], sum[8:10], sum[10:16]))
 }
 
-func resolveChildCWD(p *Plan, in Input, n ir.SessionNode, _ agent.Host, _ agent.Host) string {
-	cwd := n.Workspace.CWD
+// childCWD is the folder a sub-session that ran in cwd works in on the target, and
+// whether it was put onto the root session's folder because its own has no counterpart there.
+func childCWD(p *Plan, in Input, cwd string) (string, bool) {
 	if cwd == "" {
-		return p.Target.CWD
+		return p.Target.CWD, false
 	}
 	// Same machine: preserve existing local child worktrees and added directories directly.
 	if in.Source.Machine.Name == in.Target.Machine.Name {
 		if in.Target.Machine.Local && realIntended(cwd) == realIntended(p.Target.CWD) {
-			return p.Target.CWD
+			return p.Target.CWD, false
 		}
-		return cwd
+		return cwd, false
 	}
 	if cwd == in.Session.CWD {
-		return p.Target.CWD
+		return p.Target.CWD, false
 	}
 	if mapped := mapWithMappings(cwd, p.Placement.Mappings); mapped != cwd {
-		return mapped
+		return mapped, false
 	}
-	p.Warnings = append(p.Warnings, fmt.Sprintf("sub-session %q (%s) ran in %s; mapped onto %s on %s", nonEmpty(n.Title, n.ID), n.ID, cwd, p.Target.CWD, in.Target.Machine.Name))
-	return p.Target.CWD
+	return p.Target.CWD, true
+}
+
+func resolveChildCWD(p *Plan, in Input, n ir.SessionNode, _ agent.Host, targetHost agent.Host) string {
+	cwd, ontoRoot := childCWD(p, in, n.Workspace.CWD)
+	if ontoRoot {
+		p.Warnings = append(p.Warnings, fmt.Sprintf("sub-session %q (%s) ran in %s; mapped onto %s on %s", nonEmpty(n.Title, n.ID), n.ID, n.Workspace.CWD, p.Target.CWD, in.Target.Machine.Name))
+		return p.Target.CWD
+	}
+	if cwd != p.Target.CWD && p.Options.IncludeMissingCWD && targetHost != nil && dirMissing(targetHost.FS(), cwd) {
+		appendUniqueWarning(p, fmt.Sprintf("sub-session %q (%s) ran in %s, which %s; mapped onto %s per --include-missing-cwd", nonEmpty(n.Title, n.ID), n.ID, cwd, missingPhrase(in), p.Target.CWD))
+		return p.Target.CWD
+	}
+	return cwd
+}
+
+// skipMissingCWD is the skip reason of a finished subagent whose working directory is gone.
+const skipMissingCWD = "working directory missing"
+
+// planMissingChildCWD finds a sub-session whose working directory has no folder on the
+// target (a worktree removed after its subagent finished, say), so the transfer never meets
+// it while writing. With --include-missing-cwd it travels onto the root's folder
+// (resolveChildCWD says so); otherwise a finished subagent stays behind with a warning and
+// any other sub-session blocks the plan.
+func planMissingChildCWD(p *Plan, in Input, opt Options, targetHost agent.Host, gn agent.GraphNodeSummary, skipped map[string]string) {
+	if targetHost == nil {
+		return
+	}
+	sid := string(gn.Key.Session)
+	src := nonEmpty(gn.Workspace.CWD, gn.Summary.CWD)
+	cwd, ontoRoot := childCWD(p, in, src)
+	if ontoRoot || cwd == p.Target.CWD || !dirMissing(targetHost.FS(), cwd) {
+		return
+	}
+	title := nonEmpty(gn.Title, nonEmpty(gn.Name, sid))
+	switch {
+	case opt.IncludeMissingCWD:
+	case finishedSubagent(gn):
+		skipped[sid] = skipMissingCWD + ": " + cwd
+		p.Warnings = append(p.Warnings, fmt.Sprintf("skipping finished subagent %q (%s): its working directory %s %s; pass --include-missing-cwd to bring it into %s", title, sid, cwd, missingPhrase(in), p.Target.CWD))
+	default:
+		p.Blockers = append(p.Blockers, fmt.Sprintf("sub-session %q (%s) ran in %s, which %s; restore that folder, pass --include-missing-cwd to bring it into %s, or leave it out with --children", title, sid, cwd, missingPhrase(in), p.Target.CWD))
+	}
+}
+
+// missingPhrase says a child's folder is missing: gone, on the machine it ran on, or not
+// there, on another machine (where it is the folder mapped from the one it ran in).
+func missingPhrase(in Input) string {
+	if in.Source.Machine.Name == in.Target.Machine.Name {
+		return "no longer exists"
+	}
+	return "is not on " + in.Target.Machine.Name
+}
+
+// finishedSubagent: a delegated subagent or teammate that is no longer running, whose
+// transcript is a record of finished work rather than a session to continue.
+func finishedSubagent(gn agent.GraphNodeSummary) bool {
+	return (gn.Edge == ir.EdgeSubagent || gn.Edge == ir.EdgeTeammate) && gn.Live.State != agent.Live
+}
+
+// dirMissing reports whether p is known not to exist; other errors (such as a folder the
+// agent may not read) are not taken for a missing folder.
+func dirMissing(fsys agent.FS, p string) bool {
+	_, err := fsys.Stat(p)
+	return errors.Is(err, fs.ErrNotExist)
 }
 
 func mapWithMappings(s string, ms []agent.Mapping) string {

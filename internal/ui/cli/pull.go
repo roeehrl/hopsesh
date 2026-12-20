@@ -70,6 +70,7 @@ func addTreeTransferFlags(f interface {
 	f.Bool("with-forks", false, "include linked native and desktop user forks in a session tree transfer")
 	f.Bool("skip-live", false, "skip currently open child sub-sessions instead of blocking the transfer")
 	f.StringSlice("children", nil, "only include these child sub-sessions or forks (id, prefix, name, or title)")
+	f.Bool("include-missing-cwd", false, "also bring finished subagents and sub-sessions whose working directory no longer exists (a removed worktree, say), working in the root session's folder; by default such subagents are skipped and other sub-sessions block the transfer")
 }
 
 func (r *run) pullOptions(cmd *cobra.Command) (move.Options, error) {
@@ -161,6 +162,9 @@ func (r *run) pullOptions(cmd *cobra.Command) (move.Options, error) {
 	}
 	if f.Lookup("children") != nil {
 		o.OnlyChildren, _ = f.GetStringSlice("children")
+	}
+	if f.Lookup("include-missing-cwd") != nil {
+		o.IncludeMissingCWD, _ = f.GetBool("include-missing-cwd")
 	}
 	return o, nil
 }

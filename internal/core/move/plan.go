@@ -159,6 +159,10 @@ type Options struct {
 	WithForks    bool     `json:"withForks,omitempty"`
 	SkipLive     bool     `json:"skipLive,omitempty"`
 	OnlyChildren []string `json:"onlyChildren,omitempty"`
+	// IncludeMissingCWD keeps finished subagents and sub-sessions whose working directory
+	// no longer exists (a deleted worktree, say), with their working directory mapped onto
+	// the root session's. Without it such subagents are skipped and other sub-sessions block.
+	IncludeMissingCWD bool `json:"includeMissingCwd,omitempty"`
 }
 
 // IncludeChildren reports whether sub-sessions and subagents travel with the root.

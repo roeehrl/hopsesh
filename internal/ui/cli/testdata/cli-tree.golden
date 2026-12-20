@@ -166,6 +166,7 @@ hopsesh plan
   --go
   --history-file
   --in string
+  --include-missing-cwd
   --json
   --keep-both
   --native
@@ -209,6 +210,7 @@ hopsesh pull
   --ghq
   --go
   --in string
+  --include-missing-cwd
   --json
   --keep-both
   --native
@@ -245,6 +247,7 @@ hopsesh push
   --fidelity string
   --go
   --in string
+  --include-missing-cwd
   --json
   --keep-both
   --native

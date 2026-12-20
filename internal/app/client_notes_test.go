@@ -58,6 +58,12 @@ func TestPlanNotes(t *testing.T) {
 		{`sub-session "worker" (c1) is open on studio; close it, pass --skip-live, or pass --fork`,
 			`sub-session "worker" (c1) is open on studio`, "close it, skip open sub-sessions, or keep the original usable",
 			clientapi.PlanAction{Kind: "plan", Params: map[string]any{"skipLive": true}}},
+		{`sub-session "side" (s1) ran in /r/.claude/worktrees/a, which is not on mac; restore that folder, pass --include-missing-cwd to bring it into /r, or leave it out with --children`,
+			`sub-session "side" (s1) ran in /r/.claude/worktrees/a, which is not on mac`, "restore that folder, or bring it into /r",
+			clientapi.PlanAction{Kind: "plan", Params: map[string]any{"includeMissingCwd": true}}},
+		{`skipping finished subagent "explore" (a1): its working directory /r/.claude/worktrees/a no longer exists; pass --include-missing-cwd to bring it into /r`,
+			`skipping finished subagent "explore" (a1): its working directory /r/.claude/worktrees/a no longer exists`, "bring it into /r instead",
+			clientapi.PlanAction{Kind: "plan", Params: map[string]any{"includeMissingCwd": true}}},
 		{`skipping live sub-session "worker" (c1) per --skip-live`,
 			`skipping live sub-session "worker" (c1)`, "", clientapi.PlanAction{}},
 		{"this session is large (300 MB)", "this session is large (300 MB)", "", clientapi.PlanAction{}},
@@ -123,6 +129,7 @@ func TestSentence(t *testing.T) {
 func TestPlanNoteFlags(t *testing.T) {
 	handled := map[string]bool{"--to": true, "--clone": true, "--stop-local": true, "--replace": true,
 		"--keep-both": true, "--worktree": true, "--carry-rules": true, "--skip-live": true, "--fork": true,
+		"--include-missing-cwd": true, "--children": true,
 		// set only by options a client can't choose, so a client's plan never has them
 		"--via": true, "--target-session": true, "--new-session": true}
 	files, _ := filepath.Glob("../core/move/*.go")

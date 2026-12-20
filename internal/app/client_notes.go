@@ -95,6 +95,20 @@ var noteRules = []noteRule{
 		func(m []string) (string, string, []clientapi.PlanAction) {
 			return m[1], "", nil
 		}},
+	{regexp.MustCompile(`^(sub-session .+ ran in .+, which (?:no longer exists|is not on .+)); restore that folder, pass --include-missing-cwd to bring it into (.+), or leave it out with --children$`),
+		func(m []string) (string, string, []clientapi.PlanAction) {
+			return m[1], "restore that folder, or bring it into " + m[2],
+				[]clientapi.PlanAction{replan("Bring it into the session's folder", map[string]any{"includeMissingCwd": true})}
+		}},
+	{regexp.MustCompile(`^(skipping finished subagent .+: its working directory .+ (?:no longer exists|is not on .+)); pass --include-missing-cwd to bring it into (.+)$`),
+		func(m []string) (string, string, []clientapi.PlanAction) {
+			return m[1], "bring it into " + m[2] + " instead",
+				[]clientapi.PlanAction{replan("Bring them into the session's folder", map[string]any{"includeMissingCwd": true})}
+		}},
+	{regexp.MustCompile(`^(sub-session .+ ran in .+, which (?:no longer exists|is not on .+); mapped onto .+) per --include-missing-cwd$`),
+		func(m []string) (string, string, []clientapi.PlanAction) {
+			return m[1], "", nil
+		}},
 }
 
 // planNote is a plan's warning or blocker as a client gets it.
