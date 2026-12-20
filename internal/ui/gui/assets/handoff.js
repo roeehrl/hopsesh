@@ -15,7 +15,7 @@ const STEP = { snapshot: "Snapshot", push: "Push branch", start: "Start cloud se
 // menuItem is one cloud in the palette's Hand off to… picker: its name (its id in the tooltip), what going
 // there means, or why it can't.
 export function menuItem(t, pick) {
-  return h("button", { class: "menu-item", role: "menuitem", title: t.cloud, "aria-disabled": t.ok ? null : "true", disabled: !t.ok, onclick: () => { if (t.ok) return pick(); } },
+  return h("button", { class: "menu-item", role: "menuitem", title: t.cloud, "data-busy-label": `Hand off to ${t.title}`, "aria-disabled": t.ok ? null : "true", disabled: !t.ok, onclick: () => { if (t.ok) return pick(); } },
     h("span", { class: "menu-ic", "aria-hidden": "true" }, icon(ICONS.cloud, 14)),
     h("span", { style: "display:flex;flex-direction:column;gap:2px;min-width:0" },
       h("span", { class: "menu-t" }, t.title, cloudOf(t.cloud)?.experimental ? h("span", { class: "chip st-warn", style: "margin-left:6px;height:17px;font-size:10.5px" }, "experimental") : null),

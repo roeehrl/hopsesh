@@ -13,10 +13,12 @@ import (
 	"github.com/roeehrl/hopsesh/agents/antigravity"
 	"github.com/roeehrl/hopsesh/agents/claude"
 	"github.com/roeehrl/hopsesh/agents/codex"
+	"github.com/roeehrl/hopsesh/agents/grok"
 	"github.com/roeehrl/hopsesh/agents/opencode"
 	"github.com/roeehrl/hopsesh/internal/core/host"
 	"github.com/roeehrl/hopsesh/internal/core/journal"
 	"github.com/roeehrl/hopsesh/internal/core/lineage"
+	"github.com/roeehrl/hopsesh/internal/testkit/fakegrok"
 	"github.com/roeehrl/hopsesh/internal/testkit/fakeopencode"
 	"github.com/roeehrl/hopsesh/sdk/agent"
 	"github.com/roeehrl/hopsesh/sdk/ir"
@@ -72,6 +74,7 @@ func unsetRealAgentEnv(t *testing.T) {
 		"CLAUDE_CONFIG_DIR", "CODEX_HOME", "HOPSESH_ANTIGRAVITY_GEMINI_DIR",
 		"XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME",
 		"OPENCODE_CONFIG_DIR", "OPENCODE_DB",
+		"GROK_HOME", "HOPSESH_GROK_HOME", "HOPSESH_GROK_CONFIG_DIR",
 	} {
 		t.Setenv(k, "")
 		_ = os.Unsetenv(k)
@@ -102,13 +105,15 @@ func newMatrixSide(t *testing.T, baseFacts host.Facts, kind, machineName, binDir
 		filepath.Join(homeDir, ".local", "share", "opencode"),
 		filepath.Join(homeDir, ".local", "state", "opencode"),
 		filepath.Join(homeDir, ".config", "opencode"),
+		filepath.Join(homeDir, ".grok", "agent-host-daemon", "sessions"),
+		filepath.Join(homeDir, ".cursor"),
 	} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
 
-	cm, am, cx, oc := claude.New(), antigravity.New(), codex.New(), opencode.New()
+	cm, am, cx, oc, gk := claude.New(), antigravity.New(), codex.New(), opencode.New(), grok.New()
 	facts := baseFacts
 	facts.Home = homeDir
 	facts.Endpoint = "ep-" + machineName
@@ -122,14 +127,17 @@ func newMatrixSide(t *testing.T, baseFacts host.Facts, kind, machineName, binDir
 		"XDG_DATA_HOME":                  filepath.Join(homeDir, ".local", "share"),
 		"XDG_STATE_HOME":                 filepath.Join(homeDir, ".local", "state"),
 		"XDG_CONFIG_HOME":                filepath.Join(homeDir, ".config"),
+		"HOPSESH_GROK_HOME":              filepath.Join(homeDir, ".grok"),
+		"HOPSESH_GROK_CONFIG_DIR":        filepath.Join(homeDir, ".cursor"),
 		"HOPSESH_APP_RUNTIMES":           "off",
 		"FAKE_OPENCODE_SERVICE":          "stopped",
 	}
 	facts.Binaries = map[string]agent.BinaryFact{
-		"claude":   {Path: filepath.Join(binDir, "opencode"), Version: "2.1.284 (Claude Code)"},
-		"codex":    {Path: filepath.Join(binDir, "opencode"), Version: "codex-cli 0.153.2"},
-		"agy":      {Path: filepath.Join(binDir, "opencode"), Version: "1.5.31"},
-		"opencode": {Path: filepath.Join(binDir, "opencode"), Version: "opencode v2.3.0"},
+		"claude":     {Path: filepath.Join(binDir, "opencode"), Version: "2.1.284 (Claude Code)"},
+		"codex":      {Path: filepath.Join(binDir, "opencode"), Version: "codex-cli 0.153.2"},
+		"agy":        {Path: filepath.Join(binDir, "opencode"), Version: "1.5.31"},
+		"opencode":   {Path: filepath.Join(binDir, "opencode"), Version: "opencode v2.3.0"},
+		"grok-build": {Path: filepath.Join(binDir, "opencode"), Version: fakegrok.Version},
 	}
 
 	m := &host.Machine{Name: machineName, Local: true, Facts: facts}
@@ -162,6 +170,15 @@ func newMatrixSide(t *testing.T, baseFacts host.Facts, kind, machineName, binDir
 				"data":   filepath.Join(facts.Env["XDG_DATA_HOME"], "opencode"),
 				"state":  filepath.Join(facts.Env["XDG_STATE_HOME"], "opencode"),
 				"config": filepath.Join(facts.Env["XDG_CONFIG_HOME"], "opencode"),
+			},
+		}
+	case "grok":
+		mod = gk
+		in = agent.Install{
+			Agent: "grok", Present: true, Version: fakegrok.Version, Binary: facts.Binaries["grok-build"].Path, MainRoot: "grok",
+			Roots: map[string]string{
+				"grok":   facts.Env["HOPSESH_GROK_HOME"],
+				"cursor": facts.Env["HOPSESH_GROK_CONFIG_DIR"],
 			},
 		}
 	default:
@@ -348,12 +365,12 @@ func readMatrixTargetGraph(t *testing.T, tgt matrixSide) ir.SessionGraph {
 	return g
 }
 
-func TestGraphTransferMatrix4x4(t *testing.T) {
+func TestGraphTransferMatrix5x5(t *testing.T) {
 	unsetRealAgentEnv(t)
 	binDir := setupOpenCodeShim(t)
-	agents := []string{"claude", "antigravity", "codex", "opencode"}
+	agents := []string{"claude", "antigravity", "codex", "opencode", "grok"}
 	ctx := context.Background()
-	baseFacts := host.ProbeLocalFast(ctx, []agent.Spec{claude.New().Spec(), antigravity.New().Spec(), codex.New().Spec(), opencode.New().Spec()})
+	baseFacts := host.ProbeLocalFast(ctx, []agent.Spec{claude.New().Spec(), antigravity.New().Spec(), codex.New().Spec(), opencode.New().Spec(), grok.New().Spec()})
 
 	for _, srcKind := range agents {
 		for _, tgtKind := range agents {

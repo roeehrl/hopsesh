@@ -388,12 +388,28 @@ func (m *Module) DiscoverGraph(ctx context.Context, h agent.Host, in agent.Insta
 // ReadGraph lifts an entire Antigravity session graph (root, subagents, optional forks,
 // and shared notes) into IR, reading each node from its own cursor.
 func (m *Module) ReadGraph(ctx context.Context, h agent.Host, in agent.Install, root agent.Summary, cursors map[agent.SessionID]ir.Cursor, opts agent.GraphOptions) (ir.SessionGraph, error) {
-	gs, err := m.DiscoverGraph(ctx, h, in, root, opts)
-	if err != nil {
-		return ir.SessionGraph{}, err
+	var gs agent.GraphSummary
+	if opts.Summary != nil {
+		gs = *opts.Summary
+	} else {
+		var err error
+		gs, err = m.DiscoverGraph(ctx, h, in, root, opts)
+		if err != nil {
+			return ir.SessionGraph{}, err
+		}
 	}
 	nodes := make([]ir.SessionNode, 0, len(gs.Nodes))
-	for _, gn := range gs.Nodes {
+	total := len(gs.Nodes)
+	for i, gn := range gs.Nodes {
+		if err := ctx.Err(); err != nil {
+			return ir.SessionGraph{}, err
+		}
+		if i > 0 && opts.Skip[string(gn.Key.Session)] {
+			continue
+		}
+		if opts.Progress != nil {
+			opts.Progress(i+1, total, firstNonEmptyStr(gn.Title, gn.Name, string(gn.Key.Session)))
+		}
 		var from ir.Cursor
 		if cursors != nil {
 			from = cursors[gn.Key.Session]

@@ -57,12 +57,12 @@ func setAgents(list string) error {
 	if strings.TrimSpace(list) == "" {
 		return nil
 	}
-	known := map[string]bool{"claude": true, "codex": true, "opencode": true, "antigravity": true}
+	known := map[string]bool{"claude": true, "codex": true, "opencode": true, "antigravity": true, "grok": true}
 	only = map[string]bool{}
 	for _, a := range strings.Split(list, ",") {
 		a = strings.TrimSpace(a)
 		if !known[a] {
-			return fmt.Errorf("-agents: unknown agent %q (claude, codex, opencode, antigravity)", a)
+			return fmt.Errorf("-agents: unknown agent %q (claude, codex, opencode, antigravity, grok)", a)
 		}
 		only[a] = true
 	}
@@ -85,6 +85,9 @@ func valid(v []string) bool {
 	}
 	if cloudOp(op) && (from == "antigravity" || to == "antigravity") {
 		return false // Antigravity's cloud leg (a hand-off through IR) is an e2e test (TestHandoffFromAntigravity); it has no cloud of its own (D11)
+	}
+	if cloudOp(op) && (from == "grok" || to == "grok") {
+		return false // Grok Build has no cloud leg in hsmatrix
 	}
 	if op == "cloud-hop" {
 		// A cloud session goes on to the other vendor's cloud through this machine: Claude

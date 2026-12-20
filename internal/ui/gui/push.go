@@ -43,7 +43,24 @@ func (a *App) PushPlan(key, machine, target string, o OptsDTO) (*PlanDTO, error)
 		return nil, fmt.Errorf("%s is not an allowed machine", machine)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-	defer cancel()
+	a.mu.Lock()
+	if a.planCancel != nil {
+		a.planCancel()
+	}
+	a.planCancelSeq++
+	seq := a.planCancelSeq
+	a.planCancel = cancel
+	a.mu.Unlock()
+	defer func() {
+		cancel()
+		a.mu.Lock()
+		if a.planCancelSeq == seq {
+			a.planCancel = nil
+		}
+		a.mu.Unlock()
+	}()
+	ctx = move.WithProgressDetail(ctx, func(u move.ProgressUpdate) { a.emit(ProgressDetailEvent, u) })
+	a.emit(ProgressDetailEvent, move.ProgressUpdate{Label: "reading session…", Phase: "plan", Percent: 5})
 	inv, e, err = a.selectionInventory(ctx, core, inv, e, generation)
 	if err != nil {
 		return nil, err
@@ -82,7 +99,20 @@ func (a *App) PushApply() (*DoneDTO, error) {
 	}
 	defer release()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
-	defer cancel()
+	a.mu.Lock()
+	a.applyCancelSeq++
+	seq := a.applyCancelSeq
+	a.applyCancel = cancel
+	a.mu.Unlock()
+	defer func() {
+		cancel()
+		a.mu.Lock()
+		if a.applyCancelSeq == seq {
+			a.applyCancel = nil
+		}
+		a.mu.Unlock()
+	}()
+	ctx = move.WithProgressDetail(ctx, func(u move.ProgressUpdate) { a.emit(ProgressDetailEvent, u) })
 	a.emit(ProgressEvent, "sending the session to "+p.Plan.Target.Location)
 	r, err := p.Commit(ctx)
 	if err != nil {

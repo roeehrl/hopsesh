@@ -25,6 +25,7 @@ import (
 	"github.com/roeehrl/hopsesh/internal/testkit/fakeagent"
 	"github.com/roeehrl/hopsesh/internal/testkit/fakeagy"
 	"github.com/roeehrl/hopsesh/internal/testkit/fakecloud"
+	"github.com/roeehrl/hopsesh/internal/testkit/fakegrok"
 	"github.com/roeehrl/hopsesh/internal/ui/cli"
 	"github.com/roeehrl/hopsesh/sdk/agent"
 )
@@ -35,7 +36,8 @@ func TestMain(m *testing.M) {
 		"claude":   func() { os.Exit(fakeagent.Claude()) },
 		"codex":    func() { os.Exit(fakeagent.Codex()) },
 		"opencode": func() { os.Exit(fakeagent.OpenCode()) },
-		"agy":      func() { os.Exit(fakeagent.Agy()) },
+		"agy":        func() { os.Exit(fakeagent.Agy()) },
+		"grok-build": func() { os.Exit(fakeagent.Grok()) },
 		// What the GUI does with a session that the command line has no command for.
 		"hopsesh-preview": func() { os.Exit(sessionAction("preview")) },
 		"hopsesh-rename":  func() { os.Exit(sessionAction("rename")) },
@@ -148,6 +150,7 @@ func TestScenarios(t *testing.T) {
 			"cloud-work":     cloudWork,
 			"git-repo":       gitRepo,
 			"agy-conv":       agyConv,
+			"grok-conv":      grokConv,
 			"wait-file":      waitFile,
 		},
 	})
@@ -158,7 +161,7 @@ func TestScenarios(t *testing.T) {
 // agy installed on this machine (~/.local/bin/agy, say) is never the one a script runs.
 func standInsFirst(env *testscript.Env) error {
 	first, _, _ := strings.Cut(env.Getenv("PATH"), string(os.PathListSeparator))
-	for _, name := range []string{"claude", "codex", "opencode", "agy"} {
+	for _, name := range []string{"claude", "codex", "opencode", "agy", "grok-build"} {
 		if runtime.GOOS == "windows" {
 			name += ".exe"
 		}
@@ -167,6 +170,25 @@ func standInsFirst(env *testscript.Env) error {
 		}
 	}
 	return nil
+}
+
+// grokConv writes a Grok Build session into $HOME/.grok: grok-conv [-title T] ID DIR PROMPT REPLY
+func grokConv(ts *testscript.TestScript, neg bool, args []string) {
+	usage := "usage: grok-conv [-title T] ID DIR PROMPT REPLY"
+	var opts fakegrok.SeedOptions
+	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
+		if args[0] == "-title" && len(args) >= 2 {
+			opts.Title = args[1]
+			args = args[2:]
+		} else {
+			ts.Fatalf("%s", usage)
+		}
+	}
+	if neg || len(args) != 4 {
+		ts.Fatalf("%s", usage)
+	}
+	opts.CWD = args[1]
+	ts.Check(fakegrok.Seed(filepath.Join(ts.Getenv("HOME"), ".grok"), args[0], opts, fakegrok.Turn{User: args[2], Assistant: args[3]}))
 }
 
 // agyConv writes an Antigravity conversation into $HOME/.gemini, as agy 1.5.30 keeps one

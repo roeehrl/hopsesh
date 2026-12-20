@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/roeehrl/hopsesh/internal/testkit/fakeagy"
+	"github.com/roeehrl/hopsesh/internal/testkit/fakegrok"
 	"github.com/roeehrl/hopsesh/internal/testkit/fakeopencode"
 )
 
@@ -72,6 +73,18 @@ func TestDemoHomeAntigravity(t *testing.T) {
 			Getenv: func(k string) (string, bool) { v, ok := env[k]; return v, ok && v != "" }})
 		if code != 0 {
 			t.Errorf("agy -r %s: %d %s", sid, code, errOut.String())
+		}
+	}
+}
+
+func TestDemoHomeGrok(t *testing.T) {
+	h := t.TempDir()
+	if err := DemoHome(h); err != nil {
+		t.Fatal(err)
+	}
+	for _, sid := range DemoGrok {
+		if err := fakegrok.ValidateSession(filepath.Join(h, ".grok", "agent-host-daemon", "sessions", sid)); err != nil {
+			t.Errorf("ValidateSession(%s): %v", sid, err)
 		}
 	}
 }

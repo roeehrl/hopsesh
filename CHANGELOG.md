@@ -6,6 +6,48 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+## [0.11.0] - 2026-12-20
+
+xAI's **Grok Build** desktop app joins Claude Code, Codex, OpenCode, and Antigravity as an
+experimental fifth local agent, and plan sheets now show a cancellable progress bar with
+cleaner busy status labels.
+
+### Added
+
+- **Grok Build desktop app, experimental.** Full local session discovery, preview, rename,
+  live open-session detection, account detection, desktop deep-link opening, native moves,
+  cross-agent continuations, session-tree/fork transfers, old-copy cleanup, and movement
+  protection:
+  - **Discovery & desktop integration:** detects `/Applications/Grok Build.app` (`3.35.x`+)
+    via `Info.plist` and `product.json` (`displayBrand: "grok-build"`) so vanilla Cursor is
+    never misidentified, reads `picker-cache.json` public account keys, strips `<user_query>`
+    wrappers in previews, detects open sessions via write descriptors on `session.sqlite`,
+    `-wal`, and `-shm` (without locking live databases), and opens conversations directly in
+    Grok Build via `cursor://anysphere.cursor-deeplink/agent?id=<id>`.
+  - **Native moves & redaction:** transports `~/.grok/agent-host-daemon/sessions/<id>/`
+    (`session.sqlite`, `meta.json`), companion project transcripts, and shared notes with
+    confined SQL access, bottom-up content-addressed SHA-256 Merkle re-hashing on path
+    rewrites and ID remaps, and `--redact` secret masking; integrates with `Delete old copy…`
+    and `undo` (removing child subagent databases bottom-up).
+  - **Cross-agent continuations & session graphs:** bi-directional continuations and 5×5
+    subagent/fork session-graph transfers across Claude Code, Antigravity, Codex, OpenCode,
+    and Grok Build.
+  - **Protection & skill:** `hopsesh notices install` manages `beforeSubmitPrompt` and
+    `preToolUse` hooks in `~/.cursor/hooks.json`; `hopsesh skill install --add-rules` shares
+    the `~/.agents/skills` install and writes approval rules to
+    `~/.grok/hopsesh/grok/rules.json`.
+
+### Fixed
+
+- Plan sheets now display a cancellable progress bar (`Cancel` aborts in-flight planning
+  RPCs and closes the sheet cleanly), and busy control toasts show only the control's label
+  without appended badges or descriptions.
+- Installing movement protection hooks now creates missing secondary config roots (such as
+  `~/.cursor` when `~/.grok` is present) automatically.
+- Live-session opener inspection on Linux now also checks `/proc/<pid>/fd` write
+  descriptors (not just `/proc/locks`) so SQLite daemons holding session databases open
+  between transactions are reported as live.
+
 ## [0.10.0] - 2026-12-18
 
 Google Antigravity joins Claude Code, Codex and OpenCode, as an experimental fourth agent:
@@ -1477,6 +1519,7 @@ is refused and set aside (the app offers this), and machines are added again.
 - The terminal UI no longer carries out a plan you pressed `y` on while a changed one was
   still being worked out.
 
+[0.11.0]: https://github.com/roeehrl/hopsesh/releases/tag/v0.11.0
 [0.10.0]: https://github.com/roeehrl/hopsesh/releases/tag/v0.10.0
 [0.9.1]: https://github.com/roeehrl/hopsesh/releases/tag/v0.9.1
 [0.9.0]: https://github.com/roeehrl/hopsesh/releases/tag/v0.9.0

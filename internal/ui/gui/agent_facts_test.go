@@ -119,11 +119,32 @@ func TestAgentFactsAntigravity(t *testing.T) {
 	}
 }
 
+func TestAgentFactsGrok(t *testing.T) {
+	m, ok := all.Registry().Get("grok")
+	if !ok {
+		t.Fatal("no Grok Build module")
+	}
+	f := agentFacts(m, "darwin")
+	if f.Short != "Grok" || !f.Local || f.Accounts || !f.ResumeAcrossAccounts || f.HookReview || !f.Virtual || f.ServiceTurns {
+		t.Fatalf("grok %+v", f)
+	}
+	if got := []ToolDTO{{"grok-terminal", "Grok Build · terminal"}, {"grok-build", "Grok Build"}}; !reflect.DeepEqual(f.Tools, got) {
+		t.Fatalf("grok tools %+v, want %+v", f.Tools, got)
+	}
+	if f.DefaultRoot != "~/.grok" || f.AppName != "Grok Build" {
+		t.Fatalf("folder %q app %q", f.DefaultRoot, f.AppName)
+	}
+	if f.Desktop == nil || f.Desktop.Product != "Grok Build" {
+		t.Fatalf("grok desktop %+v", f.Desktop)
+	}
+}
+
 // The desktop app line names the app found here with its version: the product's name, else
 // the bundle's; nothing when no app was found.
 func TestDesktopLine(t *testing.T) {
 	ag, _ := all.Registry().Get("antigravity")
 	cx, _ := all.Registry().Get("codex")
+	gk, _ := all.Registry().Get("grok")
 	for _, c := range []struct {
 		spec agent.Spec
 		in   agent.Install
@@ -134,6 +155,7 @@ func TestDesktopLine(t *testing.T) {
 		{ag.Spec(), agent.Install{}, ""},
 		{ag.Spec(), agent.Install{Desktop: "/usr/bin/agy"}, ""},
 		{cx.Spec(), agent.Install{Desktop: "/Applications/ChatGPT.app", DesktopVersion: "26.1209.41427"}, cx.Spec().Desktop.Product + " 26.1209.41427"},
+		{gk.Spec(), agent.Install{Desktop: "/Applications/Grok Build.app", DesktopVersion: "3.35.11"}, "Grok Build 3.35.11"},
 	} {
 		if got := desktopLine(c.spec, c.in); got != c.want {
 			t.Errorf("%s %+v: %q, want %q", c.spec.ID, c.in, got, c.want)

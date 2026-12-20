@@ -126,10 +126,28 @@ func buildGraphContinue(
 		}
 	}
 
+	skipSet := make(map[string]bool, len(skipped))
+	for sid := range skipped {
+		skipSet[sid] = true
+	}
 	gOpts := agent.GraphOptions{
 		IncludeChildren: opt.IncludeChildren(),
 		IncludeForks:    opt.WithForks,
 		OnlyChildren:    opt.OnlyChildren,
+		Summary:         &gs,
+		Skip:            skipSet,
+		Progress: func(done, total int, _ string) {
+			if total <= 0 {
+				return
+			}
+			emitProgress(ctx, Env{}, ProgressUpdate{
+				Label:   fmt.Sprintf("reading sub-sessions (%d / %d)…", done, total),
+				Phase:   "plan",
+				Done:    done,
+				Total:   total,
+				Percent: 15 + done*40/total,
+			})
+		},
 	}
 	fullGraph, err := gr.ReadGraph(ctx, srcHost, src.Install, in.Session, nil, gOpts)
 	if err != nil {
@@ -162,6 +180,7 @@ func buildGraphContinue(
 		}
 	}
 
+	emitProgress(ctx, Env{}, ProgressUpdate{Label: "checking destination and history…", Phase: "plan", Percent: 56})
 	rt, err := prepareGraphRoundTrip(ctx, p, in, opt, srcHost, targetHost, gs, &fullGraph, keptNodes, skipped, bySummaryID, rootCapacity)
 	if err != nil {
 		return nil, err
@@ -300,6 +319,19 @@ func buildGraphContinue(
 		Limits:           opt.Limits,
 		Redact:           redact,
 		Nodes:            specs,
+		Ctx:              ctx,
+		Progress: func(done, total int, _ string) {
+			if total <= 0 {
+				return
+			}
+			emitProgress(ctx, Env{}, ProgressUpdate{
+				Label:   fmt.Sprintf("converting sub-sessions (%d / %d)…", done, total),
+				Phase:   "plan",
+				Done:    done,
+				Total:   total,
+				Percent: 60 + done*35/total,
+			})
+		},
 	}
 	gRes, err := convert.GraphConvert(gReq)
 	if err != nil {
@@ -459,6 +491,7 @@ func buildGraphContinue(
 	if p.Placement.TargetStore != "" && len(p.Resume.Argv) == 0 {
 		appendUniqueWarning(p, storeLandingWarning(tgt.Module, tgt.Install, p.Placement.TargetStore))
 	}
+	emitProgress(ctx, Env{}, ProgressUpdate{Label: "finalizing plan…", Phase: "plan", Percent: 98})
 	planNative(ctx, p, in, opt)
 	return p, nil
 }
@@ -549,6 +582,9 @@ func applyGraphContinue(
 	step(fmt.Sprintf("writing %d session(s) for %s", len(ordered), spec.Name))
 	emitProgress(ctx, env, ProgressUpdate{Label: fmt.Sprintf("writing sessions (0 / %d)", len(ordered)), Phase: "write", Done: 0, Total: len(ordered), Percent: 5})
 	for nodeIdx, gn := range ordered {
+		if err := ctx.Err(); err != nil {
+			return res, err
+		}
 		if len(ordered) > 0 {
 			pct := 5 + nodeIdx*85/len(ordered)
 			emitProgress(ctx, env, ProgressUpdate{

@@ -307,6 +307,33 @@ var agentWatch = map[agent.ID]target{
 			{Version: "1.5.27", Gates: "hopsesh's hook set in hooks.json (protection and approval rules: deny and ask apply to every tool from 1.5.27)", Source: "agents/antigravity/hooks.go"},
 		},
 	},
+	"grok": {
+		Group: "local",
+		Surface: "Grok Build desktop app's agent-host-daemon session store (~/.grok/agent-host-daemon/sessions/<id>/{session.sqlite,meta.json}) and daemon data.sqlite " +
+			"(execConfig, subagentChild, sessionDeletePending, sessionCreateOwner), read and written via confined SQL; user hooks in ~/.cursor/hooks.json " +
+			"(beforeSubmitPrompt, preToolUse); skills in ~/.cursor/skills; picker-cache.json public account keys; desktop bundle verification (product.json displayBrand grok-build) " +
+			"and cursor://anysphere.cursor-deeplink/agent?id=<id> deep link",
+		Priority:    "high",
+		Tested:      "3.35.11",
+		Latest:      latest{From: "none"},
+		VersionArgv: []string{"grok-build", "--version"},
+		Watch: watch{
+			Docs:   []string{"https://x.ai/grok"},
+			Grep:   `grok-build|agent-host-daemon|sessionManifest|listingProjection|execConfig|sideChat|subagentChild|beforeSubmitPrompt|preToolUse|hooks\.json|picker-cache|deeplink|deprecat|remov|rename|breaking`,
+			Help:   [][]string{{"grok-build", "--help"}},
+			Relies: []string{"--version"},
+			Formats: []format{
+				{ID: "grok-session-manifest", What: "session.sqlite ItemTable manifest and listingProjection + content-addressed cursorDiskKV blobs", Fields: []string{"agentHost:sessionManifest", "agentHost:listingProjection", "agentKv:blob:", "agentHost:prompt:", "agentHost:turns:", "latestRootBlobIdHex", "listHeads"}, Readers: []string{"agents/grok/store.go"}},
+				{ID: "grok-session-meta", What: "sessions/<id>/meta.json sidecar", Fields: []string{"schemaVersion", "sessionId", "workspacePaths", "isArchived", "latestRootBlobIdHex"}, Readers: []string{"agents/grok/store.go"}},
+				{ID: "grok-daemon-exec-config", What: "data.sqlite daemon metadata for workspace, subagent children, side-chat forks, and delete/create markers", Fields: []string{"agentHostDaemon:execConfig:", "agentHostDaemon:subagentChild:", "agentHostDaemon:sessionDeletePending:", "agentHostDaemon:sessionCreateOwner:", "sideChat"}, Readers: []string{"agents/grok/store.go"}},
+				{ID: "grok-hooks", What: "user hooks.json contract for movement protection and approval rules", Fields: []string{"hooks.json", "beforeSubmitPrompt", "preToolUse", "additional_context", "user_message", "permission"}, Readers: []string{"agents/grok/hooks.go"}},
+			},
+		},
+		Floors: []floor{
+			{Version: "3.35.0", Gates: "reading/writing Grok Build agent-host-daemon session stores", Source: "agents/grok/grok.go"},
+			{Version: "3.35.0", Gates: "Grok Build hooks.json protection and approval rules", Source: "agents/grok/hooks.go"},
+		},
+	},
 }
 
 // antigravityReleases lists every Antigravity release, with the latest of each product.
@@ -418,6 +445,21 @@ var apps = []target{
 				{ID: "antigravity-desktop-link", What: "the app's URL scheme (CFBundleURLSchemes antigravity): its links open the home with a prompt, a plugin page or a sign-in's return; none opens a given conversation, so hopsesh says to open an app conversation there", Fields: []string{"antigravity", "CFBundleURLSchemes", "open?prompt"}, Readers: []string{"agents/antigravity/antigravity.go", "agents/antigravity/spec.go"}},
 				{ID: "antigravity-desktop-bundle", What: "the app bundle: its identifier and version", Fields: []string{"com.google.antigravity", "CFBundleShortVersionString"}, Readers: []string{"agents/antigravity/antigravity.go"}},
 				{ID: "antigravity-desktop-process", What: "the app's processes, which presence counts as the Antigravity app, and its language server, which holds the app's conversations open (language_server --subclient_type hub --app_data_dir antigravity, in the bundle's Resources/bin)", Fields: []string{"Antigravity", "Antigravity Helper", "language_server", "--subclient_type", "--app_data_dir"}, Readers: []string{"internal/core/presence/presence.go", "agents/antigravity/live.go"}},
+			},
+		},
+	},
+	{
+		ID: "grok-desktop", Name: "Grok Build desktop", Kind: "app", Group: "local", Vendor: "xAI",
+		Surface:  "the Grok Build desktop app (/Applications/Grok Build.app, verified via product.json displayBrand=grok-build), its daemon process grok-agents, and its cursor://anysphere.cursor-deeplink/agent?id=<id> URL scheme",
+		Priority: "high",
+		Latest:   latest{From: "none"},
+		Watch: watch{
+			Docs: []string{"https://x.ai/grok"},
+			Grep: `Grok Build|grok-build|grok-agents|displayBrand|cursor-deeplink|agent\?id=|deprecat|remov|rename|breaking`,
+			Formats: []format{
+				{ID: "grok-desktop-bundle", What: "the app bundle verified by Info.plist bundle ID and product.json displayBrand", Fields: []string{"com.todesktop.230313mzl4w4u92", "CFBundleShortVersionString", "displayBrand", "grok-build"}, Readers: []string{"agents/grok/desktop.go"}},
+				{ID: "grok-desktop-link", What: "the URL scheme that opens an exact local session in Grok Build's Agents window", Fields: []string{"cursor://anysphere.cursor-deeplink/agent?id="}, Readers: []string{"agents/grok/desktop.go"}},
+				{ID: "grok-desktop-process", What: "the app and daemon processes counted as Grok Build desktop", Fields: []string{"Grok Build", "grok-agents"}, Readers: []string{"internal/core/presence/presence.go"}},
 			},
 		},
 	},

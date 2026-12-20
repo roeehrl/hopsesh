@@ -169,3 +169,54 @@ func TestNoSQL(t *testing.T) {
 		t.Fatal("a Spec without SQLTables must get no SQL")
 	}
 }
+
+func TestConfinedSQLGrokPatterns(t *testing.T) {
+	ctx := context.Background()
+	fh := agenttest.NewFakeHost("/home/u")
+	dataDB := "/home/u/.grok/agent-host-daemon/data.sqlite"
+	sessDB := "/home/u/.grok/agent-host-daemon/sessions/11111111-2222-4333-8444-555555555501/session.sqlite"
+	otherDB := "/home/u/.grok/agent-host-daemon/other.sqlite"
+	grokSchema := `
+CREATE TABLE ItemTable (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB);
+CREATE TABLE cursorDiskKV (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB);
+INSERT INTO ItemTable VALUES ('k', 'v');
+`
+	for _, p := range []string{dataDB, sessDB, otherDB} {
+		fh.LoadSQL(t, p)
+		if err := fh.ExecSQL(p, grokSchema); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fh.Put(dataDB+"-wal", []byte("wal"), time.Now())
+	fh.Put("/home/u/.grok/agent-host-daemon/byok.json", []byte(`{"key":"secret"}`), time.Now())
+	spec := agent.Spec{
+		ID:   "grok",
+		Name: "Grok Build",
+		Roots: []agent.Root{
+			{Name: "grok", Default: map[string]string{"*": "~/.grok"}},
+			{Name: "cursor", Default: map[string]string{"*": "~/.cursor"}},
+		},
+		Secrets:   []string{"{grok}/agent-host-daemon/byok.json", "{grok}/agent-host-daemon/mcp-auth.json", "{grok}/workspaced/auth.json", "{grok}/**/*.sqlite*"},
+		SQLFiles:  []string{"{grok}/agent-host-daemon/data.sqlite", "{grok}/agent-host-daemon/sessions/*/session.sqlite"},
+		SQLTables: []string{"ItemTable", "cursorDiskKV"},
+	}
+	in := agent.DefaultInstall(spec, fh)
+	h := agent.Confine(fh, spec, in)
+	sq, ok := agent.HostSQL(h)
+	if !ok {
+		t.Fatal("confined Grok host should expose SQL")
+	}
+	for _, p := range []string{dataDB, sessDB} {
+		if r, err := sq.Query(ctx, p, "SELECT key FROM ItemTable"); err != nil || len(r.Rows) != 1 {
+			t.Fatalf("expected SQL query on %s allowed, got %+v, %v", p, r, err)
+		}
+	}
+	if _, err := sq.Query(ctx, otherDB, "SELECT key FROM ItemTable"); !errors.Is(err, agent.ErrDenied) {
+		t.Fatalf("unlisted DB must be denied, got %v", err)
+	}
+	for _, p := range []string{sessDB, dataDB + "-wal", "/home/u/.grok/agent-host-daemon/byok.json"} {
+		if _, err := h.FS().ReadFile(p, 1<<20); !errors.Is(err, agent.ErrDenied) {
+			t.Fatalf("raw ReadFile(%s) must be denied, got %v", p, err)
+		}
+	}
+}

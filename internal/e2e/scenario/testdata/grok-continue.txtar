@@ -1,0 +1,30 @@
+# A Claude Code session continues in Grok Build on the same machine, notices hooks install
+# into ~/.cursor/hooks.json, and undo removes the unused Grok Build session.
+[windows] skip 'hopsesh does not install its Grok Build hooks on Windows yet'
+git-repo proj https://github.com/example/proj.git
+claude-session 11111111-2222-4333-8444-555555555555 proj 'Fix the parser' 'please fix the parser in'
+grok-conv -title 'Refactor cache layer' 22222222-2222-4333-8444-555555555501 proj 'Refactor the cache layer.' 'Updated TTL handling.'
+
+exec hopsesh ls --host local --agent grok --json
+stdout '"title": "Refactor cache layer"'
+
+exec hopsesh pull 11111111-2222-4333-8444-555555555555 --in grok --yes --json
+stdout '"kind": "continue"'
+cp stdout pull.json
+result-session pull.json
+
+exec hopsesh ls --host local --agent grok --json
+stdout '"title": "Fix the parser"'
+stdout '"size": 4'
+! stdout '<user_query>'
+
+exec hopsesh notices install --agent grok
+stdout 'grok profile="": installed; trusted by the agent'
+grep '"beforeSubmitPrompt"' $HOME/.cursor/hooks.json
+grep '"preToolUse"' $HOME/.cursor/hooks.json
+grep 'notice-hook --agent ''grok''' $HOME/.cursor/hooks.json
+
+exec hopsesh undo --yes
+exec hopsesh ls --host local --agent grok --json
+! stdout 'Fix the parser'
+stdout 'Refactor cache layer'

@@ -187,3 +187,55 @@ test('slow actions keep feedback after a menu closes and respect reduced motion'
   await page.screenshot({ path: testInfo.outputPath('slow-launch.png') });
   wait.release(); await expect(page.locator('.operation-status')).toHaveCount(0);
 });
+
+test('busy status uses only the menu item label, omitting chips and subtitles', async ({ page }) => {
+  await row(page, 'Find the codeword').click();
+  await page.clock.install(); const wait = gate();
+  await page.route('**/call', async r => {
+    if (r.request().postDataJSON().m === 'Plan') { await wait.promise; await error(r); } else await r.continue();
+  });
+  await action(page, 'move', /^Continue with Codex/);
+  const note = page.locator('.operation-status');
+  await expect(note).toHaveText('Continue with Codex…');
+  await expect(note).not.toContainText('experimental');
+  await expect(note).not.toContainText('support is new');
+  await page.clock.fastForward(15001);
+  await expect(note).toHaveText('Continue with Codex… Still working…');
+  wait.release(); await expect(page.locator('.operation-status')).toHaveCount(0);
+});
+
+test('plan progress bar shows Cancel which aborts planning and closes the sheet', async ({ page }) => {
+  await row(page, 'Find the codeword').click();
+  const wait = gate(); let cancelled = false;
+  await page.route('**/call', async r => {
+    const m = r.request().postDataJSON().m;
+    if (m === 'Plan') { await wait.promise; await error(r); return; }
+    if (m === 'CancelPlan') { cancelled = true; await r.fulfill({ json: { result: null } }); return; }
+    await r.continue();
+  });
+  await action(page, 'move', /^Continue with Codex/);
+  const sheet = page.locator('#sheet');
+  await expect(sheet.getByRole('progressbar')).toBeVisible();
+  await expect(sheet).toContainText('Working out the plan…');
+  await sheet.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect.poll(() => cancelled).toBe(true);
+  await expect(sheet).toBeHidden();
+  wait.release();
+});
+
+test('plan checkbox busy status shows only the checkbox label without description', async ({ page }) => {
+  await row(page, 'Speed up the search index').click();
+  await action(page, 'move', /^Continue with Codex/);
+  const sheet = page.locator('#sheet');
+  await expect(sheet.locator('#go')).toBeEnabled();
+  const wait = gate();
+  await page.route('**/call', async r => {
+    if (r.request().postDataJSON().m === 'Plan') { await wait.promise; await r.continue(); } else await r.continue();
+  });
+  await sheet.getByRole('checkbox', { name: /Include sub-sessions/ }).uncheck();
+  const note = page.locator('.operation-status').filter({ hasText: 'Include sub-sessions' });
+  await expect(note).toHaveText('Include sub-sessions…');
+  await expect(note).not.toContainText('Bring spawned');
+  wait.release();
+  await expect(sheet.locator('#go')).toBeEnabled();
+});

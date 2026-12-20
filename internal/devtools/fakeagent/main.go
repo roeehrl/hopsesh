@@ -26,6 +26,9 @@ func main() {
 	if name == "agy" {
 		os.Exit(fakeagent.Agy())
 	}
+	if name == "grok-build" {
+		os.Exit(fakeagent.Grok())
+	}
 	if code, ok := fakeagent.Vendor(name); ok {
 		os.Exit(code)
 	}

@@ -7,9 +7,12 @@ stdout '"id": "codex"'
 stdout '"version": "0.153.2"'
 stdout '"id": "opencode"'
 stdout '"version": "2.3.0"'
+stdout '"id": "grok"'
+stdout '"version": "3.35.11"'
 grep '^claude --version' $WORK/agents.log
 grep '^codex --version' $WORK/agents.log
 grep '^opencode --version' $WORK/agents.log
+grep '^grok-build --version' $WORK/agents.log
 
 # Each module's Spec comes with it as data: its folders, and its clouds with the drift
 # watch list.

@@ -644,15 +644,40 @@ func (m *Module) DiscoverGraph(ctx context.Context, h agent.Host, in agent.Insta
 // ReadGraph lifts the full Claude session graph (root, side-sessions, subagents, teammates,
 // optional forks, and shared notes) into IR from per-node cursors.
 func (m *Module) ReadGraph(ctx context.Context, h agent.Host, in agent.Install, root agent.Summary, cursors map[agent.SessionID]ir.Cursor, opts agent.GraphOptions) (ir.SessionGraph, error) {
-	summary, err := m.DiscoverGraph(ctx, h, in, root, opts)
-	if err != nil {
-		return ir.SessionGraph{}, err
+	var (
+		summary agent.GraphSummary
+		err     error
+	)
+	if opts.Summary != nil {
+		summary = *opts.Summary
+	} else {
+		summary, err = m.DiscoverGraph(ctx, h, in, root, opts)
+		if err != nil {
+			return ir.SessionGraph{}, err
+		}
 	}
 	g := ir.SessionGraph{
 		RootID: string(root.Key.Session),
 		Nodes:  make([]ir.SessionNode, 0, len(summary.Nodes)),
 	}
+	total := len(summary.Nodes)
 	for i, n := range summary.Nodes {
+		if err := ctx.Err(); err != nil {
+			return ir.SessionGraph{}, err
+		}
+		if i > 0 && opts.Skip[string(n.Key.Session)] {
+			continue
+		}
+		if opts.Progress != nil {
+			label := n.Title
+			if label == "" {
+				label = n.Name
+			}
+			if label == "" {
+				label = string(n.Key.Session)
+			}
+			opts.Progress(i+1, total, label)
+		}
 		cur := cursors[n.Key.Session]
 		var seg ir.Segment
 		switch {

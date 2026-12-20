@@ -2,6 +2,7 @@ package convert
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"strings"
 
@@ -45,6 +46,8 @@ type GraphRequest struct {
 	Limits           ir.Limits
 	Redact           func([]byte) ([]byte, int)
 	Nodes            map[string]GraphNodeSpec // keyed by source SessionNode.ID
+	Ctx              context.Context
+	Progress         func(done, total int, label string)
 }
 
 // NodeConversion holds the rendered items, archive bytes, and report for one converted node.
@@ -151,7 +154,22 @@ func GraphConvert(req GraphRequest) (GraphResult, error) {
 		Report: GraphReport{NodesTotal: len(ordered)},
 	}
 
-	for _, n := range ordered {
+	for idx, n := range ordered {
+		if req.Ctx != nil {
+			if err := req.Ctx.Err(); err != nil {
+				return GraphResult{}, err
+			}
+		}
+		if req.Progress != nil {
+			label := n.Title
+			if label == "" {
+				label = n.Name
+			}
+			if label == "" {
+				label = n.ID
+			}
+			req.Progress(idx+1, len(ordered), label)
+		}
 		spec := req.Nodes[n.ID]
 		if spec.SkipConvert {
 			continue

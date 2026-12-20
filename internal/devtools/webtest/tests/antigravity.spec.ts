@@ -85,7 +85,7 @@ test("the Agent filter counts Antigravity's conversations and shows only them", 
   await page.keyboard.press("Escape");
   await page.keyboard.press("Escape");
   await filter(page, /^Antigravity/, "Agent");
-  await expect(page.locator("#list-count")).toHaveText("3 of 10");
+  await expect(page.locator("#list-count")).toHaveText("3 of 11");
   await expect(agentRow(page, "Parser notes", "Antigravity")).toBeVisible();
   await expect(row(page, "Find the codeword")).toHaveCount(0);
 });
@@ -96,7 +96,7 @@ test("continue a Claude Code session in Antigravity, an Antigravity conversation
   await row(page, "Speed up the search index").click();
   const d = details(page);
   await d.getByRole("button", { name: "Move", exact: true }).click();
-  for (const other of ["Claude Code", "Codex", "OpenCode"]) await expect(page.getByRole("menuitem", { name: new RegExp(`^Continue with ${other}…`) })).toBeVisible();
+  for (const other of ["Claude Code", "Codex", "Grok Build", "OpenCode"]) await expect(page.getByRole("menuitem", { name: new RegExp(`^Continue with ${other}…`) })).toBeVisible();
   await expect(page.getByRole("menuitem", { name: /^Continue with Antigravity…/ })).toHaveCount(0);
   await page.keyboard.press("Escape");
 

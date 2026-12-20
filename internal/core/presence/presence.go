@@ -179,6 +179,10 @@ var unixNames = []rule{
 	// through it to the app. agy, the CLI, runs in a terminal and is not a host.
 	{name: "Antigravity", kind: KindApp("antigravity"), app: "Antigravity"},
 	{name: "Antigravity Helper", prefix: true, kind: KindApp("antigravity"), app: "Antigravity"},
+	// The Grok Build desktop app (Electron/Molten Glass): "Grok Build" and its daemon
+	// process "grok-agents".
+	{name: "Grok Build", prefix: true, kind: KindApp("grok"), app: "Grok Build"},
+	{name: "grok-agents", kind: KindApp("grok"), app: "Grok Build"},
 	// Editors: the macOS app and its helpers, then the Linux program.
 	{name: "Code", kind: KindIDE, app: "VS Code"},
 	{name: "Code Helper", prefix: true, kind: KindIDE, app: "VS Code"},
@@ -220,6 +224,7 @@ var windowsNames = []rule{
 	{name: "tmux", kind: KindTmux, app: "tmux"},
 	{name: "sshd", prefix: true, kind: KindSSH, app: "ssh"},
 	{name: "chatgpt", kind: KindApp("codex"), app: "ChatGPT"},
+	{name: "grok build", kind: KindApp("grok"), app: "Grok Build"},
 	{name: "code", kind: KindIDE, app: "VS Code"},
 	{name: "code - insiders", kind: KindIDE, app: "VS Code Insiders"},
 	{name: "vscodium", kind: KindIDE, app: "VSCodium"},

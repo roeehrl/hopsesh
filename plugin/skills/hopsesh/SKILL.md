@@ -1,7 +1,7 @@
 ---
 name: hopsesh
 description: >-
-  Lists coding-agent sessions (Claude Code, Codex, OpenCode and Antigravity) on this and the user's other machines, moves
+  Lists coding-agent sessions (Claude Code, Codex, OpenCode, Antigravity and Grok Build) on this and the user's other machines, moves
   one here, or continues it in another agent, with the hopsesh CLI: paths are rewritten and
   the repository, worktree and code are set up. Use when the user wants to continue, pull,
   hand off, bring back or resume a session from another computer, to continue a session in a
@@ -12,12 +12,12 @@ description: >-
 license: Apache-2.0
 compatibility: Requires the hopsesh CLI; other machines need SSH access.
 metadata:
-  hopsesh-version: "0.10.0"
+  hopsesh-version: "0.11.0"
 ---
 
 # Moving coding-agent sessions with hopsesh
 
-hopsesh finds sessions of Claude Code, Codex, OpenCode and Antigravity on this machine and the user's other machines.
+hopsesh finds sessions of Claude Code, Codex, OpenCode, Antigravity and Grok Build on this machine and the user's other machines.
 It moves a session here in the same agent, or continues it in another agent. Run it as
 `hopsesh`. Always pass `--json` and read the JSON; never scrape the text output.
 
@@ -40,7 +40,7 @@ It moves a session here in the same agent, or continues it in another agent. Run
 ## Find sessions
 
 - `hopsesh ls --json` lists every agent's sessions on this machine and every allowed machine.
-  Narrow it with `--host <machine>`, `--agent <claude|codex|opencode|antigravity>`, `--repo <text>`, `--live` or
+  Narrow it with `--host <machine>`, `--agent <claude|codex|opencode|antigravity|grok>`, `--repo <text>`, `--live` or
   `--no-git` (faster). Remote machines can take a minute; use a generous timeout. Add `--tree`
   to inspect child sub-sessions, subagents, teammates, and shared notes under a root
   (plus `--with-forks` to include linked native or desktop user forks).
@@ -51,7 +51,7 @@ It moves a session here in the same agent, or continues it in another agent. Run
   the session when it moved before; the entry is the newest copy.
 - After a move, hopsesh usually **blocks the original**: prompts there are refused with a
   "Blocked by hopsesh" reason until the session moves back (in OpenCode the prompt goes
-  through, and every tool call fails with that reason instead; in Antigravity a hopsesh
+  through, and every tool call fails with that reason instead; in Antigravity and Grok Build a hopsesh
   system message says so, and every tool call is denied with that reason). If you run in such a session,
   tell the user where the moved copy is. Never run `hopsesh unblock` yourself: only the
   user decides to continue an original, because the copies then diverge.
@@ -65,13 +65,13 @@ It moves a session here in the same agent, or continues it in another agent. Run
 
 ## Move a session here, or continue it in another agent
 
-1. `hopsesh plan <ref> --json`, adding `--in <claude|codex|opencode|antigravity>` to continue in another agent.
+1. `hopsesh plan <ref> --json`, adding `--in <claude|codex|opencode|antigravity|grok>` to continue in another agent.
    Summarise: where it comes from, the folder it continues in, the repository action
    (`repo.action`: `use`, `clone`, `needs-clone`), `sync` (code),
    `warnings` and `blockers`. For another agent also `continue.relation` (`new`, or `append`
    when only the new work goes to an earlier copy there) and `continue.report.summary` (what
-   does not carry over, such as hidden reasoning). hopsesh cannot add to a session OpenCode or
-   Antigravity has, so into those an `append` becomes `new`: a new session that continues the
+   does not carry over, such as hidden reasoning). hopsesh cannot add to a session OpenCode,
+   Antigravity or Grok Build has, so into those an `append` becomes `new`: a new session that continues the
    copy there (a warning says so). Child sub-sessions, subagents, teammates, and shared notes
    transfer with the root by default (`graph` lists them when present); pass `--root-only` for
    just the root, `--with-forks` to include linked user forks, `--children` to choose specific
@@ -101,7 +101,7 @@ briefing the other agent reads.
 `hopsesh hosts status --json` lists every machine's checks (`hopsesh`, `receiving`,
 `login`, `cli`, `copies` (every hopsesh there one version; `installs` lists them), and each
 agent folder's `hook` (OpenCode's is a plugin; Antigravity's is the `hopsesh` set in
-`~/.gemini/config/hooks.json`) and `skill`), each with a `state` (ok, warn,
+`~/.gemini/config/hooks.json`; Grok Build's is in `~/.cursor/hooks.json`) and `skill`), each with a `state` (ok, warn,
 error, off, unknown), a `reason`, and a `fix` when one exists. When a move's plan says the
 original can't be blocked (`cannotProtect`), these say why; tell the user the fix (an
 update is `hopsesh hosts setup <machine>`, which is theirs to run).

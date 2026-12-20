@@ -21,6 +21,7 @@ function item(it, level) {
     class: "pop-item" + (it.submenu ? " has-sub" : "") + (second ? " two" : "") + (it.danger ? " danger" : ""), role, tabindex: "-1", type: "button",
     "aria-checked": checked === undefined ? null : checked ? "true" : "false",
     "aria-disabled": it.disabled ? "true" : null, "aria-haspopup": it.submenu ? "menu" : null, "aria-expanded": it.submenu ? "false" : null,
+    "data-busy-label": it.busyLabel || it.label || null,
     title: it.title || null,
     onclick: (ev) => {
       ev.stopPropagation();
@@ -111,6 +112,7 @@ function patch(el, items) {
     const n = b.querySelector(".pop-n");
     if (n && it.count !== undefined) n.textContent = String(it.count);
     fill(b.querySelector(".pop-t"), it.label, it.chip || null);
+    if (it.busyLabel || it.label) b.dataset.busyLabel = it.busyLabel || it.label;
   }
 }
 
@@ -192,7 +194,7 @@ function keys(ev, el) {
       if (ev.key.length === 1 && /\S/.test(ev.key)) {
         const k = ev.key.toLowerCase();
         const order = items.slice(i + 1).concat(items.slice(0, i + 1));
-        order.find((b) => b.textContent.trim().toLowerCase().startsWith(k))?.focus();
+        order.find((b) => (b.querySelector(".pop-t")?.textContent || b.textContent).trim().toLowerCase().startsWith(k))?.focus();
       }
   }
 }
