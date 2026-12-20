@@ -16,7 +16,8 @@ import (
 	"github.com/roeehrl/hopsesh/sdk/ir"
 )
 
-// Codex cloud tasks through the codex binary: `codex cloud list --json` lists them, `codex
+// Codex cloud tasks through the codex binary before Codex 0.175 (cloudthreads.go has the
+// newer Codex, which has no `codex cloud`): `codex cloud list --json` lists them, `codex
 // cloud exec` starts one from a briefing on a pushed branch (with CODEX_STARTING_DIFF for a
 // small diff on a branch already pushed), `codex cloud status` and `codex cloud diff` bring
 // one back as its title, its state and its diff (the core commits the diff on a branch of
@@ -67,8 +68,14 @@ func (m *Module) ParseCloudLink(s string) (string, agent.SessionID, bool) {
 	return cloudName, agent.SessionID(s), true
 }
 
-// CloudURL is the task's page.
-func (m *Module) CloudURL(_ string, id agent.SessionID) string { return taskBase + string(id) }
+// CloudURL is the task's page; a Cloud thread (Codex 0.175 and newer) has no link of its
+// own that the CLI prints, so its page is Codex's.
+func (m *Module) CloudURL(_ string, id agent.SessionID) string {
+	if threadID.MatchString(string(id)) {
+		return threadsHome
+	}
+	return taskBase + string(id)
+}
 
 // cloudRun runs a codex cloud command here, without the variables the cloud must not
 // inherit.
@@ -81,7 +88,11 @@ func cloudRun(ctx context.Context, h agent.Host, o agent.RunOptions, args ...str
 }
 
 // NewCloudEnvs says why codex lists no cloud environment where the user made one.
-const NewCloudEnvs = "Codex can't see any cloud environments from its command line. Environments made in today's Codex cloud (chatgpt.com) can't be used by the codex command yet; only older Codex cloud environments can."
+const NewCloudEnvs = "Codex can't see any cloud environments from its command line before 0.175: environments made in today's Codex cloud (chatgpt.com) work only with Codex 0.175 and newer, through `codex exec --cloud`."
+
+// envHint says how to make an environment: the CLI cannot (`codex cloud` showed them before
+// 0.175).
+const envHint = "create one in Codex cloud on chatgpt.com"
 
 // refused maps what codex printed when a cloud command failed onto the cloud sentinels.
 // "Not signed in. Please run 'codex login' to sign in with ChatGPT" (also an API-key login)
@@ -91,6 +102,8 @@ func refused(msg string) error {
 	l := strings.ToLower(msg)
 	first := strings.TrimPrefix(firstLine(msg), "Error: ")
 	switch {
+	case unrecognized(msg):
+		return errRemoved("Codex 0.175 removed `codex cloud` and `codex apply`; hopsesh starts Codex cloud threads with `codex exec --cloud` there, and can't list them or bring them back")
 	case strings.Contains(l, "not signed in"), strings.Contains(l, "not logged in"), strings.Contains(l, "codex login"),
 		httpCode(l, "401"), strings.Contains(l, "unauthorized"):
 		return fmt.Errorf("%w: Codex here isn't signed in with ChatGPT. Cloud tasks need a ChatGPT login", agent.ErrSignedOut)
@@ -344,7 +357,13 @@ const (
 // on with --cursor up to q.Limit), only q.Env's with --env. Code reviews are left out (they
 // bring nothing back). A recorded task the pages did not reach is asked for with `codex cloud
 // status`. The tasks carry their environment, which is how hopsesh suggests one for a hand-off.
-func (m *Module) ListCloud(ctx context.Context, h agent.Host, _ agent.Install, q agent.CloudQuery) (agent.CloudListing, error) {
+//
+// Codex 0.175 and newer have no list command: the listing is the recorded threads and tasks,
+// partial.
+func (m *Module) ListCloud(ctx context.Context, h agent.Host, in agent.Install, q agent.CloudQuery) (agent.CloudListing, error) {
+	if threadsCLI(in) {
+		return m.listThreads(q), nil
+	}
 	limit := q.Limit
 	if limit <= 0 {
 		limit = 20
@@ -365,6 +384,9 @@ func (m *Module) ListCloud(ctx context.Context, h agent.Host, _ agent.Install, q
 			return l, err
 		}
 		if r.Code != 0 {
+			if page == 0 && unrecognized(output(r)) {
+				return m.listThreads(q), nil // a Codex without `codex cloud` whose version was unknown
+			}
 			return l, refused(output(r))
 		}
 		p, err := parseList(r.Stdout)
@@ -391,6 +413,12 @@ func (m *Module) ListCloud(ctx context.Context, h agent.Host, _ agent.Install, q
 			continue
 		}
 		seen[k] = true
+		if threadID.MatchString(string(k)) {
+			// A Cloud thread a newer Codex started: this one can't ask about it.
+			l.Partial = true
+			l.Sessions = append(l.Sessions, agent.CloudSession{Key: agent.SessionKey{Agent: id, Session: k}, Cloud: cloudName, URL: threadsHome, State: agent.CloudUnknown})
+			continue
+		}
 		if !taskID.MatchString(string(k)) {
 			l.Errors = append(l.Errors, agent.SessionError{Path: "known/" + string(k), Err: errors.New("not a Codex cloud task id")})
 			continue
@@ -449,6 +477,9 @@ func (m *Module) status(ctx context.Context, h agent.Host, tid agent.SessionID) 
 			return taskStatus{}, &agent.FormatError{Path: "codex cloud status", Err: fmt.Errorf("unexpected answer %q", firstLine(stripANSI(string(r.Stdout))))}
 		}
 		msg := output(r)
+		if unrecognized(msg) {
+			return taskStatus{}, errRemoved(removedFetch)
+		}
 		if l := strings.ToLower(msg); httpCode(l, "404") || strings.Contains(l, "not found") && !strings.Contains(l, "environment") {
 			return taskStatus{}, fmt.Errorf("%w: Codex cloud has no task %s", agent.ErrNotFound, tid)
 		}
@@ -495,19 +526,22 @@ func parseStatus(out string) (taskStatus, bool) {
 // already pushed. With r.Code ViaStartingDiff, the diff goes with the task in
 // CODEX_STARTING_DIFF (on a branch that is already on the remote). It prints the task's link
 // (from source: util::task_url). GitHub only; an environment is needed (`codex cloud` makes
-// one; the CLI cannot).
-func (m *Module) SendCloud(ctx context.Context, h agent.Host, _ agent.Install, r agent.SendRequest) (agent.Sent, error) {
+// one; the CLI cannot). Codex 0.175 and newer start a Cloud thread with `codex exec --cloud`
+// instead (sendThread).
+func (m *Module) SendCloud(ctx context.Context, h agent.Host, in agent.Install, r agent.SendRequest) (agent.Sent, error) {
 	switch host, _, _ := strings.Cut(r.Repo, "/"); {
 	case !strings.HasPrefix(r.Brief, agent.NotePrefix):
 		return agent.Sent{}, fmt.Errorf("the briefing must start with %q", agent.NotePrefix)
 	case r.Repo != "" && host != "github.com":
 		return agent.Sent{}, fmt.Errorf("%w: this repository's remote is %s. Codex cloud needs GitHub", agent.ErrRepoUnsupported, host)
 	case strings.TrimSpace(r.Env) == "":
-		return agent.Sent{}, fmt.Errorf("%w: pick a Codex cloud environment for %s. If you have none, open `codex cloud` once to create one", agent.ErrNoEnvironment, nonEmpty(r.Repo, "this repository"))
+		return agent.Sent{}, fmt.Errorf("%w: pick a Codex cloud environment for %s. If you have none, %s", agent.ErrNoEnvironment, nonEmpty(r.Repo, "this repository"), envHint)
 	case r.Branch == "":
 		return agent.Sent{}, errors.New("no branch given: Codex cloud starts a task from a branch on the remote")
 	case r.Attempts < 0 || r.Attempts > 4:
 		return agent.Sent{}, fmt.Errorf("attempts: Codex cloud runs 1 to 4, not %d", r.Attempts)
+	case threadsCLI(in):
+		return m.sendThread(ctx, h, r)
 	}
 	args := []string{"cloud", "exec", "--env", r.Env, "--branch", r.Branch}
 	if r.Attempts > 1 {
@@ -533,6 +567,9 @@ func (m *Module) SendCloud(ctx context.Context, h agent.Host, _ agent.Install, r
 		return agent.Sent{}, err
 	}
 	if res.Code != 0 {
+		if unrecognized(output(res)) {
+			return m.sendThread(ctx, h, r) // a Codex without `codex cloud` whose version was unknown
+		}
 		return agent.Sent{}, refused(output(res))
 	}
 	tid, url := createdTask(string(res.Stdout))
@@ -580,7 +617,12 @@ func createdTask(out string) (tid, url string) {
 // (the first attempt's unified diff). The core applies the diff in its worktree and commits
 // it; the title and summary come as a short conversation (FidCode). The task's messages and
 // steps stay in the cloud: the CLI does not print them. A task still running brings no diff.
-func (m *Module) FetchCloud(ctx context.Context, h agent.Host, _ agent.Install, sid agent.SessionID, _ agent.FetchTarget) (agent.Fetched, error) {
+//
+// Codex 0.175 and newer can't: they have no status, diff or apply command.
+func (m *Module) FetchCloud(ctx context.Context, h agent.Host, in agent.Install, sid agent.SessionID, _ agent.FetchTarget) (agent.Fetched, error) {
+	if threadsCLI(in) || threadID.MatchString(string(sid)) {
+		return agent.Fetched{}, errRemoved(removedFetch)
+	}
 	if !taskID.MatchString(string(sid)) {
 		return agent.Fetched{}, fmt.Errorf("%w: %q is not a Codex cloud task id", agent.ErrNotFound, sid)
 	}
@@ -599,6 +641,8 @@ func (m *Module) FetchCloud(ctx context.Context, h agent.Host, _ agent.Install, 
 			return agent.Fetched{}, err
 		}
 		switch msg := output(r); {
+		case unrecognized(msg):
+			return agent.Fetched{}, errRemoved(removedFetch)
 		case r.Code == 0:
 			f.Code.Diff = unifiedDiff(r.Stdout)
 		case strings.Contains(strings.ToLower(msg), "no diff available"):
@@ -686,7 +730,9 @@ func diffFiles(diff []byte) []string {
 
 // TestCloud checks, read-only, that codex is signed in with ChatGPT (`codex login status`),
 // that `codex cloud --help` still has the commands this module uses, and that Codex cloud
-// answers a listing (`codex cloud list --limit 1 --json`). It starts no task.
+// answers a listing (`codex cloud list --limit 1 --json`). It starts no task. With Codex
+// 0.175 and newer it checks `codex exec --help` for --cloud instead and reports what was
+// removed (testThreads).
 func (m *Module) TestCloud(ctx context.Context, h agent.Host, in agent.Install, _ string) (agent.CloudTest, error) {
 	var t agent.CloudTest
 	if err := login(ctx, h); err != nil {
@@ -700,11 +746,17 @@ func (m *Module) TestCloud(ctx context.Context, h agent.Host, in agent.Install, 
 		}
 	}
 	t.Checks = append(t.Checks, agent.CloudCheck{OK: true, Text: "signed in with " + t.Account})
+	if threadsCLI(in) {
+		return m.testThreads(ctx, h, t)
+	}
 	r, err := cloudRun(ctx, h, agent.RunOptions{Timeout: 20 * time.Second}, "cloud", "--help")
 	if err != nil {
 		return t, err
 	}
 	help := string(r.Stdout) + string(r.Stderr)
+	if unrecognized(help) {
+		return m.testThreads(ctx, h, t) // a Codex without `codex cloud` whose version was unknown
+	}
 	var missing []string
 	for _, c := range []string{"exec", "list", "status", "diff"} {
 		if !regexp.MustCompile(`(?m)^\s+` + c + `\b`).MatchString(help) {
@@ -739,7 +791,7 @@ func (m *Module) TestCloud(ctx context.Context, h agent.Host, in agent.Install, 
 // trimSentinel is an error's words without the sentinel's.
 func trimSentinel(err error) string {
 	msg := err.Error()
-	for _, e := range []error{agent.ErrSignedOut, agent.ErrNotEligible, agent.ErrNoEnvironment, agent.ErrRepoUnsupported} {
+	for _, e := range []error{agent.ErrSignedOut, agent.ErrNotEligible, agent.ErrNoEnvironment, agent.ErrRepoUnsupported, agent.ErrUnsupported} {
 		msg = strings.TrimPrefix(msg, e.Error()+": ")
 	}
 	return msg

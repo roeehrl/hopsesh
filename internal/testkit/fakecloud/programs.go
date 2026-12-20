@@ -64,6 +64,10 @@ func Programs(dir string, vars map[string]string) map[string]func(argv []string,
 		"codex": run(func(p Proc) int {
 			p.Log("codex " + strings.Join(p.Args, " "))
 			if len(p.Args) == 1 && p.Args[0] == "--version" {
+				if v := p.Env("FAKE_CODEX_VERSION"); v != "" {
+					fmt.Fprintln(p.Stdout, "codex-cli "+v)
+					return 0
+				}
 				fmt.Fprintln(p.Stdout, CodexVersionLine)
 				return 0
 			}

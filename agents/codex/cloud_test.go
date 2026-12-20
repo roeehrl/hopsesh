@@ -62,8 +62,19 @@ func demoRepo(t *testing.T) string {
 // cloudHost is a machine where codex answers with the stand-in cloud in dir (vars on top).
 func cloudHost(t *testing.T, dir string, vars map[string]string) (agent.Host, agent.Install, *[]string, *[]agent.RunOptions) {
 	t.Helper()
+	return cloudHostAt(t, dir, vars, "0.153.2")
+}
+
+// cloudHostAt is cloudHost with the stand-in codex at version (FAKE_CODEX_VERSION).
+func cloudHostAt(t *testing.T, dir string, vars map[string]string, version string) (agent.Host, agent.Install, *[]string, *[]agent.RunOptions) {
+	t.Helper()
+	v := map[string]string{"FAKE_CODEX_VERSION": version}
+	for k, x := range vars {
+		v[k] = x
+	}
+	vars = v
 	fh := agenttest.NewFakeHost("/home/u")
-	fh.AddBinary("codex", "codex-cli 0.153.2")
+	fh.AddBinary("codex", "codex-cli "+version)
 	var argvs []string
 	var runs []agent.RunOptions
 	prog := fakecloud.Programs(dir, vars)["codex"]

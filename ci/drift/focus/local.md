@@ -248,7 +248,7 @@ Large Codex rollout analysis must stay in the Codex module. Review incremental n
 
 Version floors, formats and desktop apps (phase 4): the code gates features on versions
 (`floors` per target: Claude Code 2.1.284 hooks and 2.1.285 `--desktop`, Codex 0.129.0
-hooks and hooks/list trust and 0.156.0 `--no-daemon`, OpenCode 2.1.0 for every command,
+hooks and hooks/list trust, 0.156.0 `--no-daemon` and 0.175.0 `codex exec --cloud` for Codex cloud, OpenCode 2.1.0 for every command,
 API call and table hopsesh reads and 2.2.7 for the protection plugin, Claude desktop
 2.19675.1 resume focus). The help and schema are compared from the baseline (at or above every floor); read
 `help/<target>/floors.tsv` for what each gated feature runs at its floor and at the latest.

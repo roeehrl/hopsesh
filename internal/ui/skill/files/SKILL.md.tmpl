@@ -128,8 +128,9 @@ how to carry on there with agy itself; tell the user that.
 
 No cloud takes a conversation: the cloud agent gets a briefing (about 2,000 tokens, secrets
 masked) as its first prompt and the code on a branch. The clouds: `claude-cloud` (Claude
-Code on the web), `codex-cloud` (a Codex cloud task; only Codex cloud (legacy) tasks: the new
-Codex Cloud has no command line yet), `copilot-cloud` (a GitHub Copilot cloud agent task,
+Code on the web), `codex-cloud` (a Codex cloud task; with Codex 0.175 or newer, which removed
+`codex cloud`, a hand-off starts a Codex cloud thread that hopsesh can't list or bring back),
+`copilot-cloud` (a GitHub Copilot cloud agent task,
 through `gh`), `jules`, `devin` and `amp` (an Amp orb thread). Jules, Devin and Amp can't be
 told the starting branch, so the briefing asks them to check it out (`handoff.notes` says
 so). `{{.Bin}} clouds --json` lists the clouds and their state.

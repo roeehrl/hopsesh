@@ -220,6 +220,7 @@ var agentWatch = map[agent.ID]target{
 			{Version: "0.129.0", Gates: "the protection hooks: user hooks and hook trust read through app-server hooks/list", Source: "agents/codex/hooks.go", Methods: []string{"hooks/list"}},
 			{Version: "0.133.0", Gates: "hopsesh cd: app-server thread/resume with a cwd, recorded as thread_settings_applied", Source: "agents/codex/cd.go", Relies: []string{"resume", "--cd", "app-server"}, Methods: []string{"thread/resume"}},
 			{Version: "0.156.0", Gates: "`--no-daemon` on resume and fork in hopsesh's own terminal tabs (native writer-lock evidence)", Source: "agents/codex/ownedtab.go", Relies: []string{"--no-daemon"}},
+			{Version: "0.175.0", Gates: "Codex cloud hand-offs through `codex exec --cloud --env --json` (0.175.0 removed `codex cloud` and `codex apply`; older versions keep the legacy commands)", Source: "agents/codex/cloudthreads.go", Relies: []string{"exec", "--cloud", "--env", "--json"}},
 		},
 	},
 	"opencode": {

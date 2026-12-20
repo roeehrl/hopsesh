@@ -517,7 +517,8 @@ start from, so their briefing asks the cloud agent to check it out first.
 | Cloud | Status | Through | The conversation comes back | The code comes back |
 |---|---|---|---|---|
 | Claude Code cloud | Supported | `claude --teleport`, in a terminal | Whole, as Claude Code's own copy | Its `claude/…` branch, kept here as `hopsesh/from/claude-cloud/…` |
-| Codex cloud (legacy tasks) | Supported | `codex cloud status`, `codex cloud diff` | The task's title and what came of it, written as a session | Its diff, committed on `hopsesh/from/codex-cloud/<id>` |
+| Codex cloud (legacy tasks) | Supported with Codex before 0.175 | `codex cloud status`, `codex cloud diff` | The task's title and what came of it, written as a session | Its diff, committed on `hopsesh/from/codex-cloud/<id>` |
+| Codex cloud (threads) | Hand-off only, Codex 0.175 and newer | Nothing: Codex 0.175 removed `codex cloud` and `codex apply` | Stays in Codex cloud | Stays in Codex cloud (have it push a branch, then pull that) |
 | GitHub Copilot cloud agent | Experimental | `gh agent-task view --log` | Its session log, as text | Its pull request's branch |
 | Amp | Experimental | `amp threads markdown` | Its thread, as text | Stays in the orb |
 | Jules | Experimental | `jules remote pull` | Stays in Jules | Its patch, committed on `hopsesh/from/jules/<id>` |
@@ -530,8 +531,14 @@ only, not against the real services. Expect rough edges, and please report what 
 The code always comes into a new worktree beside your checkout, which stays as it is. Text
 is written as a new session of the agent it was handed off from (else Claude Code; `--in
 codex` picks Codex), or, with `--append`, added to the session it was handed off from when
-that is as you left it. Only older Codex cloud environments work: the codex command can't
-use environments made in today's Codex cloud (chatgpt.com) yet. Codex cloud runs every task
+that is as you left it. Codex 0.175 removed `codex cloud` and `codex apply`. With Codex 0.175
+or newer, hopsesh starts a Codex cloud thread with `codex exec --cloud --env <environment>`
+(the briefing names the branch to check out, since that command can't pick one, and it takes
+no starting diff or extra attempts), but it can't list the thread or bring it back: open it
+with `codex agents --cloud`, `codex resume --cloud <thread id>`, the Codex app or chatgpt.com,
+have it push its work to a branch, and pull that branch. With Codex before 0.175, only older
+Codex cloud environments work: that codex can't use environments made in today's Codex cloud
+(chatgpt.com). Codex cloud runs every task
 in an **environment** you made on the web: name it with `--env`; the plan suggests the ones
 your recent tasks used, and hopsesh remembers your pick for the repository (`hopsesh clouds
 env codex-cloud`).
