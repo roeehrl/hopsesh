@@ -506,28 +506,6 @@ func encodeAssistantStep(m protoAssistantMsg) []byte {
 	return out
 }
 
-func encodeThinkingStep(m protoThinkingMsg) []byte {
-	var inner []byte
-	inner = protowire.AppendTag(inner, 1, protowire.BytesType)
-	inner = protowire.AppendString(inner, m.Text)
-	if m.DurationMs != 0 {
-		inner = protowire.AppendTag(inner, 2, protowire.VarintType)
-		inner = protowire.AppendVarint(inner, m.DurationMs)
-	}
-	if m.StartedAtMs != 0 {
-		inner = protowire.AppendTag(inner, 3, protowire.VarintType)
-		inner = protowire.AppendVarint(inner, m.StartedAtMs)
-	}
-	if m.EndedAtMs != 0 {
-		inner = protowire.AppendTag(inner, 4, protowire.VarintType)
-		inner = protowire.AppendVarint(inner, m.EndedAtMs)
-	}
-	var out []byte
-	out = protowire.AppendTag(out, 3, protowire.BytesType)
-	out = protowire.AppendBytes(out, inner)
-	return out
-}
-
 func encodeAgentTurn(userMsgID []byte, stepIDs [][]byte) []byte {
 	var inner []byte
 	if len(userMsgID) == 32 {
@@ -732,11 +710,10 @@ func splitRootBlob(b []byte) ([]byte, []byte, error) {
 }
 
 func joinRootBlob(headerJSON, scalars []byte) []byte {
-	out := make([]byte, 4+len(headerJSON)+len(scalars))
-	binary.LittleEndian.PutUint32(out[:4], uint32(len(headerJSON)))
-	copy(out[4:], headerJSON)
-	copy(out[4+len(headerJSON):], scalars)
-	return out
+	var hdr [4]byte
+	binary.LittleEndian.PutUint32(hdr[:], uint32(len(headerJSON)))
+	out := append(hdr[:], headerJSON...)
+	return append(out, scalars...)
 }
 
 // stripUserQuery removes Grok Build's <timestamp> / <message_address> / <user_query>

@@ -181,10 +181,6 @@ func readConvHeader(h agent.Host, p string) (convHeader, bool) {
 	return hdr, true
 }
 
-func convHeaderBytes(cf convFile) ([]byte, error) {
-	return cf.encode()
-}
-
 func ensureValidMeta(cf *convFile, sid string) error {
 	man, err := cf.toSnapshot().manifest()
 	if err != nil {
@@ -214,7 +210,7 @@ func ensureValidMeta(cf *convFile, sid string) error {
 		m.WorkspacePaths = append([]string(nil), cf.Header.WorkspacePaths...)
 	}
 	if !hex64RE.MatchString(m.LatestRootBlobIDHex) {
-		return errors.New("Grok Build session manifest has invalid latestRootBlobIdHex")
+		return errors.New("the Grok Build session manifest has invalid latestRootBlobIdHex")
 	}
 	cf.Header.Meta = m
 	return nil

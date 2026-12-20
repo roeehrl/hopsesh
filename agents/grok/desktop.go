@@ -72,7 +72,7 @@ func isGrokBuildProduct(b []byte) bool {
 // CheckApp verifies that opening a Grok Build session in the desktop app is possible.
 func (*Module) CheckApp(in agent.Install, key agent.SessionKey, o agent.ResumeOptions) error {
 	if in.OS != "darwin" && in.OS != "windows" && in.OS != "linux" {
-		return fmt.Errorf("Grok Build desktop opening is unsupported on %s", in.OS)
+		return fmt.Errorf("desktop opening for Grok Build is unsupported on %s", in.OS)
 	}
 	if in.Desktop == "" {
 		why := in.DesktopWhy
@@ -82,13 +82,13 @@ func (*Module) CheckApp(in agent.Install, key agent.SessionKey, o agent.ResumeOp
 		return fmt.Errorf("%s", why)
 	}
 	if in.Profile != nil && !in.Profile.Default {
-		return fmt.Errorf("Grok Build desktop deep links cannot select this account profile")
+		return fmt.Errorf("deep links for Grok Build cannot select this account profile")
 	}
 	if !validSessionID(string(key.Session)) {
 		return fmt.Errorf("invalid Grok Build session id %q", key.Session)
 	}
 	if o.Fork || o.Prompt != "" {
-		return fmt.Errorf("Grok Build desktop opening cannot fork or send a first message")
+		return fmt.Errorf("desktop opening for Grok Build cannot fork or send a first message")
 	}
 	return nil
 }

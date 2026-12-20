@@ -121,8 +121,10 @@ func parseLsofWritePIDs(out string) []int {
 func lockOpeners(ctx context.Context, paths []string) (map[string][]int, error) {
 	if runtime.GOOS == "linux" {
 		out := map[string][]int{}
+		targets := map[devIno]string{}
 		for _, p := range paths {
-			if _, err := os.Stat(p); err != nil {
+			fi, err := os.Stat(p)
+			if err != nil {
 				if errors.Is(err, os.ErrNotExist) {
 					continue
 				}
@@ -135,11 +137,17 @@ func lockOpeners(ctx context.Context, paths []string) (map[string][]int, error) 
 			if len(pids) > 0 {
 				out[p] = pids
 			}
+			if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+				targets[devIno{dev: uint64(st.Dev), ino: uint64(st.Ino)}] = p
+			}
+		}
+		if len(targets) > 0 {
+			addLinuxWriteOpeners(targets, out)
 		}
 		return out, nil
 	}
 	var existing []string
-	pathByKey := make(map[string]string, len(paths)*2)
+	pathByKey := make(map[string]string)
 	for _, p := range paths {
 		if _, err := os.Stat(p); err != nil {
 			if errors.Is(err, os.ErrNotExist) {
@@ -252,6 +260,73 @@ func parseProcLocks(sc *bufio.Scanner, ino uint64) []int {
 		}
 	}
 	return pids
+}
+
+type devIno struct{ dev, ino uint64 }
+
+// addLinuxWriteOpeners scans /proc/<pid>/fd and /proc/<pid>/fdinfo/<fd> for processes
+// holding any target inode open for writing (O_WRONLY or O_RDWR, i.e. flags & 3 != 0).
+// /proc/locks misses SQLite daemons holding session.sqlite open between transactions.
+func addLinuxWriteOpeners(targets map[devIno]string, out map[string][]int) {
+	procEntries, err := os.ReadDir("/proc")
+	if err != nil {
+		return
+	}
+	for _, pe := range procEntries {
+		if !pe.IsDir() {
+			continue
+		}
+		pid, err := strconv.Atoi(pe.Name())
+		if err != nil || pid <= 0 {
+			continue
+		}
+		fdDir := filepath.Join("/proc", pe.Name(), "fd")
+		fds, err := os.ReadDir(fdDir)
+		if err != nil {
+			continue
+		}
+		for _, fe := range fds {
+			fi, err := os.Stat(filepath.Join(fdDir, fe.Name()))
+			if err != nil {
+				continue
+			}
+			st, ok := fi.Sys().(*syscall.Stat_t)
+			if !ok {
+				continue
+			}
+			p, match := targets[devIno{dev: uint64(st.Dev), ino: uint64(st.Ino)}]
+			if !match {
+				continue
+			}
+			info, err := os.ReadFile(filepath.Join("/proc", pe.Name(), "fdinfo", fe.Name()))
+			if err != nil {
+				continue
+			}
+			if !fdInfoWritable(string(info)) {
+				continue
+			}
+			dup := false
+			for _, existing := range out[p] {
+				if existing == pid {
+					dup = true
+					break
+				}
+			}
+			if !dup {
+				out[p] = append(out[p], pid)
+			}
+		}
+	}
+}
+
+func fdInfoWritable(content string) bool {
+	for _, line := range strings.Split(content, "\n") {
+		if val, ok := strings.CutPrefix(line, "flags:"); ok {
+			flags, err := strconv.ParseUint(strings.TrimSpace(val), 8, 64)
+			return err == nil && flags&3 != 0
+		}
+	}
+	return false
 }
 
 // processNames asks ps for each process's program name.

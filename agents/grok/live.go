@@ -28,9 +28,11 @@ func (m *Module) Live(ctx context.Context, h agent.Host, in agent.Install, ids [
 		}
 		db := sessionDBPath(h, in, string(sid))
 		wal := db + "-wal"
-		paths = append(paths, db, wal)
+		shm := db + "-shm"
+		paths = append(paths, db, wal, shm)
 		ownerByPath[db] = sid
 		ownerByPath[wal] = sid
+		ownerByPath[shm] = sid
 	}
 	if len(paths) == 0 {
 		return out, nil

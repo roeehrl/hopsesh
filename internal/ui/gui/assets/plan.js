@@ -76,7 +76,7 @@ export async function planFor(e, { target = "", sendTo = "", codeOnly = false, t
   if(!c.returnCandidate && !c.opts.targetProfile && c.profiles.length && !c.profiles.some(p=>p.default)) {
     fill(sheet,h("div",{class:"sheet-in"},h("div",{class:"sheet-body"},h("h2",{},"Choose a destination account"),
       ...c.profiles.map(p=>h("button",{class:"btn",onclick:()=>{c.opts.targetProfile=p.id;return replan()}},`${p.name} · ${p.account?.email||p.agent}`))),
-      h("div",{class:"sheet-foot"},h("button",{class:"btn",onclick:()=>sheet.close()},"Cancel"))));return;
+      h("div",{class:"sheet-foot"},h("button",{class:"btn",onclick:cancelPlan},"Cancel"))));return;
   }
   await replan();
 }
@@ -125,7 +125,7 @@ export async function chooseTarget(e) {
         h("div", { class: "target head", "aria-hidden": "true" }, h("span", {}), h("span", {}, "Machine · folder"), h("span", {}, "Opens in"), h("span", {}, "Runs as"), h("span", {}, "What carries over"), h("span", {}, "The copy left behind")),
         rows.length ? rows : h("div", { class: "empty" }, "No other place: add a machine, or an account folder."))),
     h("div", { class: "sheet-foot" }, h("span", { class: "muted", style: "flex:1 1 200px;font-size:12.5px" }, "Nothing is deleted on either machine."),
-      h("button", { class: "btn", onclick: () => sheet.close() }, "Cancel"), go)));
+      h("button", { class: "btn", onclick: cancelPlan }, "Cancel"), go)));
   sync();
 }
 
@@ -171,7 +171,7 @@ let planning = Promise.resolve();
 async function replan() {
   const c = cur;
   if (!c || c.cancelled) return;
-  if (c.busy) api("CancelPlan").catch(() => {});
+  const cancelPrev = c.planInFlight ? api("CancelPlan").catch(() => {}) : null;
   const revision = c.revision = (c.revision || 0) + 1;
   c.busy = true;
   let replanProg = null;
@@ -181,7 +181,7 @@ async function replan() {
     const foot = sheet.querySelector(".sheet-foot");
     sheet.querySelector(".replan-progress")?.remove();
     if (foot) {
-      replanProg = startMoveProgress("Updating the plan…", { onCancel: cancelPlan, cancelLabel: "Cancel" });
+      replanProg = startMoveProgress("Updating the plan…");
       replanProg.box.classList.add("replan-progress");
       foot.prepend(replanProg.box);
     }
@@ -189,10 +189,16 @@ async function replan() {
     showInitialPlanProgress(c, c.sendTo ? `Asking hopsesh on ${c.sendTo} to plan it…` : "Working out the plan…");
   }
   try {
-    const request = planning.then(() => {
+    const request = planning.then(async () => {
+      if (cancelPrev) await cancelPrev;
       if (cur !== c || c.cancelled || c.revision !== revision) return null;
-      return c.picked ? api("PlanPicked", c.picked.cloud, c.picked.id, c.opts.targetDir || c.picked.checkout, c.target, c.opts)
-      : c.sendTo ? api("PushPlan", c.e.key, c.sendTo, c.target, c.opts) : api("Plan", c.e.machine, c.e.key, c.target, c.opts);
+      c.planInFlight = true;
+      try {
+        return await (c.picked ? api("PlanPicked", c.picked.cloud, c.picked.id, c.opts.targetDir || c.picked.checkout, c.target, c.opts)
+          : c.sendTo ? api("PushPlan", c.e.key, c.sendTo, c.target, c.opts) : api("Plan", c.e.machine, c.e.key, c.target, c.opts));
+      } finally {
+        if (cur === c && c.revision === revision) c.planInFlight = false;
+      }
     });
     planning = request.catch(() => {});
     const p = await request;
@@ -657,7 +663,7 @@ function render() {
         : conflict ? `Creates a separate ${p.agent} session from ${p.fromAgent}. The existing destination conversation is unchanged.` : endOriginalFirst
         ? "Ends only the original session. Saved history stays intact. You review again before adding new work."
         : `New work is added only when you ${p.continue ? "continue" : p.machine ? "send it" : "hop"}. The original on ${p.machine ? sys.here : sourcePlace(p)} is never deleted.`),
-      h("button", { class: "btn", onclick: () => sheet.close() }, conflict ? "Cancel return" : "Cancel"),
+      h("button", { class: "btn", onclick: cancelPlan }, conflict ? "Cancel return" : "Cancel"),
       reviewConflict ? h("button", {id:"review-separate",class:"btn primary big",disabled:cur.busy,onclick:reviewSeparate},`Review separate ${p.agent} session`)
         : endOriginalFirst ? h("button",{id:"end-original",class:"btn primary big",disabled:cur.busy,onclick:endOriginal},"End original session and check again") : launchControl(p,blocked))));
 }
@@ -837,7 +843,7 @@ function renderFetch(p) {
         : !f.terminal ? "Nothing runs in a terminal; your checkout stays as it is."
         : outside ? `${p.fromAgent} copies it in ${sys.terminal}; hopsesh picks it up when it appears.`
         : `${p.fromAgent} copies it in a tab of the hopsesh Terminal window; hopsesh picks it up when it appears.`),
-      h("button", { class: "btn", onclick: () => sheet.close() }, "Cancel"),
+      h("button", { class: "btn", onclick: cancelPlan }, "Cancel"),
       f.terminal && !f.codeOnly ? h("button", { class: "btn", disabled: blocked, onclick: () => { cur.where = outside ? "here" : "terminal"; apply(); } }, outside ? "Bring it to this window instead" : `Bring here in ${sys.terminal}`) : null,
       h("button", { class: "btn primary big", id: "go", disabled: blocked, onclick: () => { cur.where = f.terminal ? (outside ? "terminal" : "here") : ""; apply(); } },
         h("span", {}, f.codeOnly ? "Get the code" : f.terminal && outside ? `Bring here in ${sys.terminal}` : "Bring here"), h("span", { class: "kbd" }, keys("mod+enter"))))));

@@ -257,7 +257,7 @@ func (*Module) FinalizeGraph(_ context.Context, h agent.Host, in agent.Install, 
 // VerifyNativeFork confirms a fork session shares parent lineage cleanly.
 func (m *Module) VerifyNativeFork(ctx context.Context, h agent.Host, in agent.Install, parent, child agent.Summary) ([]agent.NativeInheritance, error) {
 	if child.NativeParent != parent.Key.Session {
-		return nil, fmt.Errorf("Grok Build session %s is not a native fork of %s", child.Key.Session, parent.Key.Session)
+		return nil, fmt.Errorf("the Grok Build session %s is not a native fork of %s", child.Key.Session, parent.Key.Session)
 	}
 	pSeg, err := m.Read(ctx, h, in, parent, ir.Cursor{})
 	if err != nil {

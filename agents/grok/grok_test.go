@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -17,7 +18,13 @@ import (
 
 func testHost(t *testing.T, home string) agent.Host {
 	t.Helper()
+	return testHostOS(t, home, runtime.GOOS)
+}
+
+func testHostOS(t *testing.T, home, goos string) agent.Host {
+	t.Helper()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("GROK_HOME", "")
 	t.Setenv("HOPSESH_GROK_HOME", "")
 	t.Setenv("HOPSESH_GROK_CONFIG_DIR", "")
@@ -25,9 +32,9 @@ func testHost(t *testing.T, home string) agent.Host {
 		Name:  "local",
 		Local: true,
 		Facts: host.Facts{
-			OS:   "darwin",
+			OS:   goos,
 			Home: home,
-			Env:  map[string]string{"HOME": home},
+			Env:  map[string]string{"HOME": home, "USERPROFILE": home},
 		},
 	}
 	mod := New()
@@ -53,6 +60,9 @@ func testHost(t *testing.T, home string) agent.Host {
 }
 
 func TestDetectDistinguishesGrokBuildFromCursor(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("macOS .app bundle test uses POSIX paths")
+	}
 	home := t.TempDir()
 	// Plain Cursor bundle (same CFBundleIdentifier, different displayBrand).
 	cursorApp := filepath.Join(home, "Applications", "Grok Build.app")
@@ -66,7 +76,7 @@ func TestDetectDistinguishesGrokBuildFromCursor(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(cursorApp, "Contents", "Resources", "app", "product.json"), []byte(`{"displayBrand":"cursor","nameDisplay":"Cursor"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	h := testHost(t, home)
+	h := testHostOS(t, home, "darwin")
 	mod := New()
 	in, err := mod.Detect(context.Background(), h)
 	if err != nil {

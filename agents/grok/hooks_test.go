@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -20,8 +21,8 @@ func TestHooksMergeRemoveAndProtocol(t *testing.T) {
 		Roots: map[string]string{rootGrok: filepath.Join(home, ".grok"), rootCursor: filepath.Join(home, ".cursor")},
 	}
 	hi := mod.MovementHooks(h, in, "/usr/local/bin/hopsesh")
-	if hi.Reason != "" || hi.File == nil {
-		t.Fatalf("unexpected HookIntegration: %+v", hi)
+	if hi.File == nil || (runtime.GOOS != "windows" && hi.Reason != "") || (runtime.GOOS == "windows" && hi.Reason == "") {
+		t.Fatalf("unexpected HookIntegration on %s: %+v", runtime.GOOS, hi)
 	}
 	if !hi.File.In(in, h.Path()) {
 		t.Fatalf("hook file %q not inside root %q", hi.File.Path, in.Root(rootCursor))

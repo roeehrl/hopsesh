@@ -1,4 +1,4 @@
-# hopsesh reference (version 0.10.0)
+# hopsesh reference (version 0.11.0)
 
 ## Read-only commands
 
@@ -55,7 +55,7 @@ a hand-off (a cloud session itself stays in the cloud).
 
 | Flag | Meaning |
 |---|---|
-| `--in <claude|codex|opencode|antigravity>` | continue in this agent (default: the session's own agent) |
+| `--in <claude|codex|opencode|antigravity|grok>` | continue in this agent (default: the session's own agent) |
 | `--fidelity history\|note` | another agent gets the whole conversation as text (default), or only a briefing |
 | `--native` | another agent that can replays exact tool calls as its own (experimental) |
 | `--note-file <path>` | a handoff note for the other agent's briefing |
@@ -99,5 +99,5 @@ hopsesh reads other machines over SSH and writes into the agents' data folders, 
 sandboxes usually block. `hopsesh skill install --add-rules` adds approval rules for each agent:
 the read-only commands run without asking (and, in Codex, outside its sandbox), while `pull`,
 `push`, `handoff`, `undo`, `clouds cleanup` and `clouds continue` always ask. In OpenCode the
-rules work through hopsesh's plugin, which `hopsesh notices install` adds. In Antigravity they
+rules work through hopsesh's plugin, which `hopsesh notices install` adds. In Antigravity and Grok Build they
 work through hopsesh's hook, which `hopsesh notices install` adds too.

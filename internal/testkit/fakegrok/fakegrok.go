@@ -271,9 +271,9 @@ func Seed(grokDir, sid string, opts SeedOptions, turns ...Turn) error {
 		rh["lastTurn"] = hex.EncodeToString(turnIDs[len(turnIDs)-1])
 	}
 	rhBytes, _ := json.Marshal(rh)
-	rootBlob := make([]byte, 4+len(rhBytes))
-	binary.LittleEndian.PutUint32(rootBlob[:4], uint32(len(rhBytes)))
-	copy(rootBlob[4:], rhBytes)
+	var rhHdr [4]byte
+	binary.LittleEndian.PutUint32(rhHdr[:], uint32(len(rhBytes)))
+	rootBlob := append(rhHdr[:], rhBytes...)
 	rootHex, _ := putBlob(rootBlob)
 
 	createdMs := opts.CreatedAt.UnixMilli()

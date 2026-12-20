@@ -455,15 +455,6 @@ func (s sessionSnapshot) projection() listingProjection {
 	return p
 }
 
-func (s sessionSnapshot) heldTurn() bool {
-	for k := range s.Items {
-		if strings.HasPrefix(k, prefixHeldTurn) {
-			return true
-		}
-	}
-	return false
-}
-
 // promptBlobIDs returns the ordered prompt message blob IDs (hex) for both v2 (linear)
 // and v1 (structure) manifests.
 func (s sessionSnapshot) promptBlobIDs(man sessionManifest) ([]string, []string, error) {
