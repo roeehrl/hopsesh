@@ -300,3 +300,17 @@ already exists"), the plugin API (`Plugin.define`, `execute.before`, permission 
 the session prompt hook, instruction entries, plugin storage; formats/opencode.tsv), the
 XDG folders and `OPENCODE_DB`, and the desktop app's staged CLIs. The nightly job runs the
 same tests against a pinned 2.x; the release line 1.x is not supported.
+
+Grok Build (Experimental; `agents/grok`): hopsesh reads and writes the desktop app's
+agent-host-daemon session stores (`~/.grok/agent-host-daemon/sessions/<id>/{session.sqlite,meta.json}`)
+and daemon metadata (`data.sqlite`: `execConfig`, `subagentChild`, `sessionDeletePending`,
+`sessionCreateOwner`) through confined SQL, reads public account keys from `picker-cache.json`,
+manages `beforeSubmitPrompt` and `preToolUse` hooks in `~/.cursor/hooks.json`, verifies the
+macOS app bundle via `product.json` (`displayBrand: "grok-build"`) so vanilla Cursor is never
+misdetected, and opens sessions via `cursor://anysphere.cursor-deeplink/agent?id=<id>`.
+`scripts/install-grok.sh` installs the latest unified `grok` CLI and the live
+`agent-host-harness` bundle (`agent-harness.cjs` and `harness-manifest.json`), and `grokdrift`
+checks the storage, protobuf, and hook markers against both (`snapshots/grok/grok-cli.tsv`,
+`snapshots/grok/grok-harness.tsv`). Treat any missing marker, harness manifest schema change
+(away from schema 1), renamed hook event or payload field, or changed deeplink/bundle identity
+as a break or risk.

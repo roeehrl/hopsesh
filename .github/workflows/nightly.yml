@@ -28,6 +28,8 @@ on:
       - internal/e2e/realagy*_test.go
       - internal/devtools/agydrift/**
       - scripts/install-agy.sh
+      - internal/devtools/grokdrift/**
+      - scripts/install-grok.sh
 
 permissions:
   contents: read
@@ -133,6 +135,16 @@ jobs:
       - name: agydrift, hopsesh's partial schema and databases against the latest agy's own
         if: runner.os != 'Windows'
         run: go run ./internal/devtools/agydrift -agy "$HOME/.local/bin/agy" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: install the latest Grok Build CLI and agent-host-harness
+        if: runner.os != 'Windows'
+        run: scripts/install-grok.sh latest "$RUNNER_TEMP/grok"
+      - name: grokdrift, hopsesh's Grok Build markers and harness manifest check
+        if: runner.os != 'Windows'
+        run: |
+          go run ./internal/devtools/grokdrift \
+            -grok "$RUNNER_TEMP/grok/bin/grok" \
+            -harness "$RUNNER_TEMP/grok/bin/agent-harness.cjs" \
+            -manifest "$RUNNER_TEMP/grok/bin/harness-manifest.json" | tee -a "$GITHUB_STEP_SUMMARY"
       # A turn each: a moved conversation resumes in its new folder (V1, V4), and one hopsesh
       # wrote answers from its history (V5). agy bills the key (modelProvider gemini in the
       # tests' own gemini folders) and never signs in. Not on pull requests.

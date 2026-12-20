@@ -36,6 +36,15 @@ cleaner busy status labels.
     `preToolUse` hooks in `~/.cursor/hooks.json`; `hopsesh skill install --add-rules` shares
     the `~/.agents/skills` install and writes approval rules to
     `~/.grok/hopsesh/grok/rules.json`.
+- **Full Grok Build drift coverage & automated drift fix PRs.** Added `scripts/install-grok.sh`
+  (installing the unified `grok` CLI and live `agent-host-harness` bundle with SHA-256
+  verification), `internal/devtools/grokdrift` (verifying storage, protobuf, and hook markers
+  and harness manifest schema 1), live desktop update feeds, official `docs.grok.com/build`
+  docs/changelogs, and nightly `grokdrift` checks. Added an automated `fix` job to
+  `.github/workflows/drift.yml` (`ci/drift/fix*.sh`) that produces minimal, gated,
+  test-verified pull requests on `drift/fix-<group>` for `break` and `risk` findings (with
+  GitHub tokens stripped from the model subprocess, `.github/` edits rejected, and AI
+  attribution blocked).
 
 ### Fixed
 

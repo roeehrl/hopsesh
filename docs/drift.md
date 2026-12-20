@@ -10,7 +10,7 @@ upstream targets, and its findings go into an issue in its own repository.
 
 ## How it works
 
-Three jobs:
+Four jobs:
 
 1. **probe** (no secrets) reads the manifest, the list of targets and what to watch for each,
    and gathers the facts into an `intel/` folder: the tested, baseline and latest versions,
@@ -23,10 +23,19 @@ Three jobs:
 2. **review** runs once per review group, in parallel, each with its own budget: Claude Code
    on an API key (`--safe-mode`, Read/Grep/Glob only, `dontAsk`, no session persistence)
    reads `intel/` and the repository and returns findings in the shape of
-   `ci/drift/schema.json`. This is the only job that sees the key, behind an environment.
+   `ci/drift/schema.json`. This job runs behind the review environment.
 3. **report** merges the groups' findings, renders them (third-party text is defused: no
    @mentions), uploads them, and opens, updates or closes the issue. A group without a
    report fails the run and keeps the issue open.
+4. **fix** runs when `fix` is enabled (on by default for hopsesh's own scheduled and
+   dispatched runs; opt-in for callers) and at least one `break` or `risk` finding was
+   reported. For each affected group, it runs in the review environment with GitHub tokens
+   stripped from the model subprocess, restricted editing/test tools (`--permission-mode dontAsk`,
+   `.github/` and `.git/` disallowed), and a per-group budget (`fix-budget`, default `$3.00`).
+   Every proposed change must pass `ci/drift/fix-gate.sh` (path containment, no protected
+   paths, no AI attribution, neutralized PR text, and deterministic verification) before it is
+   committed with `-s` to `drift/fix-<group>`, pushed, opened/updated as a PR labelled
+   `upstream-drift`, and linked from the tracking issue.
 
 The engine is `ci/drift/probe.sh`, `ci/drift/prompt.sh` with `prompt.md`, `ci/drift/schema.json`,
 `internal/devtools/driftmanifest` (manifest checks and feed parsing) and the report step.
@@ -126,6 +135,9 @@ jobs:
 | `issue-title` | no | `Upstream drift` | The issue's title; the targets with breaks or risks are appended (at most three named). |
 | `environment` | no | `drift-review` | Your environment the review job runs in, so its protection rules and its `ANTHROPIC_API_KEY` apply. `""` for none. |
 | `dry-run` | no | `false` | Run the probe, the prompts and the report, but pay for no review and touch no issue. |
+| `fix` | no | `false` (callers) / `true` (hopsesh) | Write verified fixes and open PRs on `drift/fix-<group>` for `break`/`risk` findings. |
+| `fix-budget` | no | `"3.00"` | Maximum US dollars per review group for the fix job (at most `99.99`). |
+| `fix-verify` | no | `""` | Optional shell command to verify automated fixes (empty uses default Go checks). |
 
 Paths must stay inside your repository (no leading `/`, no `..`).
 
@@ -133,7 +145,8 @@ Paths must stay inside your repository (no leading `/`, no `..`).
 
 | Secret | Required | What |
 |---|---|---|
-| `ANTHROPIC_API_KEY` | unless `dry-run`, or the key is a secret of `environment` | The key the review runs on. Only the review step sees it, as an environment variable; it is never printed. When the environment has a secret of the same name, GitHub uses that one. |
+| `ANTHROPIC_API_KEY` | unless `dry-run`, or the key is a secret of `environment` | The key the review and fix jobs run on. Only the review/fix steps see it, as an environment variable; it is never printed. When the environment has a secret of the same name, GitHub uses that one. |
+| `DRIFT_GITHUB_TOKEN` | no | Optional token used by the fix job to push branches and open PRs (defaults to `github.token`). Supplying a PAT lets opened PRs trigger CI workflows automatically. |
 
 ### Outputs
 
@@ -145,17 +158,19 @@ Paths must stay inside your repository (no leading `/`, no `..`).
 | `breaking` | `"true"` when a review found a break. |
 | `count` | The number of findings that are breaks or risks. |
 | `issue-url` | The issue that was opened, updated or closed; empty in a dry run or when there was none. |
+| `pull-requests` | Newline-separated PR URLs opened or updated by the fix job; empty when skipped. |
 
 A later job reads them as `needs.drift.outputs.<name>` and the files with
 `actions/download-artifact` (`name: ${{ needs.drift.outputs.findings-artifact }}`).
 
 ### Permissions
 
-The calling job must grant `contents: read`, `actions: read` and `issues: write` (GitHub
-refuses to start a called job that asks for more than its caller has). Inside, each job takes
-only what it needs: probe `contents: read` and `actions: read`, review `contents: read`,
-report `issues: write`. Your repository's issue gets the label and the comments; nothing is
-written to hopsesh.
+The calling job must grant `contents: write`, `actions: read`, `issues: write`, and
+`pull-requests: write` (GitHub refuses to start a called job that asks for more than its
+caller has). Inside, each job takes only what it needs: probe `contents: read` and
+`actions: read`, review `contents: read`, report `issues: write`, fix `contents: write`,
+`pull-requests: write`, and `issues: write`. Your repository's issue and PRs get the label
+and the comments; nothing is written to hopsesh.
 
 ### Notes
 
@@ -323,6 +338,26 @@ The nightly job installs the latest agy the same way on Linux and macOS and runs
 tests and agydrift each night; its model-turn checks (`TestRealAgyResumes*`: a moved
 conversation resumes in its new folder, one hopsesh wrote answers from its history) run only
 with the repository secret `AGY_GEMINI_API_KEY`, which agy bills instead of signing in.
+
+### Grok Build
+
+Grok Build tracks both the desktop app (`grok-desktop` via the macOS stable update endpoint,
+`grok` via the Linux stable update endpoint) and the unified CLI + live
+`agent-host-harness` bundle:
+
+- **Installer.** `installer: scripts/install-grok.sh` downloads the latest unified `grok` CLI
+  from `https://x.ai/cli/unified` (falling back to Google Cloud Storage) and verifies its
+  SHA-256 (with `2.0.25` pinned), then downloads the live `agent-host-harness` stable
+  manifest and `agent-harness.cjs` bundle (also SHA-256 checked) without signing in or
+  touching shell profiles.
+- **Checks.** `go run ./internal/devtools/grokdrift -grok {bin}/grok -harness {bin}/agent-harness.cjs -manifest {bin}/harness-manifest.json -snapshots {snapshots}`
+  reads the CLI binary, harness bundle, and manifest in memory, checking the storage table,
+  KV prefix, protobuf, and hook markers hopsesh relies on plus harness manifest schema 1.
+  It writes deterministic `grok-cli.tsv` and `grok-harness.tsv` snapshots for weekly diffing.
+- **Docs and feeds.** Official `docs.grok.com/build/**/*.md` pages (Agents Window and unified
+  CLI), `https://cursor.com/changelog/rss.xml`, and the Agent SDK changelog.
+- **Nightly.** The nightly job also installs Grok Build on Linux and macOS and runs
+  `grokdrift`.
 
 ### Movement and return coverage
 
