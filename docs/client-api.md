@@ -182,6 +182,7 @@ Works out a move or continuation. Nothing changes.
 | `withForks` | include linked native and desktop user forks when transferring a session tree |
 | `skipLive` | skip currently open child sub-sessions instead of blocking the transfer |
 | `onlyChildren` | list of child sub-session or fork IDs/prefixes/names/titles to include exclusively |
+| `includeMissingCwd` | also bring finished subagents and sub-sessions whose working directory no longer exists, working in the root session's folder (by default such subagents are skipped with a warning and other sub-sessions block) |
 
 A client rarely sets these up front: a note's action says when one is needed (below).
 

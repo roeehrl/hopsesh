@@ -77,6 +77,7 @@ a hand-off (a cloud session itself stays in the cloud).
 | `--with-forks` | include linked native and desktop user forks in a session tree transfer |
 | `--skip-live` | skip currently open child sub-sessions instead of blocking the transfer |
 | `--children <list>` | only include these child sub-sessions or forks (id, prefix, name, or title) |
+| `--include-missing-cwd` | also bring finished subagents and sub-sessions whose working directory no longer exists (a removed worktree), working in the root session's folder; by default such subagents are skipped with a warning and other sub-sessions block |
 
 ## JSON
 

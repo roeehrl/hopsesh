@@ -1175,6 +1175,8 @@ type OptsDTO struct {
 	WithForks    bool     `json:"withForks,omitempty"`
 	SkipLive     bool     `json:"skipLive,omitempty"`
 	OnlyChildren []string `json:"onlyChildren,omitempty"`
+	// IncludeMissingCWD: see move.Options.IncludeMissingCWD.
+	IncludeMissingCWD bool `json:"includeMissingCwd,omitempty"`
 }
 
 func (o OptsDTO) options(d move.Options) move.Options {
@@ -1193,6 +1195,7 @@ func (o OptsDTO) options(d move.Options) move.Options {
 	d.RuleFiles = o.RuleFiles
 	d.CarryRules, d.CodeOnly, d.AppendOriginal = o.CarryRules, o.CodeOnly, o.Append
 	d.WithChildren, d.WithForks, d.SkipLive, d.OnlyChildren = o.WithChildren, o.WithForks, o.SkipLive, o.OnlyChildren
+	d.IncludeMissingCWD = o.IncludeMissingCWD
 	if o.Via == move.ViaImport {
 		d.Via = move.ViaImport
 	}

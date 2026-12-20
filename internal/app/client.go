@@ -535,6 +535,7 @@ func (s *clientSession) plan(ctx context.Context, p clientapi.PlanParams) (*clie
 	opts := s.a.DefaultOptions()
 	opts.Fork, opts.TargetDir, opts.Clone, opts.StopLocal, opts.CarryRules = p.Fork, p.Dir, p.Clone, p.StopOpen, p.CarryRules
 	opts.WithChildren, opts.WithForks, opts.SkipLive, opts.OnlyChildren = p.WithChildren, p.WithForks, p.SkipLive, p.OnlyChildren
+	opts.IncludeMissingCWD = p.IncludeMissingCWD
 	switch p.Conflict {
 	case "", move.ConflictReplace, move.ConflictKeepBoth:
 		opts.Conflict = p.Conflict

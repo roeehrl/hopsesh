@@ -251,6 +251,7 @@ func (a *App) receiveOptions(o move.Options) move.Options {
 	d.Fidelity, d.Native, d.Note, d.Go, d.CarryRules, d.Via = o.Fidelity, o.Native, o.Note, o.Go, o.CarryRules, o.Via
 	d.RuleFiles = slices.Clone(o.RuleFiles)
 	d.WithChildren, d.WithForks, d.SkipLive, d.OnlyChildren = o.WithChildren, o.WithForks, o.SkipLive, slices.Clone(o.OnlyChildren)
+	d.IncludeMissingCWD = o.IncludeMissingCWD
 	// How much history the destination receives is the sender's choice; memory, record,
 	// archive and file budgets are this machine's resources.
 	d.Limits.ContextBudget, d.Limits.Older = o.Limits.ContextBudget, o.Limits.Older
