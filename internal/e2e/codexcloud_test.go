@@ -81,7 +81,7 @@ func TestHandoffToCodexCloudAndBack(t *testing.T) {
 	inv, p := planCodex(t, a, a.HandoffDefaults("codex-cloud"))
 	defer inv.Close()
 	hp := p.Handoff
-	want := "Pick a Codex cloud environment for github.com/example/demo. If you have none, open `codex cloud` once to create one."
+	want := "Pick a Codex cloud environment for github.com/example/demo. If you have none, create one in Codex cloud on chatgpt.com."
 	if !hp.EnvNeeded || hp.Env != "" || hp.EnvNote != want || !hasBlocker(p, want) {
 		t.Fatalf("no environment: %+v %v", hp, p.Blockers)
 	}

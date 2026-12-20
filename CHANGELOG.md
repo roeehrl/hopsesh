@@ -14,6 +14,15 @@ All notable changes to this project are documented here. The format follows
   or default), which follows the organization's admin default and may turn auto-connect on.
   The Machines page shows each folder as on, off or not set; a folder an earlier hopsesh
   turned off shows as not set until you switch it off again.
+- **Codex cloud with Codex 0.175 and newer.** Codex 0.175 removed `codex cloud` (exec,
+  list, status, diff, apply) and `codex apply`, which broke every Codex cloud hand-off,
+  listing and bring-back. With Codex 0.175 or newer, a hand-off now starts a Codex cloud
+  thread with `codex exec --cloud --env <environment>`, naming the branch to check out in the
+  briefing; a starting diff and extra attempts are refused, since that command has neither.
+  Codex no longer has a command that lists cloud threads or prints their diff, so hopsesh
+  lists the threads it started (in an unknown state) and refuses to bring one back, saying
+  what was removed and what to do instead; the cloud test says so too. Codex before 0.175
+  works as before. (#172)
 
 ## [0.11.0] - 2026-12-20
 

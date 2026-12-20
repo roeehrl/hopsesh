@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/roeehrl/hopsesh/agents/claude"
+	"github.com/roeehrl/hopsesh/sdk/agent"
 )
 
 // Claude answers Claude Code's cloud flags as 2.1.284 does (live probes, 2026-10-04):
@@ -460,9 +461,25 @@ func claudeTeleport(p Proc, arg string) int {
 // cloud-tasks-client/src/api.rs and http.rs, cli/src/login.rs) on 2026-10-04; none was seen
 // from a real task, so each is "from source", not verified. handled is false for any other
 // call.
+//
+// With FAKE_CODEX_VERSION at 0.175.0 or later it plays the Codex without them (0.175.0
+// removed `codex cloud` and `codex apply`, openai/codex#65173): both are unrecognized
+// subcommands, and `codex exec --cloud` starts a Cloud thread instead (codexExecCloud). Its
+// help and errors are 0.179.0's.
 func Codex(p Proc) (handled bool, code int) {
 	if len(p.Args) == 0 {
 		return false, 0
+	}
+	if codexThreads(p) {
+		switch p.Args[0] {
+		case "cloud", "apply", "a":
+			return true, p.errorf(2, "error: unrecognized subcommand '%s'\n\nUsage: codex [OPTIONS] [PROMPT]\n       codex [OPTIONS] <COMMAND> [ARGS]\n\nFor more information, try '--help'.", p.Args[0])
+		case "exec", "e":
+			return codexExec(p, p.Args[1:])
+		}
+	} else if (p.Args[0] == "exec" || p.Args[0] == "e") && len(p.Args) == 2 && p.Args[1] == "--help" {
+		fmt.Fprint(p.Stdout, codexExecHelp(false))
+		return true, 0
 	}
 	switch p.Args[0] {
 	case "cloud":
@@ -1009,4 +1026,153 @@ func contains(xs []string, x string) bool {
 		}
 	}
 	return false
+}
+
+// CodexThreadsVersion is the first Codex without `codex cloud` and `codex apply`.
+const CodexThreadsVersion = "0.175.0"
+
+// codexThreads reports whether the stand-in plays a Codex without `codex cloud`
+// (FAKE_CODEX_VERSION 0.175.0 or later). It models the vendor, not a hopsesh feature, so
+// it is no drift floor (the codex module's is in agents/codex/cloudthreads.go).
+func codexThreads(p Proc) bool {
+	c, ok := agent.CompareVersions(p.Env("FAKE_CODEX_VERSION"), CodexThreadsVersion)
+	return ok && c >= 0
+}
+
+// codexExecHelp is `codex exec --help` as 0.179.0 prints it, cut to its usage and the
+// options hopsesh reads; before 0.175 it has no --cloud and --env.
+func codexExecHelp(threads bool) string {
+	cloud := ""
+	if threads {
+		cloud = "      --cloud\n          Open the session on Codex Cloud\n\n      --env <ENV_ID>\n          Use this saved Cloud environment when starting a thread with --cloud\n\n"
+	}
+	return "Run Codex non-interactively\n\nUsage: codex exec [OPTIONS] [PROMPT]\n       codex exec [OPTIONS] <COMMAND> [ARGS]\n\nCommands:\n" +
+		"  resume  Resume a previous session by id or pick the most recent with --last\n  fork    Fork a previous session by id into a new session\n" +
+		"  review  Run a code review against the current repository\n  help    Print this message or the help of the given subcommand(s)\n\n" +
+		"Arguments:\n  [PROMPT]\n          Initial instructions for the agent.\n\nOptions:\n" + cloud +
+		"      --json\n          Print events to stdout as JSONL\n\n  -h, --help\n          Print help (see a summary with '-h')\n"
+}
+
+// codexExec answers `codex exec --help` and `codex exec --cloud`; a local exec is not the
+// stand-in's (handled false).
+func codexExec(p Proc, args []string) (handled bool, code int) {
+	if len(args) == 1 && args[0] == "--help" {
+		fmt.Fprint(p.Stdout, codexExecHelp(true))
+		return true, 0
+	}
+	flags, pos := codexFlags(args, "--env", "--branch", "--attempts")
+	if flags["--cloud"] == "" {
+		return false, 0
+	}
+	return true, codexExecCloud(p, flags, pos)
+}
+
+// codexExecCloud starts a Cloud thread as `codex exec --cloud` does (codex-rs/exec/src/
+// remote.rs, 0.179.0): in the saved environment --env names, else in a project made from
+// the folder's GitHub origin; it prints the JSONL events thread.started and turn.started
+// with --json. The real command then waits for the turn to end; the stand-in leaves the
+// thread running and exits, as hopsesh's detach does. There is no --branch or --attempts
+// (clap refuses them), and `exec --cloud resume`, which needs a thread UUID, adds a turn.
+// The wordings of a refusal by the cloud are guesses.
+func codexExecCloud(p Proc, flags map[string]string, pos []string) int {
+	for _, f := range []string{"--branch", "--attempts"} {
+		if _, ok := flags[f]; ok {
+			return p.errorf(2, "error: unexpected argument '%s' found\n\nUsage: codex exec [OPTIONS] [PROMPT]", f)
+		}
+	}
+	switch p.fail() {
+	case "signed-out":
+		return p.errorf(1, "Error: Codex Cloud requires signing in with ChatGPT. Run 'codex login' to sign in.")
+	case "not-eligible":
+		return p.errorf(1, "Error: 403 Forbidden: Codex Cloud is not available on your plan")
+	}
+	if p.Env("FAKE_CODEX_LOGIN") == "none" {
+		return p.errorf(1, "Error: Not signed in. Please run 'codex login' to sign in with ChatGPT.")
+	}
+	st, err := p.store()
+	if err != nil {
+		return p.errorf(1, "%v", err)
+	}
+	if len(pos) > 0 && pos[0] == "resume" {
+		if len(pos) < 2 || !uuidLike(pos[1]) {
+			return p.errorf(1, "Error: remote resume requires a thread UUID")
+		}
+		if _, ok := flags["--env"]; ok {
+			return p.errorf(1, "Error: Cloud resume uses the thread's saved environment and model")
+		}
+		s, err := st.Get(pos[1])
+		if err != nil || s.Cloud != CodexCloud {
+			return p.errorf(1, "Error: thread %s not found", pos[1])
+		}
+		s.Messages = append(s.Messages, Message{Role: "user", Text: strings.Join(pos[2:], " "), Time: time.Now().UTC()})
+		s.State = StateRunning
+		if err := st.Put(s); err != nil {
+			return p.errorf(1, "%v", err)
+		}
+		codexEvents(p, flags, s.ID)
+		return 0
+	}
+	env := p.environ()
+	repo, cloneURL, branch, _, err := repoOf(env, p.Dir)
+	if err != nil {
+		return p.errorf(1, "Error: %v", err)
+	}
+	envID, envLabel := "", ""
+	if e := flags["--env"]; e != "" {
+		id, label, ok := codexEnv(p, e)
+		if !ok {
+			return p.errorf(1, "Error: saved Cloud environment '%s' not found", e)
+		}
+		envID, envLabel = id, label
+	} else if !strings.HasPrefix(repo, "github.com/") {
+		return p.errorf(1, "Error: Cloud needs a saved environment (--env) or a folder whose origin is on GitHub")
+	}
+	if p.fail() == "repo-mismatch" || !strings.HasPrefix(repo, "github.com/") {
+		return p.errorf(1, "Error: the environment's repository is not connected to %s", repo)
+	}
+	prompt := strings.Join(pos, " ")
+	if prompt == "" {
+		return p.errorf(1, "Error: no prompt provided. Pass one as an argument or pipe it via stdin.")
+	}
+	base, _ := git(env, p.Dir, "ls-remote", "origin", "refs/heads/"+branch)
+	if f := strings.Fields(base); len(f) > 0 {
+		base = f[0]
+	}
+	s, err := st.Seed(Session{ID: newUUID(), Cloud: CodexCloud, Title: clip(prompt, 60), Repo: repo, CloneURL: cloneURL, Branch: branch,
+		Base: base, Code: "branch", Env: envID, EnvLabel: envLabel, Attempts: 1, Messages: []Message{{Role: "user", Text: prompt, Time: time.Now().UTC()}}})
+	if err != nil {
+		return p.errorf(1, "%v", err)
+	}
+	codexEvents(p, flags, s.ID)
+	return 0
+}
+
+// codexEvents prints a started turn's first events: JSONL with --json, else exec's human
+// lines (on standard error, as exec writes them).
+func codexEvents(p Proc, flags map[string]string, thread string) {
+	if flags["--json"] == "" {
+		fmt.Fprintf(p.Stderr, "session id: %s\n", thread)
+		return
+	}
+	fmt.Fprintf(p.Stdout, "{\"type\":\"thread.started\",\"thread_id\":%q}\n{\"type\":\"turn.started\"}\n", thread)
+}
+
+// uuidLike reports whether s has a UUID's form.
+func uuidLike(s string) bool {
+	if len(s) != 36 {
+		return false
+	}
+	for i, c := range s {
+		switch i {
+		case 8, 13, 18, 23:
+			if c != '-' {
+				return false
+			}
+		default:
+			if !strings.ContainsRune("0123456789abcdefABCDEF", c) {
+				return false
+			}
+		}
+	}
+	return true
 }

@@ -16,7 +16,7 @@ stdout '✓ codex cloud list answered'
 stdout '· Codex can.t see any cloud environments from its command line'
 
 ! exec hopsesh handoff claude/11111111 --to codex-cloud --yes
-stderr 'Pick a Codex cloud environment for github.com/example/demo. If you have none, open `codex cloud` once to create one.'
+stderr 'Pick a Codex cloud environment for github.com/example/demo. If you have none, create one in Codex cloud on chatgpt.com.'
 ! grep 'codex cloud exec' $WORK/agents.log
 
 exec hopsesh plan claude/11111111 --to codex-cloud --env acme-api --json
