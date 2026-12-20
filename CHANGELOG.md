@@ -41,6 +41,9 @@ All notable changes to this project are documented here. The format follows
 - **Interrupted transfers are reported.** A transfer killed part way (or whose rollback
   failed) is now listed by `hopsesh doctor` and noted before the next `hopsesh pull`, with
   its `hopsesh undo` command.
+- A transfer blocked by an open sub-session told you to "pass --fork", an option `pull`
+  and `plan` no longer have. It now says to close it or pass `--skip-live`, and a test
+  checks that every flag the planner's texts suggest exists on `plan` and `pull`.
 
 ## [0.11.0] - 2026-12-20
 

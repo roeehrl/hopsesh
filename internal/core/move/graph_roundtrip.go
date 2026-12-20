@@ -1534,7 +1534,7 @@ func planNativeGraph(ctx context.Context, p *Plan, in Input, opt Options, srcHos
 						appendUniqueWarning(p, fmt.Sprintf("skipping live sub-session %q (%s) per --skip-live", nonEmpty(gn.Title, string(gn.Key.Session)), gn.Key.Session))
 					}
 				} else {
-					p.Blockers = append(p.Blockers, fmt.Sprintf("sub-session %q (%s) is open on %s; close it, pass --skip-live, or pass --fork", nonEmpty(gn.Title, string(gn.Key.Session)), gn.Key.Session, src.Machine.Name))
+					p.Blockers = append(p.Blockers, fmt.Sprintf("sub-session %q (%s) is open on %s; close it or pass --skip-live", nonEmpty(gn.Title, string(gn.Key.Session)), gn.Key.Session, src.Machine.Name))
 				}
 			}
 			if !np.Skipped {
