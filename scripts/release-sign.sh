@@ -49,7 +49,9 @@ case "$SIGN_IDENTITY" in
 esac
 # signed_by_team fails unless a signed file or app is of TEAM.
 signed_by_team() {
-  codesign -dv "$1" 2>&1 | grep -qx "TeamIdentifier=$TEAM" || die "$(basename "$1") is not signed by team $TEAM"
+  local info
+  info="$(codesign -dv "$1" 2>&1)"
+  grep -qx "TeamIdentifier=$TEAM" <<< "$info" || die "$(basename "$1") is not signed by team $TEAM"
 }
 if [ -z "$DRY_RUN" ]; then
   xcrun notarytool history --keychain-profile "$NOTARY_PROFILE" >/dev/null 2>&1 \
