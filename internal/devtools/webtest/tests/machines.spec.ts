@@ -147,7 +147,8 @@ test("Remote Control for every session is switched on this machine's page", asyn
   const section = detail(page).locator("#remote-control-here");
   const sw = section.getByRole("switch", { name: /^Start Remote Control for every Claude Code session on / });
   await expect(sw).toHaveAttribute("aria-checked", "false", { timeout: 30_000 });
-  await expect(section).toContainText("Off");
+  // Not set yet: Claude Code follows the organization's or its own default.
+  await expect(section).toContainText("Not set: follows your organization's default");
   await sw.click();
   await expect(sw).toHaveAttribute("aria-checked", "true");
   await expect(section).toContainText("On: every new session connects");
@@ -156,6 +157,9 @@ test("Remote Control for every session is switched on this machine's page", asyn
   await expect(sw).toHaveAttribute("aria-checked", "true", { timeout: 30_000 });
   await sw.click();
   await expect(sw).toHaveAttribute("aria-checked", "false");
+  // Off is written as off (false), not left to a default.
+  await expect(section).toContainText("Off");
+  await expect(section).not.toContainText("Not set");
 });
 
 test("this Mac's page suggests MyCNC for the phone, and the suggestion can be hidden", async ({ page }) => {

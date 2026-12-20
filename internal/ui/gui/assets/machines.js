@@ -678,6 +678,12 @@ function machineDetail(r, d, extras = {}) {
 // Remote Control for every session: each agent folder's own setting there (Claude Code's
 // remoteControlAtStartup), read when the page shows and changed with one switch for all.
 const remote = new Map(); // machine ("" here) → { data, err, busy }
+// A folder's setting: on (true), off (false) or default (not set: the organization's admin
+// default or Claude Code's own applies, and Claude Code may ask before it connects). A
+// hopsesh that predates the state says only on.
+const rcState = (f) => f.state || (f.on ? "on" : "off");
+const RC_DEFAULT_SHORT = "the organization's or Claude Code's default";
+const RC_DEFAULT = "follows your organization's default, or Claude Code's, which may ask before connecting";
 function remoteSection(machine, where) {
   // The agents whose remote control hopsesh can turn on ("Claude Code").
   const rc = words(localAgents(true).filter((a) => a.capabilities?.includes("remote-control")).map((a) => a.name), " or ") || "agent";
@@ -703,12 +709,13 @@ function remoteSection(machine, where) {
     disabled: !folders.length || !!r?.busy, onclick: set });
   const state = !r || r.busy ? { state: "unknown", text: "Checking…" } : r.err ? { state: "warn", text: r.err }
     : !r.data.folders.length ? { state: "off", text: `No ${rc} folder here` }
-    : { state: on ? "ok" : "off", text: on ? "On: every new session connects" : folders.some((f) => f.on) ? "On in some folders" : "Off" };
+    : { state: on ? "ok" : "off", text: on ? "On: every new session connects" : folders.some((f) => f.on) ? "On in some folders"
+      : folders.every((f) => rcState(f) === "off") ? "Off" : folders.every((f) => rcState(f) === "default") ? `Not set: ${RC_DEFAULT}` : `Off in some folders; the others follow ${RC_DEFAULT_SHORT}` };
   const many = (r?.data?.folders || []).length > 1 || (r?.data?.folders || []).some((f) => f.reason || f.error);
   return h("section", { class: "msec", id: "remote-control-" + (machine || "here") }, h("h3", {}, "Remote Control"),
     line(state, "Every session", sw),
-    many ? r.data.folders.map((f) => line({ state: f.error ? "error" : f.reason ? "unknown" : f.on ? "ok" : "off", text: f.error || f.reason || (f.on ? "On" : "Off") }, f.agentName + (f.profileLabel ? " · " + f.profileLabel : ""))) : null,
-    h("span", { class: "muted", style: "font-size:12px" }, "Reach new sessions from claude.ai or the Claude app. Sets remoteControlAtStartup in each Claude Code folder's settings; Claude desktop's own setting covers sessions started there."));
+    many ? r.data.folders.map((f) => line({ state: f.error ? "error" : f.reason ? "unknown" : f.on ? "ok" : "off", text: f.error || f.reason || { on: "On", off: "Off", default: `Not set: follows ${RC_DEFAULT_SHORT}` }[rcState(f)] }, f.agentName + (f.profileLabel ? " · " + f.profileLabel : ""))) : null,
+    h("span", { class: "muted", style: "font-size:12px" }, "Reach new sessions from claude.ai or the Claude app. Sets remoteControlAtStartup in each Claude Code folder's settings (true for on, false for off, so an organization's default can't turn it back on); Claude desktop's own setting covers sessions started there."));
 }
 
 // The phone: MyCNC, an iPhone and iPad app for the agents on a Mac running MyCNC Host.

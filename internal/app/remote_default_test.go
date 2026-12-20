@@ -39,6 +39,12 @@ func TestRemoteDefaultsAllLocalFolders(t *testing.T) {
 	if err != nil || len(r.Folders) != 2 || r.Folders[0].On || r.Folders[1].On || !r.Local {
 		t.Fatalf("read: %+v %v", r, err)
 	}
+	// Not set: Claude Code follows the organization's or its own default.
+	for _, f := range r.Folders {
+		if f.State != agent.SettingDefault {
+			t.Fatalf("an unset folder: %+v", f)
+		}
+	}
 	on := true
 	if r, err = a.remoteDefaultsOn(ctx, m, &on); err != nil || !r.Folders[0].On || !r.Folders[1].On {
 		t.Fatalf("on: %+v %v", r, err)
@@ -51,11 +57,25 @@ func TestRemoteDefaultsAllLocalFolders(t *testing.T) {
 		t.Fatal("touched another machine's folder")
 	}
 	off := false
-	if r, err = a.remoteDefaultsOn(ctx, m, &off); err != nil || r.Folders[0].On || r.Folders[1].On {
+	if r, err = a.remoteDefaultsOn(ctx, m, &off); err != nil || r.Folders[0].On || r.Folders[1].On ||
+		r.Folders[0].State != agent.SettingOff || r.Folders[1].State != agent.SettingOff {
 		t.Fatalf("off: %+v %v", r, err)
 	}
-	if b, _ := os.ReadFile(filepath.Join(other, "settings.json")); strings.Contains(string(b), "remoteControlAtStartup") {
-		t.Fatalf("off left the key: %s", b)
+	// Off is written: with the key removed, an organization's default could turn it on.
+	if b, _ := os.ReadFile(filepath.Join(other, "settings.json")); !strings.Contains(string(b), `"remoteControlAtStartup": false`) || !strings.Contains(string(b), `"model": "opus"`) {
+		t.Fatalf("off: %s", b)
+	}
+	// An older hopsesh's off (the key removed) reads as default, as Claude Code reads it.
+	if err := os.WriteFile(filepath.Join(other, "settings.json"), []byte(`{"model":"opus"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	r, err = a.remoteDefaultsOn(ctx, m, nil)
+	states := map[string]bool{}
+	for _, f := range r.Folders {
+		states[f.State] = true
+	}
+	if err != nil || !states[agent.SettingDefault] || !states[agent.SettingOff] {
+		t.Fatalf("legacy off: %+v %v", r, err)
 	}
 }
 

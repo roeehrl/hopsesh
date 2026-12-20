@@ -21,8 +21,12 @@ type RemoteDefault struct {
 	ProfileLabel string   `json:"profileLabel,omitempty"`
 	Path         string   `json:"path,omitempty"`
 	On           bool     `json:"on"`
-	Reason       string   `json:"reason,omitempty"` // why it can't be set in this folder
-	Error        string   `json:"error,omitempty"`
+	// State is "on" (true), "off" (false) or "default" (not set: the organization's
+	// admin default or Claude Code's own applies, which may ask before it connects).
+	// A hopsesh without it said only On.
+	State  string `json:"state,omitempty"`
+	Reason string `json:"reason,omitempty"` // why it can't be set in this folder
+	Error  string `json:"error,omitempty"`
 }
 
 // RemoteDefaults are a machine's agent folders' Remote Control defaults.
@@ -39,7 +43,8 @@ func (a *App) LocalRemoteDefaults(ctx context.Context) (RemoteDefaults, error) {
 }
 
 // SetLocalRemoteDefault turns Remote Control for every session on or off in each of this
-// machine's agent folders that has the setting.
+// machine's agent folders that has the setting. Off is written as off (false), not left
+// to the organization's or the agent's default, which may be on.
 func (a *App) SetLocalRemoteDefault(ctx context.Context, on bool) (RemoteDefaults, error) {
 	return a.localRemoteDefaults(ctx, &on)
 }
@@ -98,7 +103,9 @@ func (a *App) remoteDefaultsOn(ctx context.Context, m *host.Machine, set *bool) 
 			}
 			b, err := readMovementHookFile(f.Path)
 			if err == nil {
-				rd.On, err = f.Get(b)
+				if rd.State, err = f.State(b); err == nil {
+					rd.On = rd.State == agent.SettingOn
+				}
 			}
 			if err != nil && rd.Error == "" {
 				rd.Error = err.Error()
