@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/roeehrl/hopsesh/internal/core/rewrite"
 	"github.com/roeehrl/hopsesh/internal/testkit/fakegrok"
 	"github.com/roeehrl/hopsesh/sdk/agent"
 	"github.com/roeehrl/hopsesh/sdk/ir"
@@ -16,15 +17,20 @@ type testRewriter struct {
 	redact map[string]string
 }
 
-func (r testRewriter) Text(s string, maps []agent.Mapping) string {
-	for _, m := range maps {
-		s = strings.ReplaceAll(s, m.From, m.To)
+func (testRewriter) Text(s string, maps []agent.Mapping) string {
+	var b strings.Builder
+	if _, err := rewrite.Text(strings.NewReader(s), &b, maps); err != nil {
+		return s
 	}
-	return s
+	return b.String()
 }
 
-func (r testRewriter) JSON(s string, maps []agent.Mapping) (string, error) {
-	return r.Text(s, maps), nil
+func (testRewriter) JSON(s string, maps []agent.Mapping) (string, error) {
+	var b strings.Builder
+	if _, err := rewrite.JSONL(strings.NewReader(s), &b, rewrite.Options{Mappings: maps}); err != nil {
+		return "", err
+	}
+	return b.String(), nil
 }
 
 func (r testRewriter) Secrets(s string) string {
@@ -105,14 +111,16 @@ func TestRewriteFileMerkleRehashAndRedact(t *testing.T) {
 	grokDir := filepath.Join(home, ".grok")
 	srcRepo := filepath.Join(home, "git", "src")
 	dstRepo := filepath.Join(home, "git", "dst")
+	winSrc := `C:\Users\alice\git\src`
+	winDst := `C:\Users\bob\git\dst`
 	secret := "sk-live-SUPERSECRET999"
 	if err := fakegrok.Seed(grokDir, fakegrok.DemoMain, fakegrok.SeedOptions{
 		Title: "Debug " + srcRepo,
 		CWD:   srcRepo,
 	}, fakegrok.Turn{
-		User:      "Check " + srcRepo + " with token " + secret,
-		Assistant: "Updated " + srcRepo + " cleanly.",
-		Thinking:  "Inspecting path " + srcRepo,
+		User:      "Check " + srcRepo + " and " + winSrc + " with token " + secret,
+		Assistant: "Updated " + srcRepo + " and " + winSrc + " cleanly.",
+		Thinking:  "Inspecting path " + srcRepo + " and " + winSrc,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +146,7 @@ func TestRewriteFileMerkleRehashAndRedact(t *testing.T) {
 		Key:      agent.SessionKey{Agent: id, Session: newID},
 		SourceID: fakegrok.DemoMain,
 		CWD:      dstRepo,
-		Mappings: []agent.Mapping{{From: srcRepo, To: dstRepo}},
+		Mappings: []agent.Mapping{{From: srcRepo, To: dstRepo}, {From: winSrc, To: winDst}},
 	}
 	pf := agent.PlacedFile{From: b.Files[0], ToRoot: rootGrok, ToRel: agent.AnchorRel(id, newID)}
 	rw := testRewriter{redact: map[string]string{secret: "[REDACTED]"}}
@@ -166,6 +174,9 @@ func TestRewriteFileMerkleRehashAndRedact(t *testing.T) {
 	}
 	if !strings.Contains(seg.Nodes[0].Text, dstRepo) || strings.Contains(seg.Nodes[0].Text, srcRepo) {
 		t.Fatalf("path not rewritten in prompt: %q", seg.Nodes[0].Text)
+	}
+	if !strings.Contains(seg.Nodes[0].Text, winDst) || strings.Contains(seg.Nodes[0].Text, winSrc) {
+		t.Fatalf("windows path not rewritten in prompt: %q", seg.Nodes[0].Text)
 	}
 	if !strings.Contains(seg.Nodes[0].Text, "[REDACTED]") {
 		t.Fatalf("secret not redacted in prompt: %q", seg.Nodes[0].Text)
