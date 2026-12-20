@@ -22,6 +22,10 @@ on:
         description: Probe, prompts and report only; no paid review, no issue
         type: boolean
         default: false
+      fix:
+        description: Write verified fixes and open PRs for break/risk findings
+        type: boolean
+        default: true
   workflow_call:
     inputs:
       engine-ref:
@@ -72,11 +76,28 @@ on:
         description: Probe, prompts and report only; no paid review, no issue.
         type: boolean
         default: false
+      fix:
+        description: Write verified fixes and open PRs for break/risk findings.
+        type: boolean
+        default: false
+      fix-budget:
+        description: Max US dollars per group for the fix job (at most 99.99).
+        type: string
+        default: "3.00"
+      fix-verify:
+        description: Optional shell command to verify automated fixes (empty uses default Go checks).
+        type: string
+        default: ""
     secrets:
       ANTHROPIC_API_KEY:
         description: >-
           The API key the review runs on, when it is not a secret of the environment. Never
           logged; only the review step sees it. Not needed for a dry run.
+        required: false
+      DRIFT_GITHUB_TOKEN:
+        description: >-
+          Optional token for pushing fix branches and opening PRs (defaults to github.token).
+          A PAT triggers pull-request CI checks automatically.
         required: false
     outputs:
       findings-artifact:
@@ -99,6 +120,9 @@ on:
       issue-url:
         description: The issue that was opened, updated or closed; empty in a dry run or when there was none.
         value: ${{ jobs.report.outputs.issue }}
+      pull-requests:
+        description: Newline-separated pull request URLs opened or updated by the fix job; empty when skipped.
+        value: ${{ jobs.fix.outputs.prs }}
 
 permissions: {}
 
@@ -119,6 +143,9 @@ jobs:
       groups: ${{ steps.groups.outputs.groups }}
       environment: ${{ steps.setup.outputs.environment }}
       dry-run: ${{ steps.setup.outputs.dry-run }}
+      fix: ${{ steps.setup.outputs.fix }}
+      fix-budget: ${{ steps.setup.outputs.fix-budget }}
+      fix-verify: ${{ steps.setup.outputs.fix-verify }}
       label: ${{ steps.setup.outputs.label }}
       title: ${{ steps.setup.outputs.title }}
     steps:
@@ -137,16 +164,23 @@ jobs:
           TITLE: ${{ inputs.issue-title }}
           ENVIRONMENT: ${{ inputs.environment }}
           DRY_RUN: ${{ inputs.dry-run }}
+          FIX: ${{ inputs.fix }}
+          FIX_BUDGET: ${{ inputs.fix-budget }}
+          FIX_VERIFY: ${{ inputs.fix-verify }}
         run: |
           fail() { echo "::error::$*"; exit 1; }
           if [ -n "$ENGINE_REF" ]; then
             printf '%s' "$ENGINE_REF" | grep -qE '^[0-9a-f]{40}$' || fail "engine-ref must be a full commit SHA"
             printf '%s' "$ENGINE_REPO" | grep -qE '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' || fail "engine-repository must be owner/repo"
+            FIX=${FIX:-false}
           else
             # hopsesh's own schedule and dispatch: its manifest, groups and environment.
             [ -z "$MANIFEST$FOCUS$REVIEWS" ] || fail "manifest, focus and groups need engine-ref"
             LABEL=upstream-drift TITLE="Upstream drift" ENVIRONMENT=drift-review
+            if [ "$FIX" = false ]; then FIX=false; else FIX=true; fi
           fi
+          FIX_BUDGET=${FIX_BUDGET:-3.00}
+          printf '%s' "$FIX_BUDGET" | grep -qE '^[0-9]{1,2}([.][0-9]{1,2})?$' || fail "fix-budget: US dollars (e.g. 3.00, at most 99.99)"
           if [ -n "$MANIFEST" ] && { [ -z "$FOCUS" ] || [ -z "$REVIEWS" ]; }; then
             fail "a manifest needs focus and groups"
           fi
@@ -157,10 +191,13 @@ jobs:
           done
           printf '%s' "$LABEL" | grep -qE '^[A-Za-z0-9][A-Za-z0-9 ._:-]{0,49}$' || fail "issue-label: letters, digits, space . _ : - (at most 50)"
           [ -n "$TITLE" ] && [ "${#TITLE}" -le 100 ] || fail "issue-title: 1 to 100 characters"
-          [ "$DRY_RUN" = true ] && ENVIRONMENT=
+          if [ "$DRY_RUN" = true ]; then ENVIRONMENT=""; FIX=false; fi
           {
             echo "environment=$ENVIRONMENT"
             echo "dry-run=${DRY_RUN:-false}"
+            echo "fix=$FIX"
+            echo "fix-budget=$FIX_BUDGET"
+            echo "fix-verify=$FIX_VERIFY"
             echo "label=$LABEL"
             echo "title=$TITLE"
           } >> "$GITHUB_OUTPUT"
@@ -458,3 +495,94 @@ jobs:
             echo "::error::no report from: $MISSING"
             exit 1
           fi
+
+  fix:
+    needs: [probe, review, report]
+    if: ${{ !cancelled() && needs.probe.result == 'success' && needs.probe.outputs.fix == 'true' && needs.probe.outputs.dry-run != 'true' && needs.report.outputs.count != '0' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment: ${{ needs.probe.outputs.environment }}
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    outputs:
+      prs: ${{ steps.run.outputs.prs }}
+    steps:
+      - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: check out the engine (a caller's run)
+        if: inputs.engine-ref != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ inputs.engine-repository }}
+          ref: ${{ inputs.engine-ref }}
+          path: .drift-engine
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: ${{ inputs.engine-ref != '' && '.drift-engine/go.mod' || 'go.mod' }}
+          cache-dependency-path: ${{ inputs.engine-ref != '' && '.drift-engine/go.sum' || 'go.sum' }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - name: the engine
+        env:
+          CALLED: ${{ inputs.engine-ref != '' }}
+        run: |
+          if [ "$CALLED" = true ]; then
+            mv .drift-engine "$RUNNER_TEMP/drift-engine"
+            echo "ENGINE=$RUNNER_TEMP/drift-engine" >> "$GITHUB_ENV"
+          else
+            echo "ENGINE=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+          fi
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: drift-intel
+          path: ${{ runner.temp }}/drift-intel
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: drift-findings
+          path: ${{ runner.temp }}/drift-findings
+      - name: install Claude Code (the version hopsesh is tested with)
+        run: | # zizmor: ignore[adhoc-packages]
+          version=$(find "$ENGINE/agents/claude/testdata" -mindepth 1 -maxdepth 1 -type d -exec basename {} \; | sort -V | tail -n 1)
+          npm install -g --silent --prefix "$RUNNER_TEMP/claude" "@anthropic-ai/claude-code@$version"
+          echo "$RUNNER_TEMP/claude/bin" >> "$GITHUB_PATH"
+      - name: write verified fixes and open PRs
+        id: run
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
+          PR_TOKEN: ${{ secrets.DRIFT_GITHUB_TOKEN || github.token }}
+          GH_REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch || 'main' }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          ISSUE_URL: ${{ needs.report.outputs.issue }}
+          LABEL: ${{ needs.probe.outputs.label }}
+          FIX_BUDGET: ${{ needs.probe.outputs.fix-budget }}
+          FIX_VERIFY: ${{ needs.probe.outputs.fix-verify }}
+          INTEL_DIR: ${{ runner.temp }}/drift-intel
+          FINDINGS_FILE: ${{ runner.temp }}/drift-findings/findings.json
+          OUT_DIR: ${{ runner.temp }}/drift-fixes
+          PRS_OUT: ${{ runner.temp }}/drift-prs.txt
+          SUMMARY_OUT: ${{ runner.temp }}/drift-fix-summary.md
+        run: |
+          [ -n "$ANTHROPIC_API_KEY" ] || { echo "::error::no ANTHROPIC_API_KEY for the fix job"; exit 1; }
+          "$ENGINE/ci/drift/fix.sh"
+          cat "$SUMMARY_OUT" >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "prs<<EOF"
+            cat "$PRS_OUT"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: drift-fixes
+          path: ${{ runner.temp }}/drift-fixes
+          retention-days: 90

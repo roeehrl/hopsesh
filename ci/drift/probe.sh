@@ -93,6 +93,7 @@ cli() {
     CODEX_HOME="$SCRATCH/home/.codex" CODEX_SQLITE_HOME="$SCRATCH/home/.codex" CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
     XDG_DATA_HOME="$SCRATCH/home/xdg/data" XDG_STATE_HOME="$SCRATCH/home/xdg/state" XDG_CACHE_HOME="$SCRATCH/home/xdg/cache" \
     XDG_CONFIG_HOME="$SCRATCH/home/xdg/config" OPENCODE_CONFIG_DIR="$SCRATCH/home/xdg/config/opencode" OPENCODE_DISABLE_AUTOUPDATE=1 \
+    GROK_HOME="$SCRATCH/home/.grok" HOPSESH_GROK_HOME="$SCRATCH/home/.grok" HOPSESH_GROK_CONFIG_DIR="$SCRATCH/home/.cursor" \
     TERM=dumb NO_COLOR=1 LANG=C.UTF-8 \
     "$@" < /dev/null 2>&1
 }
@@ -237,7 +238,7 @@ while read -r T <&3; do
   VERSION_OUT=
   if [ -n "$(get '.versionArgv // empty')" ]; then
     eval "set -- $(get '.versionArgv | @sh')"
-    if [ -n "$NEW" ] || command -v "$1" > /dev/null 2>&1; then
+    if { [ -n "$NEW" ] && [ -x "$NEW/bin/$1" ]; } || command -v "$1" > /dev/null 2>&1; then
       VERSION_OUT=$(cli "$NEW" "$@")
       say "" "Version output of the latest CLI (the project parses it):" "" '```' "$VERSION_OUT" '```'
       case $VERSION_OUT in
@@ -255,7 +256,7 @@ while read -r T <&3; do
     get '.watch.help[] | @sh' > "$SCRATCH/help.txt"
     while read -r argv <&4; do
       eval "set -- $argv"
-      if ! command -v "$1" > /dev/null 2>&1 && [ -z "$NEW" ]; then
+      if ! command -v "$1" > /dev/null 2>&1 && ! { [ -n "$NEW" ] && [ -x "$NEW/bin/$1" ]; }; then
         say "- \`$*\`: $1 is not installed here"
         continue
       fi

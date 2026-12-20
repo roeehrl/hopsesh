@@ -313,15 +313,37 @@ var agentWatch = map[agent.ID]target{
 			"(execConfig, subagentChild, sessionDeletePending, sessionCreateOwner), read and written via confined SQL; user hooks in ~/.cursor/hooks.json " +
 			"(beforeSubmitPrompt, preToolUse); skills in ~/.cursor/skills; picker-cache.json public account keys; desktop bundle verification (product.json displayBrand grok-build) " +
 			"and cursor://anysphere.cursor-deeplink/agent?id=<id> deep link",
-		Priority:    "high",
-		Tested:      "3.35.11",
-		Latest:      latest{From: "none"},
-		VersionArgv: []string{"grok-build", "--version"},
+		Priority:  "high",
+		Tested:    "3.35.11",
+		Latest:    latest{From: "json", Ref: grokDesktopUpdatesLinux, Field: ".productVersion"},
+		Installer: "scripts/install-grok.sh",
 		Watch: watch{
-			Docs:   []string{"https://x.ai/grok"},
-			Grep:   `grok-build|agent-host-daemon|sessionManifest|listingProjection|execConfig|sideChat|subagentChild|beforeSubmitPrompt|preToolUse|hooks\.json|picker-cache|deeplink|deprecat|remov|rename|breaking`,
-			Help:   [][]string{{"grok-build", "--help"}},
-			Relies: []string{"--version"},
+			Docs: grokDocs(
+				"agents-window/help/getting-started/install",
+				"agents-window/agent/overview",
+				"agents-window/help/ai-features/side-chats",
+				"agents-window/subagents",
+				"agents-window/hooks",
+				"agents-window/reference/third-party-hooks",
+				"agents-window/skills",
+				"agents-window/reference/deeplinks",
+				"agents-window/configuration/worktrees",
+				"whats-new",
+				"overview",
+				"features/sessions",
+				"features/subagents",
+				"features/hooks",
+				"cli/reference",
+				"cli/headless-scripting",
+			),
+			Feeds: []feed{
+				{Kind: "feed", URL: "https://cursor.com/changelog/rss.xml"},
+				{Kind: "markdown", URL: "https://docs.grok.com/build/agents-window/agent-sdk/changelog.md"},
+			},
+			Grep:   `grok-build|agent-host|agent-host-daemon|sessionManifest|listingProjection|latestRootBlobIdHex|ItemTable|cursorDiskKV|execConfig|sideChat|subagentChild|sessionDeletePending|sessionCreateOwner|beforeSubmitPrompt|preToolUse|additional_context|user_message|hooks\.json|picker-cache|deeplink|cursor-deeplink|displayBrand|session|resume|fork|worktree|subagent|deprecat|remov|rename|breaking`,
+			Help:   [][]string{{"grok", "--help"}, {"grok", "sessions", "--help"}},
+			Relies: []string{"--version", "-r", "--resume", "--fork", "--fork-session", "-s", "--session-id", "-p", "--add-dir", "--cwd", "sessions", "list", "agent-host"},
+			Checks: [][]string{{"go", "run", "./internal/devtools/grokdrift", "-grok", "{bin}/grok", "-harness", "{bin}/agent-harness.cjs", "-manifest", "{bin}/harness-manifest.json", "-snapshots", "{snapshots}"}},
 			Formats: []format{
 				{ID: "grok-session-manifest", What: "session.sqlite ItemTable manifest and listingProjection + content-addressed cursorDiskKV blobs", Fields: []string{"agentHost:sessionManifest", "agentHost:listingProjection", "agentKv:blob:", "agentHost:prompt:", "agentHost:turns:", "latestRootBlobIdHex", "listHeads"}, Readers: []string{"agents/grok/store.go"}},
 				{ID: "grok-session-meta", What: "sessions/<id>/meta.json sidecar", Fields: []string{"schemaVersion", "sessionId", "workspacePaths", "isArchived", "latestRootBlobIdHex"}, Readers: []string{"agents/grok/store.go"}},
@@ -452,10 +474,19 @@ var apps = []target{
 		ID: "grok-desktop", Name: "Grok Build desktop", Kind: "app", Group: "local", Vendor: "xAI",
 		Surface:  "the Grok Build desktop app (/Applications/Grok Build.app, verified via product.json displayBrand=grok-build), its daemon process grok-agents, and its cursor://anysphere.cursor-deeplink/agent?id=<id> URL scheme",
 		Priority: "high",
-		Latest:   latest{From: "none"},
+		Latest:   latest{From: "json", Ref: grokDesktopUpdatesDarwin, Field: ".name"},
 		Watch: watch{
-			Docs: []string{"https://x.ai/grok"},
-			Grep: `Grok Build|grok-build|grok-agents|displayBrand|cursor-deeplink|agent\?id=|deprecat|remov|rename|breaking`,
+			Docs: grokDocs(
+				"agents-window/help/getting-started/install",
+				"agents-window/agent/overview",
+				"agents-window/help/ai-features/side-chats",
+				"agents-window/subagents",
+				"agents-window/hooks",
+				"agents-window/reference/deeplinks",
+				"agents-window/configuration/worktrees",
+			),
+			Feeds: []feed{{Kind: "feed", URL: "https://cursor.com/changelog/rss.xml"}},
+			Grep:  `Grok Build|grok-build|grok-agents|displayBrand|cursor-deeplink|agent\?id=|desktop|deep.link|bundle|deprecat|remov|rename|breaking`,
 			Formats: []format{
 				{ID: "grok-desktop-bundle", What: "the app bundle verified by Info.plist bundle ID and product.json displayBrand", Fields: []string{"com.todesktop.230313mzl4w4u92", "CFBundleShortVersionString", "displayBrand", "grok-build"}, Readers: []string{"agents/grok/desktop.go"}},
 				{ID: "grok-desktop-link", What: "the URL scheme that opens an exact local session in Grok Build's Agents window", Fields: []string{"cursor://anysphere.cursor-deeplink/agent?id="}, Readers: []string{"agents/grok/desktop.go"}},
@@ -504,11 +535,17 @@ var clouds = []target{
 }
 
 const (
-	claudeChangelog = "https://raw.githubusercontent.com/anthropics/claude-code/main/CHANGELOG.md"
-	codexAppcast    = "https://persistent.oaistatic.com/codex-app-prod/appcast.xml"
-	julesDiscovery  = "https://jules.googleapis.com/$discovery/rest?version=v1alpha"
-	devinOpenAPI    = "https://docs.devin.ai/v3-openapi.json"
+	claudeChangelog          = "https://raw.githubusercontent.com/anthropics/claude-code/main/CHANGELOG.md"
+	codexAppcast             = "https://persistent.oaistatic.com/codex-app-prod/appcast.xml"
+	grokDesktopUpdatesLinux  = "https://api2.cursor.sh/updates/api/update/linux-x64/cursor/0.0.0/0000000000000000000000000000000000000000000000000000000000000000/stable"
+	grokDesktopUpdatesDarwin = "https://api2.cursor.sh/updates/api/update/darwin-arm64/cursor/0.0.0/0000000000000000000000000000000000000000000000000000000000000000/stable"
+	julesDiscovery           = "https://jules.googleapis.com/$discovery/rest?version=v1alpha"
+	devinOpenAPI             = "https://docs.devin.ai/v3-openapi.json"
 )
+
+func grokDocs(pages ...string) []string {
+	return prefixed("https://docs.grok.com/build/", ".md", pages)
+}
 
 func claudeDocs(pages ...string) []string {
 	return prefixed("https://code.claude.com/docs/en/", ".md", pages)

@@ -65,9 +65,10 @@ jobs:
 
   drift:
     permissions:
-      contents: read
+      contents: write # what drift.yml's fix job asks for; dry-run never uses it
       actions: read # the baseline: the last successful run's drift-intel artifact
       issues: write # what drift.yml's report job asks for; a dry run never uses it
+      pull-requests: write # what drift.yml's fix job asks for; dry-run never uses it
     # The self-repository form ($/...) is what zizmor asks for, but actionlint 1.7.12 cannot
     # parse it yet.
     uses: ./.github/workflows/drift.yml # zizmor: ignore[self-repository]
@@ -102,11 +103,13 @@ jobs:
           BREAKING: ${{ needs.drift.outputs.breaking }}
           COUNT: ${{ needs.drift.outputs.count }}
           ISSUE: ${{ needs.drift.outputs.issue-url }}
+          PRS: ${{ needs.drift.outputs.pull-requests }}
         run: |
           set -x
           test "$BREAKING" = false
           test "$COUNT" = 0
           test -z "$ISSUE"
+          test -z "$PRS"
           jq -e 'length == 1 and .[0].group == "sample" and .[0].findings == [] and (.[0].summary | startswith("Dry run"))' "$FINDINGS"
           grep -q '^## Summary' "$REPORT"
           grep -q '| jq |' "$REPORT"

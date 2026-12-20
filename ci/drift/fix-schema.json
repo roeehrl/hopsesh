@@ -1,0 +1,59 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["fixed", "skipped", "pr_title", "pr_summary"],
+  "properties": {
+    "fixed": {
+      "type": "array",
+      "description": "Findings that were fixed and verified in the working tree. Empty when nothing could be safely fixed.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["target", "title", "summary", "files", "verification"],
+        "properties": {
+          "target": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{1,31}$"
+          },
+          "title": { "type": "string" },
+          "summary": { "type": "string" },
+          "files": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string", "minLength": 1 },
+            "description": "Repository-relative paths created, modified, or deleted for this fix. Never include .github/ or .git/."
+          },
+          "verification": {
+            "type": "string",
+            "description": "Exact test/check command run and its outcome."
+          }
+        }
+      }
+    },
+    "skipped": {
+      "type": "array",
+      "description": "Findings that were not fixed automatically (need vendor credentials, live sessions, or a product decision).",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["target", "title", "reason"],
+        "properties": {
+          "target": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{1,31}$"
+          },
+          "title": { "type": "string" },
+          "reason": { "type": "string" }
+        }
+      }
+    },
+    "pr_title": {
+      "type": "string",
+      "description": "Short single-line pull request title (<= 72 characters, conventional commit style, zero AI attribution)."
+    },
+    "pr_summary": {
+      "type": "string",
+      "description": "Concise Markdown pull request summary describing what changed and why, with zero AI attribution."
+    }
+  }
+}
