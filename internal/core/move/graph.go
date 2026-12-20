@@ -726,7 +726,11 @@ func applyGraphContinue(
 			err = recordVendorWritten(ctx, j, tgt, h, key, req, w)
 		}
 		if err != nil {
-			return res, fmt.Errorf("writing %s (%s): %w", gn.ID, tid, err)
+			err = fmt.Errorf("writing %s (%s): %w", gn.ID, tid, err)
+			if isRoot {
+				err = errRootWrite{err}
+			}
+			return res, err
 		}
 		if w.SessionID != "" {
 			actualIDs[gn.ID] = w.SessionID
@@ -808,7 +812,7 @@ func applyGraphContinue(
 		}
 		if env.Failpoint != nil {
 			if err := env.Failpoint("native-written"); err != nil {
-				return res, err
+				return res, errFailpoint{err}
 			}
 		}
 	}
