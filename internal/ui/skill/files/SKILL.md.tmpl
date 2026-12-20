@@ -81,6 +81,9 @@ It moves a session here in the same agent, or continues it in another agent. Run
 2. Resolve blockers by asking the user, then plan again with the matching flag:
    - repository not here: `--clone` or `--to <dir>`;
    - the session is open here: `--stop-local` (or `--skip-live` when a child sub-session is open);
+   - a session or sub-session is open in an agent's desktop app (the plan says to pass
+     `--restart-app`): `--restart-app`, which quits the app and opens it again, only after the
+     user agrees;
    - a sub-session's working directory no longer exists: `--include-missing-cwd`, or leave it
      out with `--children`;
    - both copies changed (`conflict`): `--keep-both`, or for the same agent `--replace`. Never

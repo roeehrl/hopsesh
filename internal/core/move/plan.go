@@ -118,9 +118,13 @@ type Options struct {
 	App                 bool // open in the agent's desktop app
 	SyncCode            bool // bring the checkout to the session's commit
 	Push                bool // push unpushed commits on the source first
-	StopLocal           bool // quit a copy of this session that is open here
-	Conflict            string
-	OtherAccount        bool // the target is signed in to another account (set by the planner)
+	StopLocal           bool // quit a copy of this session that is open here (and open sub-sessions here)
+	// RestartApp: when an agent's desktop app (or a companion process of it) has a session
+	// of the transfer open on this machine, quit the app, transfer, and open it again
+	// (--restart-app). The plan lists them (Plan.AppRestarts); the app layer does it.
+	RestartApp   bool `json:"restartApp,omitempty"`
+	Conflict     string
+	OtherAccount bool // the target is signed in to another account (set by the planner)
 	// Continuing in another agent.
 	Fidelity convert.Fidelity // history (default) or note
 	Native   bool             // render exact tool calls as the target's own (when it can)
@@ -231,8 +235,13 @@ type Plan struct {
 	Warnings       []string `json:"warnings,omitempty"`
 	Blockers       []string `json:"blockers,omitempty"`
 	StopHere       bool     `json:"stopHere,omitempty"` // quit the copy open here first
-	Push           bool     `json:"push,omitempty"`
-	Sync           string   `json:"sync,omitempty"`
+	// StopSources are open sub-sessions on this machine that are quit first (--stop-local).
+	StopSources []agent.Summary `json:"stopSources,omitempty"`
+	// AppRestarts are desktop apps quit before the transfer and opened again after it
+	// (--restart-app).
+	AppRestarts []AppRestart `json:"appRestarts,omitempty"`
+	Push        bool         `json:"push,omitempty"`
+	Sync        string       `json:"sync,omitempty"`
 	// SyncFromSource: unpushed commits are fetched straight from the source machine.
 	SyncFromSource bool          `json:"syncFromSource,omitempty"`
 	NewName        string        `json:"newName"`
@@ -533,10 +542,19 @@ func relate(ctx context.Context, p *Plan, in Input, opt Options, storeSwitch boo
 			continue
 		}
 		if c.Live.State == agent.Live {
-			if opt.StopLocal && agent.Has(in.Target.Module, agent.CapStop) && (in.Source.Machine.Name != in.Target.Machine.Name || storeSwitch) {
+			app, appPIDs, companions, held := targetAppHold(ctx, in, c.Live)
+			working := c.Live.Status == "working" || c.Live.Status == "busy"
+			switch {
+			case opt.RestartApp && held:
+				p.addAppRestart(in.Target, app, hereCopy, appPIDs, companions, working)
+				appendUniqueWarning(p, restartAppNote(hereCopy, app.Name, working))
+			case opt.StopLocal && agent.Has(in.Target.Module, agent.CapStop) && (in.Source.Machine.Name != in.Target.Machine.Name || storeSwitch):
 				p.StopHere = true
-			} else {
+			default:
 				p.Blockers = append(p.Blockers, fmt.Sprintf("this session is open on this machine (%s); quit it first, or let hopsesh quit it (--stop-local)", nonEmpty(c.Live.Status, "live")))
+				if held {
+					appendUniqueWarning(p, restartAppHint(hereCopy, app.Name))
+				}
 			}
 		}
 		if why := changedSinceItLeft(ctx, p, in, c); why != "" {
@@ -605,6 +623,7 @@ func keepBoth(p *Plan, in Input) {
 	p.Placement.Key.Session = agent.NewSessionID(in.Target.Module, in.Target.Install, time.Now(), newID)
 	p.SetAside = nil
 	p.StopHere = false
+	p.dropHereCopyRestart()
 	kept := p.Blockers[:0]
 	for _, b := range p.Blockers {
 		if !strings.Contains(b, "open on this machine") {

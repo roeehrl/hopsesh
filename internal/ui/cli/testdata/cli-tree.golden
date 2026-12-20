@@ -182,6 +182,7 @@ hopsesh plan
   --redact
   --replace
   --repos string
+  --restart-app
   --root-only
   --run
   --skip-live
@@ -226,6 +227,7 @@ hopsesh pull
   --redact
   --replace
   --repos string
+  --restart-app
   --root-only
   --run
   --skip-live

@@ -375,6 +375,15 @@ func (m *Module) DiscoverGraph(ctx context.Context, h agent.Host, in agent.Insta
 	if liveMap, err := m.Live(ctx, h, in, ids); err == nil {
 		for i := range nodes {
 			nodes[i].Live = liveMap[nodes[i].Key.Session]
+			if li := &nodes[i].Live; li.State == agent.Live && li.Status == "" {
+				// The summaries cache has no row for it (a subagent): its sidecar says.
+				switch nodes[i].Status {
+				case "idle":
+					li.Status = "idle"
+				case "busy", "working":
+					li.Status = "working"
+				}
+			}
 		}
 	}
 

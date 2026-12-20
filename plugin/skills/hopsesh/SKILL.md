@@ -79,6 +79,8 @@ It moves a session here in the same agent, or continues it in another agent. Run
 2. Resolve blockers by asking the user, then plan again with the matching flag:
    - repository not here: `--clone` or `--to <dir>`;
    - the session is open here: `--stop-local` (or `--skip-live` when a child sub-session is open);
+     open in an agent's desktop app (the plan says to pass `--restart-app`): `--restart-app`,
+     which quits the app and opens it again, only after the user agrees;
    - both copies changed (`conflict`): `--keep-both`, or for the same agent `--replace`. Never
      pick for the user.
    - the session's own history changed since hopsesh moved it (`historyChanged`, e.g. it was
