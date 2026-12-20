@@ -115,6 +115,7 @@ hopsesh ls
   --host string
   --json
   --limit int
+  --lineage
   --live
   --no-git
   --no-local
@@ -280,6 +281,7 @@ hopsesh serve uninstall
   --json
 hopsesh show
   --json
+  --lineage
 hopsesh skill
   --json
 hopsesh skill install

@@ -114,7 +114,7 @@ Optional interfaces add capabilities, computed from what a module implements (`a
 
 **Sessions.** For each enabled module with a data folder there: `List`, then liveness, then the lineage manifests beside the sessions, then one batched git probe for every distinct folder (toplevel, remote, branch, upstream, unpushed, dirty, worktrees).
 
-**Grouping.** By repository identity (normalized remote; a checkout without a remote is grouped by path), then copies of one session (by lineage, across agents and machines, or by key) merge into one item shown by its newest copy. `hopsesh ls --json` prints `{"machines": [...], "groups": [{"identity", "name", "remote", "localCheckout", "items": [{"entry": {...}, "copies": [...]}]}]}`; an entry has `machine`, `agent`, `agentName`, `session` (with `key: {agent, session}`), `live`, `git` and `lineage`.
+**Grouping.** By repository identity (normalized remote; a checkout without a remote is grouped by path), then copies of one session (by lineage, across agents and machines, or by key) merge into one item shown by its newest copy. `hopsesh ls --json` prints `{"machines": [...], "groups": [{"identity", "name", "remote", "localCheckout", "items": [{"entry": {...}, "copies": [...]}]}]}`; an entry has `machine`, `agent`, `agentName`, `session` (with `key: {agent, session}`), `live`, `git` and `lineage`. That `lineage` is a summary: family, branches, replicas and hops, with `revisionCount`, `stateCount` and `latestRevision` in place of the revision and state lists, which grow with every message; `--lineage` prints the whole manifest (as `show --json --lineage` does for one session).
 
 ## 7. Moving a session in the same agent
 

@@ -6,6 +6,18 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+### Changed
+
+- **`ls --json` and `show --json` no longer list every lineage revision.** Each entry's
+  `lineage` keeps its family, branches, replicas and hops and now counts what it leaves out
+  (`revisionCount`, `stateCount`, `latestRevision`); the `revisions` and `states` lists,
+  which grow with every message (one `ls --tree --with-forks --json` reached 167 MB), come
+  back with the new `--lineage` flag. The app reads lineage directly and is unaffected.
+- **A session tree's plan prints each sub-session's conversion report once.** `plan --json`
+  (and `pull --json`) repeated every node's report in `graph.report.perNode`; it is now only
+  on its node (`graph.nodes[].report`), and `graph.report` keeps the totals. A 142-node plan
+  went from 279 KB to 188 KB.
+
 ### Fixed
 
 - **Remote Control for every session: off stays off.** Turning it off now writes
@@ -41,6 +53,9 @@ All notable changes to this project are documented here. The format follows
 - **Interrupted transfers are reported.** A transfer killed part way (or whose rollback
   failed) is now listed by `hopsesh doctor` and noted before the next `hopsesh pull`, with
   its `hopsesh undo` command.
+- A transfer blocked by an open sub-session told you to "pass --fork", an option `pull`
+  and `plan` no longer have. It now says to close it or pass `--skip-live`, and a test
+  checks that every flag the planner's texts suggest exists on `plan` and `pull`.
 
 ## [0.11.0] - 2026-12-20
 

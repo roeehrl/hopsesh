@@ -105,7 +105,7 @@ func buildGraphContinue(
 		p.OperationID = inOperation(in, opt)
 	}
 
-	// Enforce D6: fail fast on open children unless --fork or --skip-live is requested.
+	// Enforce D6: fail fast on open children unless --skip-live (or a client's fork option) is requested.
 	skipped := map[string]string{}
 	bySummaryID := make(map[string]agent.GraphNodeSummary, len(gs.Nodes))
 	for _, gn := range gs.Nodes {
@@ -123,7 +123,7 @@ func buildGraphContinue(
 				skipped[sid] = "live (--skip-live)"
 				p.Warnings = append(p.Warnings, fmt.Sprintf("skipping live sub-session %q (%s) per --skip-live", nonEmpty(gn.Title, sid), sid))
 			} else {
-				p.Blockers = append(p.Blockers, fmt.Sprintf("sub-session %q (%s) is open on %s; close it, pass --skip-live, or pass --fork", nonEmpty(gn.Title, sid), sid, src.Machine.Name))
+				p.Blockers = append(p.Blockers, fmt.Sprintf("sub-session %q (%s) is open on %s; close it or pass --skip-live", nonEmpty(gn.Title, sid), sid, src.Machine.Name))
 			}
 		}
 		if _, isSkipped := skipped[sid]; !isSkipped {
@@ -401,11 +401,15 @@ func buildGraphContinue(
 		cp.Report = convert.Report{Fidelity: fidelity, Capacity: rootCapacity}
 	}
 
+	// Each node's report goes on its node (np.Report below), so the plan's totals leave
+	// out the per-node list instead of printing every report twice.
+	report := gRes.Report
+	report.PerNode = nil
 	gp := &GraphPlan{
 		RootID:      in.Session.Key.Session,
 		TreeID:      rt.treeID,
 		SharedNotes: sharedNotes,
-		Report:      gRes.Report,
+		Report:      report,
 		summary:     gs,
 		graph:       filteredGraph,
 		converted:   gRes,

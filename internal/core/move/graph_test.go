@@ -181,6 +181,8 @@ func TestGraphContinueClaudeDesktopToAntigravityAndUndo(t *testing.T) {
 		t.Fatalf("expected GraphPlan with 3 nodes, got %+v", p.Graph)
 	}
 
+	assertGraphReportsOnce(t, p)
+
 	var sideTargetID string
 	for _, np := range p.Graph.Nodes {
 		if string(np.SourceID) == sideID {
@@ -567,5 +569,46 @@ func TestClaudeAntigravityRoundTripGraph(t *testing.T) {
 	_, c2Rep, _ := c2Lin.Find(agent.SessionKey{Agent: "claude", Session: agent.SessionID(child2ID)}, m.Name)
 	if _, dep := c2Lin.Departed(c2Rep); dep {
 		t.Fatal("expected untouched child2 departure cleared on return")
+	}
+}
+
+// assertGraphReportsOnce checks that a tree plan's JSON carries each converted node's report
+// once, on its node, and not again in the graph totals (a 142-node plan printed both).
+func assertGraphReportsOnce(t *testing.T, p *Plan) {
+	t.Helper()
+	b, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out struct {
+		Graph struct {
+			Nodes []struct {
+				Report *json.RawMessage `json:"report"`
+			} `json:"nodes"`
+			Report map[string]json.RawMessage `json:"report"`
+		} `json:"graph"`
+	}
+	if err := json.Unmarshal(b, &out); err != nil {
+		t.Fatal(err)
+	}
+	if _, dup := out.Graph.Report["perNode"]; dup {
+		t.Errorf("graph.report repeats every node's report in perNode")
+	}
+	for _, k := range []string{"nodesTotal", "nodesConverted", "totalUsedTokens", "totalMessages"} {
+		if _, ok := out.Graph.Report[k]; !ok {
+			t.Errorf("graph.report lost %s", k)
+		}
+	}
+	with := 0
+	for _, n := range out.Graph.Nodes {
+		if n.Report != nil {
+			with++
+		}
+	}
+	if with == 0 {
+		t.Errorf("no graph node carries its conversion report")
+	}
+	if n := p.Graph.Report.NodesConverted; with != n {
+		t.Errorf("%d node reports for %d converted nodes", with, n)
 	}
 }
