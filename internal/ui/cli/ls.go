@@ -22,7 +22,11 @@ func lsCmd() *cobra.Command {
 		Short: "List sessions of every agent on this and the allowed machines and clouds, grouped by repository",
 		Long: `Lists the sessions of every agent on this machine, the machines you allowed and the clouds you
 allowed, grouped by repository. --cloud (or a cloud's name with a colon, claude-cloud:)
-shows the cloud sessions only, with the local sessions their vendor mirrors.`,
+shows the cloud sessions only, with the local sessions their vendor mirrors.
+
+With --json each session's lineage has its branches, copies and hops, and counts its
+revisions and states (revisionCount, stateCount, latestRevision); add --lineage for every
+revision and state, which can run to megabytes for a long session.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			r, err := newRun(cmd)
@@ -132,7 +136,8 @@ shows the cloud sessions only, with the local sessions their vendor mirrors.`,
 			}
 			logins := inv.Logins()
 			if r.jsonOut {
-				out := map[string]any{"machines": inv.Machines, "clouds": inv.Clouds, "groups": groups, "relationships": inv.Relationships()}
+				fullLineage, _ := cmd.Flags().GetBool("lineage")
+				out := map[string]any{"machines": inv.Machines, "clouds": inv.Clouds, "groups": toGroupsJSON(groups, fullLineage), "relationships": inv.Relationships()}
 				// The account that ran each session (its profile is only its folder's sign-in now).
 				owners := map[string]app.SessionOwner{}
 				for _, e := range inv.Entries {
@@ -278,6 +283,7 @@ shows the cloud sessions only, with the local sessions their vendor mirrors.`,
 	cmd.Flags().Bool("tree", false, "show child sub-sessions, subagents, and forks beneath each session")
 	cmd.Flags().Bool("with-forks", false, "include native and desktop user forks in --tree output")
 	cmd.Flags().Bool("json", false, "output JSON")
+	cmd.Flags().Bool("lineage", false, lineageFlagUsage)
 	return cmd
 }
 
@@ -487,7 +493,11 @@ func showCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "show [<machine>:][<agent>/]<id-or-title>",
 		Short: "Show one session: where it is, its repository, branch, worktree and lineage",
-		Args:  cobra.ExactArgs(1),
+		Long: `Shows one session: where it is, its repository, branch, worktree and lineage.
+
+With --json the lineage has its branches, copies and hops, and counts its revisions and
+states; add --lineage for every revision and state (large for a long session).`,
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			r, err := newRun(cmd)
 			if err != nil {
@@ -502,7 +512,8 @@ func showCmd() *cobra.Command {
 				return err
 			}
 			if r.jsonOut {
-				return r.emitJSON(e)
+				fullLineage, _ := cmd.Flags().GetBool("lineage")
+				return r.emitJSON(toEntryJSON(e, fullLineage))
 			}
 			s := e.Session
 			r.printf("%s\n", s.Title)
@@ -552,6 +563,7 @@ func showCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().Bool("json", false, "output JSON")
+	cmd.Flags().Bool("lineage", false, lineageFlagUsage)
 	return cmd
 }
 

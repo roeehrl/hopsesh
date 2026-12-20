@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+### Changed
+
+- **`ls --json` and `show --json` no longer list every lineage revision.** Each entry's
+  `lineage` keeps its family, branches, replicas and hops and now counts what it leaves out
+  (`revisionCount`, `stateCount`, `latestRevision`); the `revisions` and `states` lists,
+  which grow with every message (one `ls --tree --with-forks --json` reached 167 MB), come
+  back with the new `--lineage` flag. The app reads lineage directly and is unaffected.
+
 ### Fixed
 
 - **Remote Control for every session: off stays off.** Turning it off now writes

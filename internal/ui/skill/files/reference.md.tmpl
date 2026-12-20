@@ -4,8 +4,8 @@
 
 | Command | Does |
 |---|---|
-| `{{.Bin}} ls --json [--host M] [--agent A] [--repo R] [--live] [--no-git] [--limit N] [--tree] [--with-forks]` | list sessions (with `--tree`: child sub-sessions, subagents, shared notes, and with `--with-forks`: native/desktop forks) |
-| `{{.Bin}} show <ref> --json` | one session's details and lineage |
+| `{{.Bin}} ls --json [--host M] [--agent A] [--repo R] [--live] [--no-git] [--limit N] [--tree] [--with-forks] [--lineage]` | list sessions (with `--tree`: child sub-sessions, subagents, shared notes, and with `--with-forks`: native/desktop forks); each lineage has its hops and revision counts, `--lineage` adds every revision (large) |
+| `{{.Bin}} show <ref> --json [--lineage]` | one session's details and lineage (`--lineage`: every revision and state) |
 | `{{.Bin}} plan <ref> --json [--in A] [flags]` | what pulling it would do; never writes |
 | `{{.Bin}} agents --json` | the agents hopsesh supports and what is installed here |
 | `{{.Bin}} hosts --json` | known machines and whether each is allowed |
