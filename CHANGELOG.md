@@ -13,6 +13,10 @@ All notable changes to this project are documented here. The format follows
   (`revisionCount`, `stateCount`, `latestRevision`); the `revisions` and `states` lists,
   which grow with every message (one `ls --tree --with-forks --json` reached 167 MB), come
   back with the new `--lineage` flag. The app reads lineage directly and is unaffected.
+- **A session tree's plan prints each sub-session's conversion report once.** `plan --json`
+  (and `pull --json`) repeated every node's report in `graph.report.perNode`; it is now only
+  on its node (`graph.nodes[].report`), and `graph.report` keeps the totals. A 142-node plan
+  went from 279 KB to 188 KB.
 
 ### Fixed
 

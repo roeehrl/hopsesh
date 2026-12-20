@@ -69,11 +69,13 @@ type NodeReport struct {
 
 // GraphReport aggregates reports across all nodes in a converted session graph.
 type GraphReport struct {
-	NodesTotal     int          `json:"nodesTotal"`
-	NodesConverted int          `json:"nodesConverted"`
-	TotalUsed      int          `json:"totalUsedTokens"`
-	TotalMessages  int          `json:"totalMessages"`
-	PerNode        []NodeReport `json:"perNode"`
+	NodesTotal     int `json:"nodesTotal"`
+	NodesConverted int `json:"nodesConverted"`
+	TotalUsed      int `json:"totalUsedTokens"`
+	TotalMessages  int `json:"totalMessages"`
+	// PerNode is each converted node's report. A plan leaves it out of its JSON: the same
+	// report is on each of its nodes (move.GraphNodePlan.Report).
+	PerNode []NodeReport `json:"perNode,omitempty"`
 }
 
 // GraphResult holds every node's conversion output and the aggregate GraphReport.

@@ -75,6 +75,7 @@ This document records the architecture, empirical Phase 0 findings, and delivery
 3. **Graph Conversion (`internal/core/convert/graph.go`):**
    - Each node gets its own context budget and preserved archive (`hopsesh/archives/<target-id>.jsonl`); never inlines child transcripts into the parent.
    - Rewrites old IDs (`cliSessionId` and `local_...`) → target native IDs across briefings/text and adds a compact `[hopsesh] Sub-sessions & Forks Roster` table to the root briefing.
+   - A plan's JSON carries each converted node's report once, on its node (`graph.nodes[].report`); `graph.report` keeps only the totals (`nodesTotal`, `nodesConverted`, `totalUsedTokens`, `totalMessages`), without the per-node list.
 4. **Tree Lineage (`internal/core/lineage/tree.go`):**
    - Each node retains its own standard `lineage.Manifest` (optional `treeId` field, backward-compatible with `lineage/5`).
    - `TreeManifest` (`trees/<tree-id>.hopsesh.json`, format `tree/1`) binds node families, edges, roles, and per-agent replicas for per-node round-trip diffs (`RelationSame`, `RelationAppend`, `RelationNew`, per-child `RelationDiverged` / `--keep-both`).

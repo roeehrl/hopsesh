@@ -401,11 +401,15 @@ func buildGraphContinue(
 		cp.Report = convert.Report{Fidelity: fidelity, Capacity: rootCapacity}
 	}
 
+	// Each node's report goes on its node (np.Report below), so the plan's totals leave
+	// out the per-node list instead of printing every report twice.
+	report := gRes.Report
+	report.PerNode = nil
 	gp := &GraphPlan{
 		RootID:      in.Session.Key.Session,
 		TreeID:      rt.treeID,
 		SharedNotes: sharedNotes,
-		Report:      gRes.Report,
+		Report:      report,
 		summary:     gs,
 		graph:       filteredGraph,
 		converted:   gRes,
