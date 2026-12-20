@@ -500,7 +500,8 @@ jobs:
     needs: [probe, review, report]
     if: ${{ !cancelled() && needs.probe.result == 'success' && needs.probe.outputs.fix == 'true' && needs.probe.outputs.dry-run != 'true' && needs.report.outputs.count != '0' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    # Per group: one fixer session, then the gate, which can run internal/e2e under -race (up to 30m).
+    timeout-minutes: 120
     environment: ${{ needs.probe.outputs.environment }}
     permissions:
       contents: write
@@ -527,6 +528,14 @@ jobs:
         with:
           go-version-file: ${{ inputs.engine-ref != '' && '.drift-engine/go.mod' || 'go.mod' }}
           cache-dependency-path: ${{ inputs.engine-ref != '' && '.drift-engine/go.sum' || 'go.sum' }}
+      # The fix gate runs `go vet ./...` and the touched packages' tests, as ci.yml does; a
+      # module that builds the Wails desktop app needs GTK and WebKitGTK headers for that, or
+      # every attempt fails on pkg-config before any test runs.
+      - name: GUI build dependencies (a Wails module)
+        run: |
+          if grep -q 'github.com/wailsapp/wails' go.mod 2> /dev/null; then
+            sudo apt-get update && sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev
+          fi
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
@@ -573,8 +582,10 @@ jobs:
           SUMMARY_OUT: ${{ runner.temp }}/drift-fix-summary.md
         run: |
           [ -n "$ANTHROPIC_API_KEY" ] || { echo "::error::no ANTHROPIC_API_KEY for the fix job"; exit 1; }
-          "$ENGINE/ci/drift/fix.sh"
-          cat "$SUMMARY_OUT" >> "$GITHUB_STEP_SUMMARY"
+          status=0
+          "$ENGINE/ci/drift/fix.sh" || status=$?
+          cat "$SUMMARY_OUT" >> "$GITHUB_STEP_SUMMARY" 2> /dev/null || true
+          [ "$status" -eq 0 ] || exit "$status"
           {
             echo "prs<<EOF"
             cat "$PRS_OUT"

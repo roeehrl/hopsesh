@@ -105,7 +105,7 @@ mkdir -p "$FIX_TEST"
     echo "fix-gate accepted .github path" >&2
     exit 1
   fi
-  grep -q 'protected path' "$OUT/bad-path.log"
+  grep -q '^fix-gate: FAILED \[path-policy\]: refusing protected path' "$OUT/bad-path.log"
   rm -rf .github
   # 3) Forbidden AI attribution is rejected.
   git reset -q
@@ -114,5 +114,14 @@ mkdir -p "$FIX_TEST"
     echo "fix-gate accepted forbidden attribution" >&2
     exit 1
   fi
-  grep -q 'forbidden attribution' "$OUT/bad-attr.log"
+  grep -q '^fix-gate: FAILED \[attribution\]' "$OUT/bad-attr.log"
+  # 4) A failing verification names the check and ends with its output's tail.
+  git checkout -q -- sample.go
+  printf 'package sample\n\nfunc Value() int { return 4 }\n' > sample.go
+  if "$OLDPWD/ci/drift/fix-gate.sh" "$OUT/report.json" "echo verify-output-marker; exit 3" > "$OUT/bad-verify.log" 2>&1; then
+    echo "fix-gate accepted a failing verification" >&2
+    exit 1
+  fi
+  grep -q '^fix-gate: FAILED \[verify\] (exit 3)' "$OUT/bad-verify.log"
+  sed -n '/^fix-gate: FAILED/,$p' "$OUT/bad-verify.log" | grep -q verify-output-marker
 )

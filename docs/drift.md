@@ -35,7 +35,11 @@ Four jobs:
    Every proposed change must pass `ci/drift/fix-gate.sh` (path containment, no protected
    paths, no AI attribution, neutralized PR text, and deterministic verification) before it is
    committed with `-s` to `drift/fix-<group>`, pushed, opened/updated as a PR labelled
-   `upstream-drift`, and linked from the tracking issue.
+   `upstream-drift`, and linked from the tracking issue. When the gate rejects a change, the
+   job log and step summary name the failed check (`fix-gate: FAILED [<check>]`) with the
+   tail of its output, and the `drift-fixes` artifact keeps each group's prompt, report,
+   gate log, attempted diff (`fix-attempt-<group>.patch`), stderr and session transcript
+   (`fix-transcript-<group>.jsonl`).
 
 The engine is `ci/drift/probe.sh`, `ci/drift/prompt.sh` with `prompt.md`, `ci/drift/schema.json`,
 `internal/devtools/driftmanifest` (manifest checks and feed parsing) and the report step.
