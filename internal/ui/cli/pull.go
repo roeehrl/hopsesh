@@ -294,6 +294,7 @@ func pull(cmd *cobra.Command, refArg string) error {
 		}
 		return errors.New("cancelled")
 	}
+	r.warnUnfinished(cmd)
 	progress := func(s string) { r.printf("  • %s\n", s) }
 	if r.jsonOut {
 		progress = nil

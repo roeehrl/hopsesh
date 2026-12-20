@@ -9,6 +9,7 @@ import (
 	"github.com/roeehrl/hopsesh/internal/core/audit"
 	"github.com/roeehrl/hopsesh/internal/core/host"
 	"github.com/roeehrl/hopsesh/internal/core/journal"
+	"github.com/roeehrl/hopsesh/internal/core/move"
 	"github.com/roeehrl/hopsesh/internal/core/repos"
 )
 
@@ -109,6 +110,10 @@ func (a *App) Undo(ctx context.Context, match string, force bool) (*journal.Jour
 	return j, err
 }
 
+// Unfinished lists the transfers that stopped part way and left writes behind (killed, or
+// their automatic rollback failed), each with the undo command that removes them.
+func (a *App) Unfinished() ([]move.Unfinished, error) { return move.FindUnfinished(a.StateDir) }
+
 // Activity is one operation hopsesh carried out, and whether it can be undone now.
 type Activity struct {
 	Journal *journal.Journal `json:"journal"`
@@ -141,6 +146,8 @@ func (a *App) Activities() ([]Activity, error) {
 	for _, j := range js {
 		act := Activity{Journal: j, CanUndo: !j.Undone, Part: j.PartOf != ""}
 		switch {
+		case j.Undone && j.RolledBack:
+			act.Why = "rolled back when it failed"
 		case j.Undone:
 			act.Why = "undone"
 		case len(j.Parts) > 0:

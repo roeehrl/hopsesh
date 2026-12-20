@@ -2,6 +2,7 @@ package move
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/roeehrl/hopsesh/internal/core/journal"
@@ -11,7 +12,7 @@ import (
 )
 
 // A workless visit synchronizes knowledge, never native transcript bytes or counters.
-func applyNoWork(ctx context.Context, p *Plan, in Input, env Env) (*Result, error) {
+func applyNoWork(ctx context.Context, p *Plan, in Input, env Env) (_ *Result, failure error) {
 	j, err := journal.New(env.StateDir, "lineage-sync", "Sync receipts for "+p.Title)
 	if err != nil {
 		return nil, err
@@ -21,6 +22,7 @@ func applyNoWork(ctx context.Context, p *Plan, in Input, env Env) (*Result, erro
 	}
 	j.AddKey(p.Placement.Key)
 	res := &Result{Journal: j.ID}
+	defer func() { failure = settleFailed(ctx, p, in, env, j, res, failure) }()
 	if err = applyRepo(ctx, p, in, env, j, res, func(string) {}); err != nil {
 		return res, err
 	}
@@ -43,7 +45,13 @@ func applyNoWork(ctx context.Context, p *Plan, in Input, env Env) (*Result, erro
 	if h, err := in.Target.Machine.For(ctx, in.Target.Module.Spec(), in.Target.Install, nil); err == nil {
 		finishResume(ctx, p, in.Target, h, res) // the command checked there, where it can be
 	}
-	return res, j.SealWith(ctx, reachOf(ctx, p, in))
+	// What it wrote stays: a session it could not stamp only makes undoing it need force.
+	if err := j.SealWith(ctx, reachOf(ctx, p, in)); errors.Is(err, journal.ErrUnstamped) {
+		res.Warnings = append(res.Warnings, "could not record what this changed, for a safe undo: "+err.Error())
+	} else if err != nil {
+		return res, err
+	}
+	return res, nil
 }
 func recordSync(ctx context.Context, p *Plan, in Input, j *journal.Journal, res *Result) error {
 	seg, err := readSegment(ctx, in.Target, *p.SyncTo)

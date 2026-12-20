@@ -117,6 +117,9 @@ type Entry struct {
 	// began importing again the one it set aside. An undo after one that did not finish
 	// skips such a deleted session, and finishes such a restore.
 	Undoing bool `json:"undoing,omitempty"`
+	// Reverted: an undo (or a rollback) already reversed this file write. A later undo of a
+	// journal whose first one did not finish skips it, so only what is left is undone.
+	Reverted bool `json:"reverted,omitempty"`
 }
 
 // Journal is the undo record of one operation (a move, a continuation, a hand-off).
@@ -155,6 +158,11 @@ type Journal struct {
 	// behind by a move; undoing without --force refuses so the only remaining copy is kept.
 	SourceCleaned    bool   `json:"sourceCleaned,omitempty"`
 	SourceCleanedKey string `json:"sourceCleanedKey,omitempty"`
+	// Failure is the error that stopped the operation part way, recorded by Rollback.
+	// RolledBack says that rollback undid everything it wrote (Undone is set too); a
+	// journal with a Failure that is not Undone still holds writes to undo by hand.
+	Failure    string `json:"failure,omitempty"`
+	RolledBack bool   `json:"rolledBack,omitempty"`
 
 	dir string
 	mu  sync.Mutex
@@ -365,8 +373,9 @@ func (j *Journal) changed(ctx context.Context, r Reach, skip func(machine, p str
 	if skip == nil {
 		skip = func(string, string) bool { return false }
 	}
+	reverted := j.revertedPaths()
 	for i, e := range j.Entries {
-		if (e.Op == OpAppend || e.Op == OpAdopt) && skip(e.Machine, e.Path) {
+		if e.Reverted || (e.Op == OpAppend || e.Op == OpAdopt) && skip(e.Machine, e.Path) {
 			continue
 		}
 		switch e.Op {
@@ -457,7 +466,7 @@ func (j *Journal) changed(ctx context.Context, r Reach, skip func(machine, p str
 		}
 	}
 	for _, a := range j.After {
-		if skip(a.Machine, a.Path) {
+		if skip(a.Machine, a.Path) || reverted[a.Machine+"\x00"+a.Path] {
 			continue
 		}
 		fsys, err := r.fs(a.Machine)
@@ -477,6 +486,18 @@ func (j *Journal) changed(ctx context.Context, r Reach, skip func(machine, p str
 		}
 	}
 	return nil
+}
+
+// revertedPaths are the files whose writes an earlier undo already reversed: their state
+// now is what was there before the operation, not what it left (After).
+func (j *Journal) revertedPaths() map[string]bool {
+	out := map[string]bool{}
+	for _, e := range j.Entries {
+		if e.Reverted && (e.Op == OpCreate || e.Op == OpReplace) {
+			out[e.Machine+"\x00"+e.Path] = true
+		}
+	}
+	return out
 }
 
 // sessionMark names, for ChangedBesides, a session kept in a database that an entry
@@ -1077,6 +1098,9 @@ func undoAppend(fsys host.FS, e Entry) error {
 		return err
 	}
 	at, lead, ok := findAppended(data, e)
+	if !ok && !e.Created && fi.Size() == e.Size {
+		return nil // the append never happened (the operation stopped first): nothing to cut
+	}
 	if !ok {
 		return fmt.Errorf("what hopsesh added to %s has changed since; left as it is", e.Path)
 	}
@@ -1150,17 +1174,21 @@ func (j *Journal) Rename(fsys host.FS, machine, from, to string) error {
 // both are on one volume). An existing dst is kept in the journal.
 func (j *Journal) Place(machine, staged, dst string, perm fs.FileMode) error {
 	e := Entry{Op: OpCreate, Machine: machine, Path: dst}
-	if _, err := os.Lstat(dst); err == nil {
-		backup := j.backupName(dst)
-		if err := moveFile(dst, backup); err != nil {
-			return err
-		}
-		e.Op, e.Backup = OpReplace, backup
+	_, statErr := os.Lstat(dst)
+	if statErr == nil {
+		e.Op, e.Backup = OpReplace, j.backupName(dst)
 	} else if err := j.recordDirs(os.Stat, machine, dst); err != nil {
 		return err
 	}
+	// Recorded before the old file moves into the journal: killed in between, undo still
+	// knows where it is (and finds it in place when it never moved).
 	if err := j.record(e); err != nil {
 		return err
+	}
+	if e.Op == OpReplace {
+		if err := moveFile(dst, e.Backup); err != nil {
+			return err
+		}
 	}
 	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 		return err
@@ -1271,6 +1299,9 @@ func (j *Journal) undo(ctx context.Context, r Reach, force bool, skip func(strin
 	}
 	for i := len(j.Entries) - 1; i >= 0; i-- {
 		e := j.Entries[i]
+		if e.Reverted {
+			continue // an earlier undo or rollback reversed it
+		}
 		switch e.Op {
 		case OpWorktree:
 			continue
@@ -1378,6 +1409,15 @@ func (j *Journal) undo(ctx context.Context, r Reach, force bool, skip func(strin
 		}
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			problems = append(problems, fmt.Sprintf("%s: %v", e.Path, err))
+			continue
+		}
+		if e.Op == OpMkdir {
+			if _, err := fsys.Stat(e.Path); !errors.Is(err, fs.ErrNotExist) {
+				continue // left while it holds something: a later undo tries again
+			}
+		}
+		if err := j.markReverted(i); err != nil {
+			problems = append(problems, err.Error())
 		}
 	}
 	if len(problems) == 0 {
@@ -1419,6 +1459,44 @@ func keptBackup(keep map[string]bool, machine, path string) bool {
 		}
 	}
 	return false
+}
+
+// markReverted records that undo reversed entry i, so an undo after this one, should this
+// one not finish, leaves it alone.
+func (j *Journal) markReverted(i int) error {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.Entries[i].Reverted = true
+	return j.saveLocked()
+}
+
+// Rollback undoes what an operation that failed part way wrote, right away, so the
+// operation leaves nothing behind (as if it had not run). cause is why it failed, kept in
+// the journal (Failure). It is a forced Undo: nothing used those writes since. When it
+// returns nil the journal is RolledBack and Undone; otherwise what could not be undone is
+// in the error and stays in the journal, for hopsesh undo to finish.
+func (j *Journal) Rollback(ctx context.Context, r Reach, cause error) error {
+	if err := j.Fail(cause); err != nil {
+		return err
+	}
+	if err := j.undo(ctx, r, true, nil); err != nil {
+		return err
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.RolledBack = true
+	return j.saveLocked()
+}
+
+// Fail records why the operation stopped part way (Failure), for one whose writes stay
+// until the user undoes them.
+func (j *Journal) Fail(cause error) error {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if cause != nil {
+		j.Failure = cause.Error()
+	}
+	return j.saveLocked()
 }
 
 // markUndoing records that undo deleted entry i's session or began restoring it.

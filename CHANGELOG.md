@@ -30,6 +30,17 @@ All notable changes to this project are documented here. The format follows
   root session whose own folder is gone on the same machine is a blocker. The new
   `--include-missing-cwd` flag brings such children anyway, working in the root session's
   folder.
+- **A failed continuation no longer leaves half a session tree behind.** When a pull into
+  another agent (`--in`, including `--with-children`/`--with-forks` trees) fails part way,
+  hopsesh now rolls back everything it wrote (sessions, archives, receipts, folders) from
+  its journal, as moves already did, and says so. If the rollback cannot finish, the error
+  lists what is left and prints the exact `hopsesh undo <journal>` command, which then
+  undoes only what remains. Files that were there before the pull are never touched. (A
+  `--via import` keeps the session the agent's importer made, to inspect, and an interrupted
+  single-session write stays recoverable with `--operation-id`; both print the undo command.)
+- **Interrupted transfers are reported.** A transfer killed part way (or whose rollback
+  failed) is now listed by `hopsesh doctor` and noted before the next `hopsesh pull`, with
+  its `hopsesh undo` command.
 
 ## [0.11.0] - 2026-12-20
 

@@ -167,6 +167,12 @@ func doctorCmd() *cobra.Command {
 				}
 				addProtection(m.Name, p)
 			}
+			// Transfers that stopped part way (killed, or their rollback failed).
+			if us, err := r.app.Unfinished(); err == nil {
+				for _, u := range us {
+					add("this machine: unfinished transfer", false, unfinishedLine(u))
+				}
+			}
 			if lnp.Gated() {
 				if who := lnp.Responsible(); who == "" {
 					add("this machine: local network", true, "always allowed from Terminal and SSH sessions")

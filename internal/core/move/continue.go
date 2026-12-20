@@ -522,7 +522,7 @@ func planContinueWarnings(p *Plan, in Input, opt Options) {
 // importThen has the target agent's importer convert the session (from this machine:
 // the source itself, or the native copy just kept here), adopts the file it created for
 // undo, and appends hopsesh's briefing to it.
-func importThen(ctx context.Context, p *Plan, in Input, h agent.Host, j *journal.Journal, env Env, nativeDst string, step func(string)) (ir.WriteResult, error) {
+func importThen(ctx context.Context, p *Plan, in Input, h agent.Host, j *journal.Journal, env Env, nativeDst string, step func(string)) (_ ir.WriteResult, failure error) {
 	tgt, cp := in.Target, p.Continue
 	path := in.Session.Path
 	if !in.Source.Machine.Local || in.Source.Machine.Name != tgt.Machine.Name {
@@ -533,6 +533,20 @@ func importThen(ctx context.Context, p *Plan, in Input, h agent.Host, j *journal
 	}
 	name := tgt.Module.Spec().Name
 	step(name + "'s importer is converting the session")
+	// Once the vendor's importer ran, a failure keeps what was written (errKept) instead of
+	// rolling it back: its output can be inspected, and what an importer that failed or was
+	// stopped made is not known, so a retry must not run it again before an undo.
+	recorded := false
+	defer func() {
+		if failure == nil {
+			return
+		}
+		why := fmt.Sprintf("The session %s imported is kept so you can look at it.", name)
+		if !recorded {
+			why = fmt.Sprintf("%s's importer ran, and hopsesh cannot tell what it made, so nothing was removed.", name)
+		}
+		failure = errKept{failure, why}
+	}()
 	id, importErr := tgt.Module.(agent.Importer).Import(ctx, h, tgt.Install, in.Source.Module.Spec().ID, path, p.Target.CWD, cp.header.Title)
 	if importErr != nil && id == "" {
 		return ir.WriteResult{}, importErr
@@ -554,8 +568,9 @@ func importThen(ctx context.Context, p *Plan, in Input, h agent.Host, j *journal
 		return ir.WriteResult{}, err
 	}
 	j.AddKey(s.Key)
-	// Rejected vendor output can be inspected before undo. Pin it immediately so
-	// undo refuses to delete any work added after this failed import.
+	recorded = true
+	// Rejected vendor output can be inspected before undo. Pin it immediately so undo
+	// refuses to delete any work added after this failed import.
 	if err := j.SealWith(ctx, reachOf(ctx, p, in)); err != nil {
 		return ir.WriteResult{}, err
 	}
@@ -621,7 +636,7 @@ func importThen(ctx context.Context, p *Plan, in Input, h agent.Host, j *journal
 }
 
 // applyContinue writes the converted session and records the hop.
-func applyContinue(ctx context.Context, p *Plan, in Input, env Env) (*Result, error) {
+func applyContinue(ctx context.Context, p *Plan, in Input, env Env) (_ *Result, failure error) {
 	step := func(s string) {
 		if env.Progress != nil {
 			env.Progress(s)
@@ -679,6 +694,9 @@ func applyContinue(ctx context.Context, p *Plan, in Input, env Env) (*Result, er
 	}
 	j.AddKey(p.Placement.Key)
 	res := &Result{Journal: j.ID}
+	// From here every write is journaled: a failure undoes them all (one failed session of
+	// a tree must not leave the others, half the tree, behind).
+	defer func() { failure = settleFailed(ctx, p, in, env, j, res, failure) }()
 	if err := applyRepo(ctx, p, in, env, j, res, step); err != nil {
 		return res, err
 	}
@@ -746,7 +764,7 @@ func applyContinue(ctx context.Context, p *Plan, in Input, env Env) (*Result, er
 	}
 	if env.Failpoint != nil {
 		if err := env.Failpoint("native-written"); err != nil {
-			return res, err
+			return res, errFailpoint{err}
 		}
 	}
 	env.Audit.Write(audit.Entry{Action: "continue.write", Host: p.Source.Location, Session: p.Placement.Key.String(),
