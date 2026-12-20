@@ -264,6 +264,27 @@ func (m *Manifest) branch(id string) *Branch {
 	}
 	return nil
 }
+
+// Descends reports whether branch is ancestor or grows from it through the Parent links
+// this manifest records. A branch descends from itself.
+func (m *Manifest) Descends(branch, ancestor string) bool {
+	if m == nil || branch == "" || ancestor == "" {
+		return false
+	}
+	seen := map[string]bool{}
+	for id := branch; id != "" && !seen[id]; {
+		if id == ancestor {
+			return true
+		}
+		seen[id] = true
+		b := m.branch(id)
+		if b == nil {
+			return false
+		}
+		id = b.Parent
+	}
+	return false
+}
 func (m *Manifest) Fork(id string, heads []ir.NodeID) string {
 	line := hash([]string{m.Family, "fork", id})
 	if m.branch(line) == nil {

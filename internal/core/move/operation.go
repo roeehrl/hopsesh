@@ -322,3 +322,40 @@ func Apply(ctx context.Context, p *Plan, in Input, env Env) (result *Result, fai
 	}
 	return res, err
 }
+
+// OperationSummary is what a durable transfer record says about its transfer: the session it
+// moved, its lineage family and how far it got ("prepared", …, "complete"). It reads the
+// record under stateDir without loading its plan.
+type OperationSummary struct {
+	Key    agent.SessionKey `json:"key"`
+	Family string           `json:"family,omitempty"`
+	Phase  string           `json:"phase"`
+}
+
+// ReadOperationSummary reads the transfer record id (a journal's TransferID).
+func ReadOperationSummary(stateDir, id string) (OperationSummary, error) {
+	if !validOperation.MatchString(id) {
+		return OperationSummary{}, fmt.Errorf("invalid transfer operation ID")
+	}
+	body, err := host.LocalFS().ReadFile(operationPath(Env{StateDir: stateDir}, id), 64<<20)
+	if err != nil {
+		return OperationSummary{}, err
+	}
+	var r struct {
+		Phase string `json:"phase"`
+		Plan  struct {
+			Key agent.SessionKey `json:"key"`
+		} `json:"plan"`
+		Manifest *struct {
+			Family string `json:"family"`
+		} `json:"manifest"`
+	}
+	if err := json.Unmarshal(body, &r); err != nil {
+		return OperationSummary{}, err
+	}
+	s := OperationSummary{Key: r.Plan.Key, Phase: r.Phase}
+	if r.Manifest != nil {
+		s.Family = r.Manifest.Family
+	}
+	return s, nil
+}

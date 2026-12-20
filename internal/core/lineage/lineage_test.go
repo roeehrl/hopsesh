@@ -115,3 +115,21 @@ func TestCloudReplica(t *testing.T) {
 		t.Fatalf("format %q", back.Format)
 	}
 }
+
+func TestDescendsFollowsParents(t *testing.T) {
+	m := New("descends")
+	root := m.Branch
+	a := m.Fork("a", nil)
+	m.Branch = a
+	b := m.Fork("b", nil)
+	m.Branch = root
+	c := m.Fork("c", nil)
+	for _, tc := range []struct {
+		branch, ancestor string
+		want             bool
+	}{{b, a, true}, {b, root, true}, {a, a, true}, {a, b, false}, {c, a, false}, {b, c, false}, {"", root, false}, {"unknown", root, false}} {
+		if got := m.Descends(tc.branch, tc.ancestor); got != tc.want {
+			t.Errorf("Descends(%.6s, %.6s) = %v", tc.branch, tc.ancestor, got)
+		}
+	}
+}

@@ -182,6 +182,9 @@ const (
 	KindCleanup   = "cleanup"  // branches deleted on a remote once their work was merged
 	KindRename    = "rename"   // a session given a new title in its agent's own data
 	KindChangeDir = "cd"       // a session continued in another folder
+	// KindCleanupCopies: superseded copies of a session archived (or deleted) once the user
+	// continues another copy (hopsesh cleanup).
+	KindCleanupCopies = "cleanup-copies"
 )
 
 // New starts a journal of one operation.
@@ -1197,6 +1200,40 @@ func (j *Journal) Place(machine, staged, dst string, perm fs.FileMode) error {
 		return err
 	}
 	return os.Chmod(dst, perm)
+}
+
+// ArchivedSuffix ends the name of a file or folder archived beside itself (Archive).
+const ArchivedSuffix = ".hopsesh-archived-"
+
+// Archive moves p, a file or a folder, out of the way, undoably (an OpRename undo moves
+// back). On this machine (local) it goes into the journal; elsewhere, or when it cannot
+// be moved there (another volume), beside itself as <p>.hopsesh-archived-<journal id>,
+// which no agent lists. It returns where p went.
+func (j *Journal) Archive(fsys host.FS, machine, p string, local bool) (string, error) {
+	if _, err := fsys.Stat(p); err != nil {
+		return "", err
+	}
+	if local {
+		dst := j.backupName(p)
+		if err := j.record(Entry{Op: OpRename, Machine: machine, Path: dst, From: p}); err != nil {
+			return "", err
+		}
+		if err := os.Rename(p, dst); err == nil {
+			return dst, nil
+		}
+		// Not moved (another volume): forget it and archive it beside itself instead.
+		j.mu.Lock()
+		if n := len(j.Entries); n > 0 && j.Entries[n-1].Path == dst {
+			j.Entries = j.Entries[:n-1]
+		}
+		err := j.saveLocked()
+		j.mu.Unlock()
+		if err != nil {
+			return "", err
+		}
+	}
+	dst := p + ArchivedSuffix + j.ID
+	return dst, j.Rename(fsys, machine, p, dst)
 }
 
 // SetAside moves a local file into the journal (it comes back on undo).

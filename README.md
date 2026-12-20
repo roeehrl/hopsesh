@@ -160,6 +160,7 @@ hopsesh hosts add nas alice@192.168.1.20 --password   # a machine without SSH ke
 hopsesh doctor studio                          # agents, SSH, host trust and the skill
 hopsesh hosts status                           # hopsesh, receiving, hooks and skill on each machine
 hopsesh undo                                   # undo the newest move (--list shows more)
+hopsesh cleanup 7f3c2a1e --dry-run             # the old copies of a session you continue elsewhere
 ```
 
 ### Shell completion
@@ -379,6 +380,24 @@ Move a session to your laptop, or into Codex, work on it, and bring it back late
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/round-trip-dark.png">
   <img src="docs/assets/round-trip-light.png" alt="After continuing Find the codeword in Codex: the original is marked Moved out and blocked until it moves back, with Open moved copy and Remove block, while the list shows the newest copy is in Codex" width="900">
 </picture>
+
+### Cleaning up old copies
+
+Once you continue a session in one place, `hopsesh cleanup <id-or-title>` finds its other
+copies, on every machine you allowed and in every agent (with their subagents and forks, and
+the leftovers of pulls that did not finish), and shows a plan. Only copies the one you
+continue grows from are offered; a newer copy, the one you continue, and any copy open in its
+agent or desktop app are never touched. The copies are archived, which `hopsesh undo
+<journal>` reverses; `--delete` removes them for good.
+
+```sh
+hopsesh cleanup 7f3c2a1e --dry-run --json      # the plan, nothing changed
+hopsesh cleanup 7f3c2a1e                       # archive after confirming (--yes: no question)
+hopsesh cleanup 7f3c2a1e --delete              # delete for good instead
+```
+
+If a move reported a pending lineage acknowledgement, `hopsesh lineage retry <journal>`
+writes it (`--json` for scripts).
 
 Details: [docs/design.md §10](docs/design.md#10-round-trips-and-lineage) and
 [§12](docs/design.md#12-code-follows-the-conversation).

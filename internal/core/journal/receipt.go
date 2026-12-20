@@ -27,6 +27,59 @@ type Receipt struct {
 	// Stale: its session was gone when it was recovered (deleted since), so it was dropped
 	// unwritten; Applied is then true too.
 	Stale bool `json:"stale,omitempty"`
+	// Skipped: the user chose to drop it unwritten (lineage retry --skip-conflicts) because
+	// the session's lineage went another way since; Applied is then true too.
+	Skipped bool `json:"skipped,omitempty"`
+}
+
+// ErrBranchConflict is a receipt that cannot be written because the session it
+// acknowledges now records a branch that neither leads to nor grows from the receipt's.
+var ErrBranchConflict = errors.New("receipt would replace another branch")
+
+// retryHint names the command that retries this journal's pending receipts (and, for a
+// branch conflict, the flag that drops the conflicting ones).
+func (j *Journal) retryHint(err error) error {
+	if errors.Is(err, ErrBranchConflict) {
+		return fmt.Errorf("%w; the conversation itself is unchanged. To keep the session's current lineage and drop this acknowledgement: hopsesh lineage retry %s --skip-conflicts", err, j.ID)
+	}
+	return fmt.Errorf("%w; retry: hopsesh lineage retry %s", err, j.ID)
+}
+
+// RecoverOptions tune RecoverReceiptsWith.
+type RecoverOptions struct {
+	// SkipConflicts drops (marks Skipped) a receipt whose session's lineage went another
+	// way since (ErrBranchConflict) instead of stopping at it.
+	SkipConflicts bool
+}
+
+// ReceiptCounts says how many of a journal's receipts were written, dropped and are still
+// pending.
+type ReceiptCounts struct {
+	Total   int `json:"total"`
+	Applied int `json:"applied"`
+	Stale   int `json:"stale"`
+	Skipped int `json:"skipped"`
+	Pending int `json:"pending"`
+}
+
+// Counts tallies the journal's receipts.
+func (j *Journal) Counts() ReceiptCounts {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	c := ReceiptCounts{Total: len(j.Receipts)}
+	for _, r := range j.Receipts {
+		switch {
+		case !r.Applied:
+			c.Pending++
+		case r.Skipped:
+			c.Skipped++
+		case r.Stale:
+			c.Stale++
+		default:
+			c.Applied++
+		}
+	}
+	return c
 }
 
 func (j *Journal) WriteReceipt(fsys host.FS, machine, path string, body []byte, guardNative bool) error {
@@ -63,10 +116,10 @@ func (j *Journal) writeReceipt(fsys host.FS, receipt Receipt) error {
 		return err
 	}
 	if fsys == nil {
-		return fmt.Errorf("source receipt queued until its machine is reachable")
+		return fmt.Errorf("source receipt queued until its machine is reachable; retry: hopsesh lineage retry %s", j.ID)
 	}
 	if err = j.applyReceipt(fsys, index); err != nil {
-		return err
+		return j.retryHint(err)
 	}
 	j.mu.Lock()
 	j.Receipts[index].Applied = true
@@ -81,6 +134,11 @@ func (j *Journal) RecoverReceipts(fsFor func(string) (host.FS, error)) error {
 // RecoverReceiptsWith is RecoverReceipts that also checks the stamps of sessions kept in a
 // database, through r.Sessions.
 func (j *Journal) RecoverReceiptsWith(ctx context.Context, r Reach) error {
+	return j.RecoverReceiptsOpts(ctx, r, RecoverOptions{})
+}
+
+// RecoverReceiptsOpts is RecoverReceiptsWith with options.
+func (j *Journal) RecoverReceiptsOpts(ctx context.Context, r Reach, o RecoverOptions) error {
 	for i, receipt := range j.Receipts {
 		if receipt.Applied {
 			continue
@@ -122,7 +180,17 @@ func (j *Journal) RecoverReceiptsWith(ctx context.Context, r Reach) error {
 			}
 		}
 		if err = j.applyReceipt(fsys, i); err != nil {
-			return err
+			if !o.SkipConflicts || !errors.Is(err, ErrBranchConflict) {
+				return err
+			}
+			j.mu.Lock()
+			j.Receipts[i].Applied, j.Receipts[i].Skipped = true, true
+			err = j.saveLocked()
+			j.mu.Unlock()
+			if err != nil {
+				return err
+			}
+			continue
 		}
 		j.mu.Lock()
 		j.Receipts[i].Applied = true
@@ -161,11 +229,26 @@ func (j *Journal) applyReceipt(fsys host.FS, index int) error {
 	if current, e := lineage.Read(fsys, strings.TrimSuffix(receipt.Path, lineage.Suffix)); e != nil {
 		return e
 	} else if current != nil {
-		if current.Family != m.Family || current.Branch != m.Branch {
-			return fmt.Errorf("receipt would replace another branch")
+		if current.Family != m.Family {
+			return fmt.Errorf("%w: %s now holds another conversation family's lineage", ErrBranchConflict, receipt.Path)
 		}
+		branch := m.Branch
 		if err = m.Merge(current); err != nil {
 			return err
+		}
+		switch {
+		case current.Branch == branch:
+		case m.Descends(branch, current.Branch):
+			// The receipt moves the session on to a branch that grows from the one it is on:
+			// a keep-both move of a session whose history changed since an earlier move
+			// takes it on as a new branch from there. Recorded as an additional branch; the
+			// branches before stay in the manifest.
+		case m.Descends(current.Branch, branch):
+			// The session was acknowledged further along since this receipt was made: keep
+			// where it is, and add only this receipt's records.
+			m.Branch = current.Branch
+		default:
+			return fmt.Errorf("%w: %s is on branch %s, this operation recorded it on %s, and neither grows from the other", ErrBranchConflict, receipt.Path, short(current.Branch), short(branch))
 		}
 	}
 	if err = m.Validate(); err != nil {

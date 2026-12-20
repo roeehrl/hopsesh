@@ -106,23 +106,8 @@ func (a *App) DeleteOldCopy(ctx context.Context, inv *Inventory, machine, key st
 	}
 
 	// Hard live check: never allow deleting an open session (or open child/subagent).
-	if ld, ok := mod.(agent.LiveDetector); ok {
-		checkIDs := []agent.SessionID{sid}
-		for _, cid := range cleanerChildren {
-			if cid != "" && !slices.Contains(checkIDs, cid) {
-				checkIDs = append(checkIDs, cid)
-			}
-		}
-		live, lerr := ld.Live(ctx, ch, in, checkIDs)
-		if lerr != nil {
-			return nil, fmt.Errorf("cannot verify whether %s is open in %s: %w", sid, mod.Spec().Name, lerr)
-		}
-		for _, cid := range checkIDs {
-			st := live[cid].State
-			if st == agent.Live || (st == agent.Unknown && agent.IsVirtual(mod)) {
-				return nil, fmt.Errorf("%w: this old copy is still open in %s; close it there before deleting", agent.ErrLive, mod.Spec().Name)
-			}
-		}
+	if err := checkClosed(ctx, mod, ch, in, sid, cleanerChildren); err != nil {
+		return nil, err
 	}
 
 	// Divergence and active-copy verification (bypassable only with opts.Force).
@@ -460,6 +445,37 @@ func hasDependentCodexFork(inv *Inventory, fsys host.FS, old Entry) (string, boo
 		}
 	}
 	return "", false
+}
+
+// checkClosed refuses (agent.ErrLive) while the session or one of its children is open in
+// its agent, its desktop app included; one whose state a database agent cannot tell counts
+// as open.
+func checkClosed(ctx context.Context, mod agent.Module, ch agent.Host, in agent.Install, sid agent.SessionID, children []agent.SessionID) error {
+	ld, ok := mod.(agent.LiveDetector)
+	if !ok {
+		return nil
+	}
+	checkIDs := []agent.SessionID{sid}
+	for _, cid := range children {
+		if cid != "" && !slices.Contains(checkIDs, cid) {
+			checkIDs = append(checkIDs, cid)
+		}
+	}
+	live, err := ld.Live(ctx, ch, in, checkIDs)
+	if err != nil {
+		return fmt.Errorf("cannot verify whether %s is open in %s: %w", sid, mod.Spec().Name, err)
+	}
+	for _, cid := range checkIDs {
+		info := live[cid]
+		if info.State == agent.Live || (info.State == agent.Unknown && agent.IsVirtual(mod)) {
+			where := mod.Spec().Name
+			if info.App {
+				where += "'s desktop app"
+			}
+			return fmt.Errorf("%w: this old copy is still open in %s; close it there before deleting", agent.ErrLive, where)
+		}
+	}
+	return nil
 }
 
 func findEntryExact(inv *Inventory, machine, key string) (Entry, bool) {

@@ -165,6 +165,38 @@ new-replica intent (`--new-session` in the CLI). It cannot silently append to an
 surviving copy in that profile. The new native session stays on the logical branch;
 independent destination work still requires an explicit separate fork.
 
+## Cleaning up superseded copies
+
+`hopsesh cleanup <ref>` (`App.PlanCopyCleanup`, `App.CleanupCopies`) removes the copies a
+session's moves left behind once the user continues one copy (the *active* copy: the named
+one, or where it moved on to, following `Departure`). Every entry of the active copy's
+verified family (`Inventory.Relationships`) on the reached machines is classified against the
+active copy's lineage, merged with the candidate's:
+
+| Relation | Rule | Taken |
+|---|---|---|
+| `moved-out` | same branch, moved on (a `Departure`, or a hop from it to the active copy) | yes |
+| `earlier-branch` | the active copy's branch grows from its branch (`Manifest.Descends`) | yes |
+| `same-branch` | same branch, never moved on | `--force` |
+| `other-branch` | a separate conversation of the family | `--force` |
+| `newer` | its branch grows from the active copy's, or the active copy moved on to it | never |
+
+A copy that is open (in its agent or its desktop app) is listed and never taken; execution
+checks again with the module's `LiveDetector`. Copies with work after the move
+(`SourceChanged`, or not covered by the active copy's heads), or released from their block,
+need `--force`. Antigravity and Grok Build copies on another machine are cleaned up there.
+
+One `cleanup-copies` journal records the work. Archiving (the default) moves files into the
+journal on this machine (`Journal.Archive`; elsewhere beside themselves as
+`<file>.hopsesh-archived-<id>`) and backs up database sessions through the agent's own
+`SessionStore` before deleting them, so `hopsesh undo` restores both. `--delete` removes them
+for good. Either way the active copy's lineage marks each removed replica cleaned (a
+journaled rewrite), local releases and movement notice caches are cleared, and the family's
+movement memo is invalidated. Failed pulls of the family (move/continue/push journals never
+sealed whose transfer record is not `complete`, older than ten minutes, and that never wrote
+the active copy) are undone through the ordinary undo. Paths outside the install's roots, on
+another volume than the root (a mount point), or under CoreDevice/DeviceFS are refused.
+
 ## Verification
 
 `internal/e2e/movement_test.go` uses real Claude and Codex readers/writers in temporary

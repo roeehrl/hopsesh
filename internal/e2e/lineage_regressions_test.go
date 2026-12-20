@@ -618,3 +618,70 @@ func TestLineageConsecutiveUndoPreservesNativeGuards(t *testing.T) {
 		})
 	}
 }
+
+// An earlier move left its lineage beside the copy; that copy's history then changed, and a
+// keep-both move takes it on as a separate conversation (a new branch growing from the one
+// the earlier move recorded). The source's receipt must record that branch as an additional
+// one, not stop at "receipt would replace another branch".
+func TestLineageKeepBothAfterEarlierMoveAcknowledgesSource(t *testing.T) {
+	root := t.TempDir()
+	a, b, c := newLocation(t, "A", root), newLocation(t, "B", root), newLocation(t, "C", root)
+	seed(t, a)
+	ctx := context.Background()
+	env := move.Env{StateDir: t.TempDir()}
+	in := input(t, a, b)
+	p, err := move.Build(ctx, in, move.Options{TargetDir: b.repo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = move.Apply(ctx, p, in, env); err != nil {
+		t.Fatal(err)
+	}
+	native := list(t, b)[sid]
+	before, err := lineage.Read(host.LocalFS(), native.Path)
+	if err != nil || before == nil {
+		t.Fatalf("earlier move left no lineage: %v", err)
+	}
+	raw, _ := os.ReadFile(native.Path)
+	raw = []byte(strings.Replace(string(raw), "What is the codeword", "What is the secretxx", 1))
+	os.WriteFile(native.Path, raw, 0600)
+
+	in = input(t, b, c)
+	p, err = move.Build(ctx, in, move.Options{TargetDir: c.repo, Conflict: move.ConflictKeepBoth})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Blockers) > 0 {
+		t.Fatal(p.Blockers)
+	}
+	res, err := move.Apply(ctx, p, in, env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range res.Warnings {
+		if strings.Contains(w, "acknowledgement pending") || strings.Contains(w, "another branch") {
+			t.Fatalf("keep-both left a pending receipt: %q", w)
+		}
+	}
+	j, err := journal.Load(env.StateDir, res.Journal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j.PendingReceipts() {
+		t.Fatalf("receipts pending: %+v", j.Counts())
+	}
+	after, err := lineage.Read(host.LocalFS(), native.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Branch == before.Branch || !after.Descends(after.Branch, before.Branch) {
+		t.Fatalf("source branch %s should grow from %s", after.Branch, before.Branch)
+	}
+	if len(after.Branches) <= len(before.Branches) {
+		t.Fatalf("the new branch was not added: %d → %d", len(before.Branches), len(after.Branches))
+	}
+	// Retrying is a no-op that succeeds.
+	if err := j.RecoverReceipts(func(string) (host.FS, error) { return host.LocalFS(), nil }); err != nil {
+		t.Fatal(err)
+	}
+}

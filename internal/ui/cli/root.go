@@ -49,7 +49,7 @@ Unofficial; not affiliated with or endorsed by ` + joinWith(localVendors(), " or
 	root.SetErr(out)
 	root.AddCommand(
 		versionCmd(), updateCmd(), installsCmd(), accountsCmd(), agentsCmd(), hostsCmd(), cloudsCmd(), trustCmd(), doctorCmd(),
-		lsCmd(), showCmd(), archiveCmd(), lineageCmd(), pullCmd(), planCmd(), cdCmd(), pushCmd(), handoffCmd(), followupCmd(), receiveCmd(), historyCmd(), unblockCmd(), peerCmd(), clientCmd(), undoCmd(), skillCmd(), noticesCmd(), noticeHookCmd(), serveCmd(),
+		lsCmd(), showCmd(), archiveCmd(), lineageCmd(), pullCmd(), planCmd(), cdCmd(), pushCmd(), handoffCmd(), followupCmd(), receiveCmd(), historyCmd(), unblockCmd(), cleanupCmd(), peerCmd(), clientCmd(), undoCmd(), skillCmd(), noticesCmd(), noticeHookCmd(), serveCmd(),
 		openCmd(), terminalsCmd(), terminalStepCmd(), terminalOpenCmd(),
 	)
 	return root

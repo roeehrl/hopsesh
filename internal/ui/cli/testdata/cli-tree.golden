@@ -37,6 +37,12 @@ hopsesh cd
   --stop-local
   --wait duration
   --yes
+hopsesh cleanup
+  --delete
+  --dry-run
+  --force
+  --json
+  --yes
 hopsesh clouds
   --json
 hopsesh clouds allow
@@ -106,6 +112,8 @@ hopsesh installs
 hopsesh lineage
 hopsesh lineage archive
 hopsesh lineage retry
+  --json
+  --skip-conflicts
 hopsesh ls
   --agent string
   --cached
