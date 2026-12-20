@@ -14,6 +14,7 @@ import (
 	"github.com/roeehrl/hopsesh/internal/config"
 	"github.com/roeehrl/hopsesh/internal/core/host"
 	"github.com/roeehrl/hopsesh/internal/core/journal"
+	"github.com/roeehrl/hopsesh/internal/core/lineage"
 	"github.com/roeehrl/hopsesh/internal/core/registry"
 	"github.com/roeehrl/hopsesh/sdk/agent"
 	"github.com/roeehrl/hopsesh/sdk/ir"
@@ -119,6 +120,12 @@ func TestChangeDirStopsTheSessionWhenAsked(t *testing.T) {
 	if err != nil || !c.StopFirst || c.InSession != "" || len(c.Plan.Blockers) > 0 {
 		t.Fatalf("plan: %+v %v", c, err)
 	}
+	sides := []func(string) string{lineage.PathFor, lineage.TreePathFor}
+	for _, at := range sides {
+		if err := os.WriteFile(at(e.Session.Path), []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	id, err := a.ChangeDir(ctx, c)
 	if err != nil {
 		t.Fatal(err)
@@ -129,11 +136,22 @@ func TestChangeDirStopsTheSessionWhenAsked(t *testing.T) {
 	if _, err := os.Stat(c.Plan.Main); err != nil {
 		t.Fatalf("moved: %v", err)
 	}
+	// hopsesh's lineage and tree files go with the transcript.
+	for _, at := range sides {
+		if _, err := os.Stat(at(c.Plan.Main)); err != nil {
+			t.Fatalf("%s not beside the moved transcript: %v", at(""), err)
+		}
+	}
 	if _, err := a.Undo(ctx, id, false); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(e.Session.Path); err != nil {
 		t.Fatalf("undo puts it back: %v", err)
+	}
+	for _, at := range sides {
+		if _, err := os.Stat(at(e.Session.Path)); err != nil {
+			t.Fatalf("undo puts %s back: %v", at(""), err)
+		}
 	}
 }
 

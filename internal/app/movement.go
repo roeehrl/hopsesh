@@ -699,7 +699,19 @@ func (a *App) MovementNoticeDetailsForPath(ctx context.Context, id agent.ID, pro
 	}
 	side, err := filepath.EvalSymlinks(lineage.PathFor(path))
 	if err != nil {
-		return details, nil
+		// The agent moved the transcript (Claude Code does when the session changes working
+		// folder) and no scan has moved hopsesh's lineage after it yet: it is still beside
+		// the path the last scan saw, unless a transcript is there too and it is that one's.
+		old := cache.Path
+		if old == "" || old == path || filepath.Base(old) != filepath.Base(path) {
+			return details, nil
+		}
+		if _, lerr := os.Lstat(old); lerr == nil {
+			return details, nil
+		}
+		if side, err = filepath.EvalSymlinks(lineage.PathFor(old)); err != nil {
+			return details, nil
+		}
 	}
 	rel, err := filepath.Rel(scope.Root, side)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {

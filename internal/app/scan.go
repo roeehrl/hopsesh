@@ -71,6 +71,9 @@ type AgentState struct {
 	Name    string        `json:"name"`
 	Install agent.Install `json:"install"`
 	Error   string        `json:"error,omitempty"`
+	// Strays are hopsesh files the agent left behind when it moved a transcript: moved
+	// after it by this scan, or left where they are, with why.
+	Strays []StrayLineage `json:"strays,omitempty"`
 }
 
 // Host returns the machine's connection (nil when it was not reached).
@@ -593,6 +596,9 @@ func (a *App) scanMachine(ctx context.Context, hm *host.Machine, dest string, o 
 					l.Sessions = slices.DeleteFunc(l.Sessions, func(s agent.Summary) bool { return !shows(s.Kinds) })
 					for i := range l.Sessions {
 						l.Sessions[i].Key.Profile = in.ProfileID()
+					}
+					if len(l.Strays) > 0 {
+						m.Agents[len(m.Agents)-1].Strays = a.relocateStrays(hm, fsys, spec, in, l.Strays, ir.LimitsFrom(ctx).Normalize())
 					}
 					listed := listedEntries(ctx, hm, fsys, mod, ch, state, l, o.GitFor)
 					for i := range listed {

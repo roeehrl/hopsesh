@@ -104,6 +104,15 @@ All notable changes to this project are documented here. The format follows
   that do not grow from one another) now says so and names the command:
   `hopsesh lineage retry <journal-id> --skip-conflicts` drops such receipts without writing.
   `lineage retry` also takes `--json`.
+### Fixed
+
+- **A Claude Code session that changes working folder keeps its lineage.** Claude Code moves
+  the transcript to the new folder's project and left hopsesh's `.hopsesh.json` and
+  `.hopsesh-tree.json` behind, so the session lost its family, its departure notice and its
+  old-copy cleanup. The scan now moves them after the transcript, journaled and undoable,
+  only when they name that session and nothing is in the way; the movement notice hook reads
+  them where they were until then, `hopsesh doctor` lists any it cannot place, and
+  `hopsesh cd` moves the tree file along with the lineage.
 
 ## [0.11.0] - 2026-12-20
 
