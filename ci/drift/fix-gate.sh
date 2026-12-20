@@ -186,7 +186,7 @@ elif [ -f go.mod ] && grep -q '^module github.com/roeehrl/hopsesh$' go.mod; then
     esac
   done < <(git diff --cached --name-only -z)
   # The same skip and deadline as ci.yml's test step (the lineage routes run elsewhere).
-  check "go test" go test -race -count=1 -timeout 20m -skip 'TestLineageRoutesThreeAgents' "${pkgs[@]}"
+  check "go test" go test -race -count=1 -timeout 30m -skip 'TestLineageRoutesThreeAgents' "${pkgs[@]}"
   if [ "$touch_skill" = 1 ]; then
     check "skill test" go test ./internal/ui/skill -count=1
   fi

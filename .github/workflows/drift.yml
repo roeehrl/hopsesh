@@ -500,7 +500,8 @@ jobs:
     needs: [probe, review, report]
     if: ${{ !cancelled() && needs.probe.result == 'success' && needs.probe.outputs.fix == 'true' && needs.probe.outputs.dry-run != 'true' && needs.report.outputs.count != '0' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    # Per group: one fixer session, then the gate, which can run internal/e2e under -race (up to 30m).
+    timeout-minutes: 120
     environment: ${{ needs.probe.outputs.environment }}
     permissions:
       contents: write
