@@ -72,6 +72,25 @@ All notable changes to this project are documented here. The format follows
   One that is working, of unknown state, or also open in a terminal still blocks, and the plan
   points at `--restart-app` when that would free it.
 - `--stop-local` also quits open sub-sessions on this machine that the agent can stop.
+### Added
+
+- **`hopsesh cleanup <session>`: archive or delete the old copies of a session you continue
+  elsewhere.** Name the copy you continue (or any copy: one that moved on is followed to where
+  it went). hopsesh finds the other copies of that conversation family on this machine and the
+  machines you allowed, in every agent (older Claude Code, Codex, OpenCode and Grok Build
+  copies, Antigravity originals in the app and agy), with their sub-sessions, subagents and
+  forks, and the leftovers of pulls of it that never finished, and shows a plan first
+  (`--dry-run`, `--json`). Only copies the one you continue grows from are offered; a newer
+  copy and the copy you continue are never touched, and copies open in their agent or its
+  desktop app are refused even with `--force`. Copies with work the active copy lacks, on a
+  separate branch, or unblocked after the move need `--force`. Archiving is the default and
+  undoable (`hopsesh undo <journal>`): on this machine into hopsesh's journal (database
+  sessions through the agent's own backup), elsewhere beside the files; `--delete` removes
+  them for good. The active copy's lineage retires the removed copies, so nothing offers to
+  return to them, and their movement blocks and notices are cleared. A failed pull's
+  leftovers are removed by undoing its journal. Paths outside the agent's folders, on another
+  mounted volume, or under a device mount (Xcode's CoreDevice/DeviceFS) are never touched.
+
 ### Fixed
 
 - **`--keep-both` no longer leaves "receipt would replace another branch" warnings.** When a

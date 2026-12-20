@@ -34,6 +34,14 @@ session changes folder when the user types `/cd <dir>` in it, which hopsesh wait
 `{{.Bin}} installs --align --yes` brings the other copies of hopsesh on this machine to this
 version (the app with its own updater). `{{.Bin}} undo <id>` reverses a pull, a push, a folder change or
 a hand-off (a cloud session itself stays in the cloud).
+`{{.Bin}} cleanup <ref> --dry-run --json` plans removing the old copies of a session the user
+continues elsewhere (every agent and allowed machine, with subagents and forks, and failed
+pulls' leftovers; it never writes), and `{{.Bin}} cleanup <ref> --json --yes` archives them
+(`{{.Bin}} undo <result.journal>` brings them back); `--delete` deletes them for good instead.
+Copies open in their agent and the copy continued are never touched; copies with work the one
+continued lacks are skipped, and taking them anyway is the user's call. `{{.Bin}} lineage retry <journal> --json` writes the lineage
+acknowledgements a move reported as pending; `--skip-conflicts` drops the ones whose session went
+another way since.
 
 ## handoff flags
 
@@ -100,6 +108,6 @@ lists each repository's Codex cloud environment.
 hopsesh reads other machines over SSH and writes into the agents' data folders, which agent
 sandboxes usually block. `{{.Bin}} skill install --add-rules` adds approval rules for each agent:
 the read-only commands run without asking (and, in Codex, outside its sandbox), while `pull`,
-`push`, `handoff`, `undo`, `clouds cleanup` and `clouds continue` always ask. In OpenCode the
+`push`, `handoff`, `undo`, `cleanup`, `lineage`, `clouds cleanup` and `clouds continue` always ask. In OpenCode the
 rules work through hopsesh's plugin, which `{{.Bin}} notices install` adds. In Antigravity and Grok Build they
 work through hopsesh's hook, which `{{.Bin}} notices install` adds too.
