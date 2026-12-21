@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -93,9 +94,13 @@ func TailscaleVersion(ctx context.Context) (string, bool) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	out, err := proc.CommandContext(ctx, bin, "version").Output()
+	cmd := proc.CommandContext(ctx, bin, "version")
+	// Without this, the Mac app bundle's binary opens the app instead of printing a version.
+	cmd.Env = append(os.Environ(), "TAILSCALE_BE_CLI=1")
+	out, err := cmd.Output()
 	var notStarted *exec.Error
-	if errors.As(err, &notStarted) {
+	// A PATH lookup failure is *exec.Error; a missing or non-executable absolute path is a PathError.
+	if errors.As(err, &notStarted) || errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrPermission) {
 		return "", false
 	}
 	if err != nil {

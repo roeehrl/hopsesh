@@ -25,6 +25,26 @@ func TestTailscaleVersion(t *testing.T) {
 	if v, ok := TailscaleVersion(context.Background()); ok || v != "" {
 		t.Fatal("expected not found, got", v, ok)
 	}
+	// A path that does not exist is not found, not "installed (version unknown)".
+	t.Setenv("HOPSESH_TAILSCALE", filepath.Join(t.TempDir(), "missing"))
+	if v, ok := TailscaleVersion(context.Background()); ok || v != "" {
+		t.Fatal("missing binary should be not found, got", v, ok)
+	}
+}
+
+// The CLI is run with TAILSCALE_BE_CLI=1 so a Mac app bundle prints a version instead of opening the app.
+func TestTailscaleVersionSetsBECLI(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX CLI fixture")
+	}
+	cli := filepath.Join(t.TempDir(), "tailscale")
+	if err := os.WriteFile(cli, []byte("#!/bin/sh\n[ \"$TAILSCALE_BE_CLI\" = 1 ] && echo '1.80.0' || exit 3\n"), 0700); err != nil {
+		t.Fatal("write fake tailscale CLI:", err)
+	}
+	t.Setenv("HOPSESH_TAILSCALE", cli)
+	if v, ok := TailscaleVersion(context.Background()); !ok || v != "1.80.0" {
+		t.Fatal("expected version with TAILSCALE_BE_CLI set, got", v, ok)
+	}
 }
 
 // An installed CLI whose `tailscale version` fails is installed, not "not found".
