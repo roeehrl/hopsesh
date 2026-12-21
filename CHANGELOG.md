@@ -6,6 +6,19 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+### Added
+
+- **Cleanup handles copies whose transcript was deleted, and is in the app.** Claude Desktop
+  deletes a session's transcript and leaves hopsesh's lineage files beside it; such a copy
+  dropped out of every listing, so `hopsesh cleanup` neither offered its files nor found the
+  originals it came from. Cleanup now reads the lineage left behind: the files of a deleted
+  copy are offered with the family's other copies (archived, undoable), and naming the
+  deleted copy, or an original that moved on to it, plans after it. Nothing continues that
+  conversation any more, so its other copies need `--force`, and the deleted copy's files
+  stay while any copy they name is left, so it can still be named. The app gains **⋯ → Clean
+  up old copies…**, which shows the same plan and archives what you confirm (a box takes the
+  copies that need force); Activity undoes it.
+
 ### Changed
 
 - **`ls --json` and `show --json` no longer list every lineage revision.** Each entry's

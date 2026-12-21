@@ -186,6 +186,17 @@ checks again with the module's `LiveDetector`. Copies with work after the move
 (`SourceChanged`, or not covered by the active copy's heads), or released from their block,
 need `--force`. Antigravity and Grok Build copies on another machine are cleaned up there.
 
+A copy whose transcript is gone (deleted in its agent or desktop app) has no entry, but its
+module reports the hopsesh files left of it (`Listing.Strays` with `Gone`). A file whose
+lineage names that session is a *gone* copy (relation `transcript-gone`): one of the active
+copy's family is offered as an item of kind `gone`, and archiving it archives those files.
+When the named copy is gone (`App.PlanGoneCopyCleanup`), or the named copy moved on to one
+that is (`goneDestination`), the plan is made after the gone copy (`Active.Gone`): its lineage
+stands in for the active copy's, entries it names are matched by replica (an Antigravity
+original keeps no lineage of its own), every copy needs `--force` because nothing continues
+the conversation, a `newer` copy is still never taken, and the gone copy's own files are kept
+while a copy they name (other than a newer one) is left.
+
 One `cleanup-copies` journal records the work. Archiving (the default) moves files into the
 journal on this machine (`Journal.Archive`; elsewhere beside themselves as
 `<file>.hopsesh-archived-<id>`) and backs up database sessions through the agent's own

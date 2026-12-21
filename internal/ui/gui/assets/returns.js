@@ -219,6 +219,54 @@ export async function deleteOldCopy(old) {
   }
 }
 
+// cleanupCopies plans cleaning up the old copies of e's conversation (every copy its moves
+// left, on every machine, in every agent, and the lineage files left of copies whose
+// transcript was deleted), shows the plan, and archives what the person confirms. Copies
+// hopsesh cannot prove are covered are taken only when they tick the box.
+export async function cleanupCopies(e) {
+  let plan;
+  toast("Looking for old copies on your machines…");
+  try { plan = await api("PlanCleanup", e.machine, e.key, false, false); } catch (err) { fail(err); return null; }
+  const items = plan.items || [];
+  const take = items.filter((it) => it.action !== "skip"), forceable = items.filter((it) => it.needsForce);
+  const kept = items.filter((it) => it.action === "skip" && !it.needsForce);
+  const what = (it) => it.kind === "leftover" ? `An unfinished pull (journal ${it.journal})`
+    : it.kind === "gone" ? `Lineage files left of a deleted ${it.agentName || it.agent} copy${it.machine ? " on " + machineWord(it.machine) : ""}`
+    : `${it.title || it.key} · ${it.agentName || it.agent} on ${machineWord(it.machine)}${it.children?.length ? ` (+${it.children.length} sub-session${it.children.length === 1 ? "" : "s"})` : ""}`;
+  const row = (it, note) => h("li", { style: "margin:2px 0" }, what(it), note ? h("span", { class: "muted" }, " — " + note) : null);
+  const list = (head, xs, note) => xs.length ? [h("p", { style: "margin:8px 0 2px;font-weight:600" }, head), h("ul", { style: "margin:0;padding-left:18px" }, xs.map((it) => row(it, note(it))))] : [];
+  if (!take.length && !forceable.length) {
+    toast(items.length ? "Nothing to clean up: the old copies left need to stay" : "No old copies to clean up");
+    return null;
+  }
+  let force = false;
+  const keeping = plan.active?.gone ? `${plan.active.agentName || plan.active.agent}'s copy was deleted, so nothing continues this conversation now.`
+    : `Keeping "${plan.active?.title || plan.active?.key}" in ${plan.active?.agentName || plan.active?.agent} on ${machineWord(plan.active?.machine)}.`;
+  const box = forceable.length ? h("label", { style: "display:flex;gap:6px;align-items:flex-start;margin-top:10px" },
+    h("input", { type: "checkbox", onchange: (ev) => { force = ev.target.checked; } }),
+    h("span", {}, `Also archive the ${forceable.length} that hopsesh can't prove you won't need`)) : null;
+  const ok = await ask({
+    title: "Clean up old copies?",
+    body: [h("p", { style: "margin:0" }, keeping),
+      ...list("Archived", take, (it) => it.kind === "copy" ? "" : it.reason),
+      ...list("Only if you tick the box below", forceable, (it) => it.reason),
+      ...list("Left alone", kept, (it) => it.reason),
+      h("p", { style: "margin:10px 0 0" }, "Archived copies can be brought back from Activity (Undo)."), box],
+    ok: take.length ? "Archive" : "Archive anyway",
+    danger: !take.length,
+  });
+  if (!ok) return null;
+  if (!take.length && !force) { toast("Nothing archived: tick the box to take them"); return null; }
+  try {
+    const res = await api("CleanupCopies", e.machine, e.key, false, force);
+    const done = res?.done?.length || 0, failed = res?.failed || [];
+    if (failed.length) fail(new Error(`${failed.length} not cleaned up: ` + failed.map((f) => `${f.key || f.journal}: ${f.error}`).join("; ")));
+    else toast(done ? `Archived ${done} · Undo in Activity` : "Nothing was archived");
+    deletedFn?.(e, res);
+    return res;
+  } catch (err) { fail(err); return null; }
+}
+
 export function oldCopyBanner(e, viewJourney) {
   const n = e.departure, tone = toneOf(e);
   const checked = Date.parse(n.checkedAt) > 0;

@@ -388,7 +388,9 @@ copies, on every machine you allowed and in every agent (with their subagents an
 the leftovers of pulls that did not finish), and shows a plan. Only copies the one you
 continue grows from are offered; a newer copy, the one you continue, and any copy open in its
 agent or desktop app are never touched. The copies are archived, which `hopsesh undo
-<journal>` reverses; `--delete` removes them for good.
+<journal>` reverses; `--delete` removes them for good. A copy whose transcript was deleted
+(Claude Desktop leaves hopsesh's lineage files behind) is found from those files, and can be
+named too. In the app: **⋯ → Clean up old copies…**.
 
 ```sh
 hopsesh cleanup 7f3c2a1e --dry-run --json      # the plan, nothing changed

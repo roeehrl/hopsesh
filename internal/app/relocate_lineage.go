@@ -20,6 +20,8 @@ type StrayLineage struct {
 	Moved   string          `json:"moved,omitempty"`   // where the scan moved it
 	Journal string          `json:"journal,omitempty"` // the journal of that move
 	Problem string          `json:"problem,omitempty"` // why it was left where it is
+	// Gone: the session's transcript was deleted; hopsesh cleanup offers the files.
+	Gone bool `json:"gone,omitempty"`
 }
 
 // relocateStrays moves each stray hopsesh file to where the module says it belongs, beside
@@ -34,7 +36,7 @@ func (a *App) relocateStrays(hm *host.Machine, fsys host.FS, spec agent.Spec, in
 		j   *journal.Journal
 	)
 	for _, s := range strays {
-		r := StrayLineage{Session: s.Session, Path: s.Path, Problem: s.Why}
+		r := StrayLineage{Session: s.Session, Path: s.Path, Problem: s.Why, Gone: s.Gone}
 		out = append(out, r)
 		if s.Want == "" {
 			continue

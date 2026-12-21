@@ -59,6 +59,9 @@ const (
 	RelationFailedPull    = "failed-pull"    // the leftovers of a pull that did not finish
 )
 
+// kindOrder is the order of a plan's items of each kind.
+var kindOrder = map[string]int{"copy": 0, "gone": 1, "leftover": 2}
+
 // leftoverAge is how old an unfinished pull's journal must be before cleanup offers it:
 // a younger one may still be running.
 const leftoverAge = 10 * time.Minute
@@ -72,6 +75,9 @@ type CleanupActive struct {
 	Title     string   `json:"title"`
 	Path      string   `json:"path,omitempty"`
 	Branch    string   `json:"branch,omitempty"`
+	// Gone: its transcript was deleted (in its agent or desktop app); only hopsesh's files
+	// are left, so nothing continues the conversation and every other copy needs force.
+	Gone bool `json:"gone,omitempty"`
 }
 
 // CleanupCopy is one thing cleanup found: a superseded copy (Kind "copy") or a failed pull's
@@ -100,6 +106,7 @@ type CleanupCopy struct {
 	Journal string `json:"journal,omitempty"`
 
 	entry Entry
+	gone  *goneCopy // Kind "gone": the files left of a copy whose transcript was deleted
 }
 
 // CopyCleanupPlan is what cleanup would do. Nothing is changed by making it.
@@ -243,11 +250,24 @@ func (a *App) PlanCopyCleanup(ctx context.Context, inv *Inventory, named Entry, 
 	}
 	active, err := ResolveActiveCopy(inv, named)
 	if err != nil {
+		// The copy it moved on to may have been deleted, leaving only its lineage.
+		if g, ok := a.goneDestination(ctx, inv, named); ok {
+			return a.planCleanup(ctx, inv, named, g.entry(), &g, o)
+		}
 		return nil, err
 	}
+	return a.planCleanup(ctx, inv, named, active, nil, o)
+}
+
+// planCleanup plans the cleanup after active. gone is set when active is a copy whose
+// transcript was deleted (active is then made from its lineage).
+func (a *App) planCleanup(ctx context.Context, inv *Inventory, named, active Entry, gone *goneCopy, o CopyCleanupOptions) (*CopyCleanupPlan, error) {
 	rels := inv.Relationships()
 	activeID := EntryIdentity(active.Machine, active.Session.Key.String())
 	ar := rels[activeID]
+	if gone != nil {
+		ar = Relationship{Family: gone.lin.Family, Branch: gone.item("").Branch}
+	}
 	if active.Lineage == nil || ar.Family == "" || active.LineageError != "" {
 		return nil, fmt.Errorf("%s has no verified lineage, so hopsesh cannot tell which sessions are copies of it", active.Session.Key)
 	}
@@ -258,10 +278,13 @@ func (a *App) PlanCopyCleanup(ctx context.Context, inv *Inventory, named Entry, 
 	activeBranch := nonEmptyStr(ar.Branch, active.Lineage.Branch)
 	plan := &CopyCleanupPlan{Family: ar.Family, Mode: mode, Active: CleanupActive{
 		Machine: active.Machine, Agent: active.Agent, AgentName: active.AgentName, Key: active.Session.Key.String(),
-		Title: active.Session.Title, Path: active.Session.Path, Branch: activeBranch,
+		Title: active.Session.Title, Path: active.Session.Path, Branch: activeBranch, Gone: gone != nil,
 	}}
 	if named.Machine != active.Machine || named.Session.Key != active.Session.Key {
 		plan.Notes = append(plan.Notes, fmt.Sprintf("%s moved on; the copy you continue is %s on %s.", named.Session.Key, active.Session.Key, active.Machine))
+	}
+	if gone != nil {
+		plan.Notes = append(plan.Notes, fmt.Sprintf("%s's transcript was deleted; only hopsesh's lineage files are left, so nothing continues this conversation. Its other copies are taken only with --force.", active.Session.Key))
 	}
 	for _, m := range inv.Machines {
 		if m != nil && m.host == nil && !m.Local {
@@ -275,25 +298,58 @@ func (a *App) PlanCopyCleanup(ctx context.Context, inv *Inventory, named Entry, 
 	}
 	for _, e := range inv.Entries {
 		id := EntryIdentity(e.Machine, e.Session.Key.String())
-		if id == activeID || rels[id].Family != ar.Family {
+		branch := rels[id].Branch
+		if id == activeID {
 			continue
+		}
+		if rels[id].Family != ar.Family {
+			// A copy whose only record was the deleted one's lineage (an Antigravity
+			// original keeps none of its own) is named there.
+			r, ok := lineage.Replica{}, false
+			if gone != nil && rels[id].Family == "" {
+				r, ok = a.replicaOf(inv, gone.lin, e)
+			}
+			if !ok {
+				continue
+			}
+			branch = r.Line
 		}
 		item := CleanupCopy{
 			ID: e.Machine + ":" + e.Session.Key.String(), Kind: "copy", Machine: e.Machine, Agent: e.Agent, AgentName: e.AgentName,
-			Key: e.Session.Key.String(), Title: e.Session.Title, Path: e.Session.Path, Branch: rels[id].Branch,
+			Key: e.Session.Key.String(), Title: e.Session.Title, Path: e.Session.Path, Branch: branch,
 			LastActivity: e.Session.LastActivity, Action: mode, entry: e,
 		}
 		keys[e.Session.Key] = true
 		if e.Session.Path != "" {
 			sidecars[lineage.PathFor(e.Session.Path)] = true
 		}
-		a.classifyCleanup(ctx, inv, active, activeBranch, &item, o)
+		a.classifyCleanup(ctx, inv, active, activeBranch, &item, gone != nil, o)
 		if item.Relation == RelationNewer {
 			plan.Notes = append(plan.Notes, fmt.Sprintf("%s on %s is newer than the copy you named (its branch grows from it); to keep it instead: hopsesh cleanup %s:%s", e.Session.Key, e.Machine, e.Machine, e.Session.Key))
 		}
 		plan.Items = append(plan.Items, item)
 	}
+	for _, g := range a.goneCopies(ctx, inv) {
+		if g.lin.Family != ar.Family || (g.machine == active.Machine && g.key == active.Session.Key) {
+			continue
+		}
+		keys[g.key] = true
+		plan.Items = append(plan.Items, g.item(mode))
+	}
 	plan.Items = append(plan.Items, a.leftoverItems(inv, active, ar.Family, keys, o)...)
+	if gone != nil {
+		// The deleted copy's own files go last, and only with every copy they name: they
+		// are what lets hopsesh cleanup find the others by its id.
+		it := gone.item(mode)
+		for _, other := range plan.Items {
+			// A newer copy continues the conversation without these files.
+			if other.Kind == "copy" && other.Action == CleanupSkip && other.Relation != RelationNewer {
+				it.Action, it.Reason, it.NeedsForce = CleanupSkip, "kept while copies it names are left, so hopsesh cleanup "+string(gone.key.Session)+" still finds them", false
+				break
+			}
+		}
+		plan.Items = append(plan.Items, it)
+	}
 	pending := map[string]string{} // sidecar → the journal whose receipt for it is pending
 	if js, err := a.Journals(); err == nil {
 		for _, j := range js {
@@ -336,7 +392,7 @@ func (a *App) PlanCopyCleanup(ctx context.Context, inv *Inventory, named Entry, 
 			return x.Action != CleanupSkip
 		}
 		if x.Kind != y.Kind {
-			return x.Kind == "copy"
+			return kindOrder[x.Kind] < kindOrder[y.Kind]
 		}
 		return x.LastActivity.Before(y.LastActivity)
 	})
@@ -344,7 +400,7 @@ func (a *App) PlanCopyCleanup(ctx context.Context, inv *Inventory, named Entry, 
 }
 
 // classifyCleanup decides what cleanup does with one copy of the family.
-func (a *App) classifyCleanup(ctx context.Context, inv *Inventory, active Entry, activeBranch string, it *CleanupCopy, o CopyCleanupOptions) {
+func (a *App) classifyCleanup(ctx context.Context, inv *Inventory, active Entry, activeBranch string, it *CleanupCopy, activeGone bool, o CopyCleanupOptions) {
 	e := it.entry
 	skip := func(reason string, forceable bool) {
 		if it.Action == CleanupSkip {
@@ -451,7 +507,10 @@ func (a *App) classifyCleanup(ctx context.Context, inv *Inventory, active Entry,
 			return
 		}
 	}
-	if it.Action != CleanupSkip && !o.Force {
+	if activeGone {
+		skip("the copy it moved to was deleted, so nothing has its conversation if this goes too", true)
+	}
+	if it.Action != CleanupSkip && !o.Force && !activeGone {
 		if err := a.verifyCoveredByActive(ctx, inv, e, t.ch, t.in, t.lin, t.replica, active, true, false); err != nil {
 			skip(coverageReason(err), true)
 		}
@@ -700,7 +759,13 @@ func (a *App) CleanupCopies(ctx context.Context, inv *Inventory, plan *CopyClean
 		return nil, errors.New("nothing planned")
 	}
 	active, ok := findEntryExact(inv, plan.Active.Machine, plan.Active.Key)
-	if !ok {
+	if plan.Active.Gone {
+		if ok {
+			return nil, fmt.Errorf("%s on %s has a transcript again; plan again", plan.Active.Key, plan.Active.Machine)
+		}
+		active = Entry{Machine: plan.Active.Machine, Agent: plan.Active.Agent, AgentName: plan.Active.AgentName}
+		active.Session.Key, _ = agent.ParseKey(plan.Active.Key)
+	} else if !ok {
 		return nil, fmt.Errorf("the copy you continue (%s on %s) was not found; plan again", plan.Active.Key, plan.Active.Machine)
 	}
 	res := &CopyCleanupResult{Mode: plan.Mode}
@@ -713,10 +778,34 @@ func (a *App) CleanupCopies(ctx context.Context, inv *Inventory, plan *CopyClean
 	}
 	var gone []retired
 	for _, it := range plan.Items {
-		if it.Kind != "copy" || it.Action == CleanupSkip {
+		if (it.Kind != "copy" && it.Kind != "gone") || it.Action == CleanupSkip {
 			continue
 		}
 		fail := func(err error) { res.Failed = append(res.Failed, CleanupFailure{CleanupCopy: it, Error: err.Error()}) }
+		if it.Kind == "gone" {
+			if it.gone == nil {
+				fail(errors.New("planned elsewhere; plan again"))
+				continue
+			}
+			if _, still := findEntryExact(inv, it.Machine, it.Key); still {
+				fail(errors.New("its transcript is back; plan again"))
+				continue
+			}
+			if j == nil {
+				var err error
+				if j, err = journal.New(a.StateDir, journal.KindCleanupCopies, cleanupTitle(plan, active)); err != nil {
+					return res, err
+				}
+				res.Journal = j.ID
+			}
+			if err := a.cleanupGone(ctx, inv, j, it.gone, plan.Mode == CleanupDelete); err != nil {
+				fail(err)
+				continue
+			}
+			res.Done = append(res.Done, it)
+			gone = append(gone, retired{lin: it.gone.lin, replica: it.gone.replica, key: it.gone.key, machine: it.Machine})
+			continue
+		}
 		e, ok := findEntryExact(inv, it.Machine, it.Key)
 		switch {
 		case !ok:
@@ -727,12 +816,8 @@ func (a *App) CleanupCopies(ctx context.Context, inv *Inventory, plan *CopyClean
 			continue
 		}
 		if j == nil {
-			title := "Clean up the copies of " + nonEmptyStr(active.Session.Title, active.Session.Key.String())
-			if plan.Mode == CleanupDelete {
-				title = "Delete the copies of " + nonEmptyStr(active.Session.Title, active.Session.Key.String())
-			}
 			var err error
-			if j, err = journal.New(a.StateDir, journal.KindCleanupCopies, title); err != nil {
+			if j, err = journal.New(a.StateDir, journal.KindCleanupCopies, cleanupTitle(plan, active)); err != nil {
 				return res, err
 			}
 			res.Journal = j.ID
@@ -812,6 +897,15 @@ func (a *App) CleanupCopies(ctx context.Context, inv *Inventory, plan *CopyClean
 		"mode": plan.Mode, "journal": res.Journal, "done": keys, "failed": len(res.Failed), "force": o.Force,
 	}})
 	return res, nil
+}
+
+// cleanupTitle is a cleanup journal's title.
+func cleanupTitle(plan *CopyCleanupPlan, active Entry) string {
+	name := nonEmptyStr(active.Session.Title, active.Session.Key.String())
+	if plan.Mode == CleanupDelete {
+		return "Delete the copies of " + name
+	}
+	return "Clean up the copies of " + name
 }
 
 // journalFS reaches the machines of inv for a journal's seal.

@@ -41,7 +41,7 @@ test("the hand-off sheet asks for a Codex cloud environment; the done screen nam
   const env = sheet.getByLabel("Environment", { exact: true });
   await expect(env).toHaveValue("");
   await expect(env.locator("option")).toHaveText(["Pick an environment…", "acme-api (used by 1 of your recent tasks)", "Other…"]);
-  await expect(sheet.locator("#ho-env-note")).toHaveText("Pick a Codex cloud environment for github.com/example/demo. If you have none, open codex cloud once to create one.");
+  await expect(sheet.locator("#ho-env-note")).toHaveText("Pick a Codex cloud environment for github.com/example/demo. If you have none, create one in Codex cloud on chatgpt.com.");
   await expect(sheet.getByRole("button", { name: /^Hand off/ })).toBeDisabled();
   await expect(sheet).toContainText("Cloud tasks use your plan's allowance.");
   await expect(sheet).not.toContainText("Mark this session");
@@ -146,6 +146,6 @@ test("Machines: the Codex cloud card sets each repository's environment", async 
   await select.selectOption({ label: "acme-api" });
   await expect(page.locator("#toast")).toContainText("github.com/example/demo runs in env_api");
   await expect(card.getByRole("table", { name: "Codex cloud environment per repository" }).getByLabel("Environment for github.com/example/demo")).toHaveValue("env_api", { timeout: 30_000 });
-  await expect(card).toContainText("No environment yet? Open codex cloud once to create one.");
+  await expect(card).toContainText("No environment yet? Create one in Codex cloud on chatgpt.com.");
   await expect(card.locator("code", { hasText: "codex cloud" }).first()).toBeVisible(); // a command, shown as code
 });
