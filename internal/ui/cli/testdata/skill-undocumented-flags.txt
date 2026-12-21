@@ -33,6 +33,7 @@ hopsesh ls --cached  # interactive display; agents want contacted machines
 hopsesh ls --cloud  # narrower listing; ls without it covers clouds
 hopsesh ls --group-by  # display grouping; the JSON has groups and owners already
 hopsesh ls --no-local  # scripts and tests
+hopsesh ls --since  # narrower listing; ls without it covers every session
 hopsesh notices install --config-dir  # hook plumbing: the installed hooks pass it
 hopsesh notices install --profile  # protection setup is the user's
 hopsesh notices install --state-dir  # hook plumbing
