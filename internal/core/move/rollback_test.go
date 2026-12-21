@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -205,7 +206,8 @@ func TestGraphContinueWriteFailureRollsBackEverything(t *testing.T) {
 		if e.Op != journal.OpMkdir && !e.Reverted {
 			t.Fatalf("entry not reverted: %+v", e)
 		}
-		if e.Op == journal.OpCreate && strings.HasPrefix(e.Path, filepath.Join(f.betaDir, "sessions")+string(filepath.Separator)) && strings.HasSuffix(e.Path, ".jsonl") {
+		// The fixture machine is POSIX, so its paths use forward slashes on every OS.
+		if p := filepath.ToSlash(e.Path); e.Op == journal.OpCreate && strings.HasPrefix(p, filepath.ToSlash(filepath.Join(f.betaDir, "sessions"))+"/") && strings.HasSuffix(p, ".jsonl") {
 			sessions++
 		}
 	}
@@ -223,6 +225,9 @@ func TestGraphContinueWriteFailureRollsBackEverything(t *testing.T) {
 // A rollback that cannot remove everything says so, names the exact undo command, leaves
 // the journal open (and reported unfinished), and that undo then finishes the job.
 func TestGraphContinueRollbackFailureNamesUndoCommand(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows ignores a folder's permission bits")
+	}
 	if os.Geteuid() == 0 {
 		t.Skip("root ignores folder permissions")
 	}

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/roeehrl/hopsesh/internal/core/host"
@@ -14,6 +15,9 @@ import (
 // finishes it reverses only the rest: an append already cut out is not cut again (which
 // would fail, its bytes being gone), and a file put back is not taken for later work.
 func TestRollbackPartialThenUndoFinishes(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows ignores a folder's permission bits")
+	}
 	if os.Geteuid() == 0 {
 		t.Skip("root ignores folder permissions")
 	}
