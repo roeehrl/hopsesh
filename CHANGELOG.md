@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **`doctor` reports whether the Tailscale CLI is available.** It shows the Tailscale version when the CLI runs, and says machines come from `~/.ssh/config` only when it is not installed. A missing or non-executable CLI path counts as not installed, not as an unknown version.
 - **The skill teaches cleanup.** The hopsesh skill's main page now has a "Clean up old
   copies" section, covering the plan, the archive and its undo, and what is skipped, and its
   description names that use, so an agent asked to clean up old copies picks it up. Before,
