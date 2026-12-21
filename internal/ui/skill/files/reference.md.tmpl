@@ -39,7 +39,11 @@ continues elsewhere (every agent and allowed machine, with subagents and forks, 
 pulls' leftovers; it never writes), and `{{.Bin}} cleanup <ref> --json --yes` archives them
 (`{{.Bin}} undo <result.journal>` brings them back); `--delete` deletes them for good instead.
 Copies open in their agent and the copy continued are never touched; copies with work the one
-continued lacks are skipped, and taking them anyway is the user's call. `{{.Bin}} lineage retry <journal> --json` writes the lineage
+continued lacks are skipped, and taking them anyway is the user's call. When the copy continued
+was deleted in its agent (Claude Desktop deletes the transcript and leaves hopsesh's lineage
+files), `cleanup` still finds its family from those files: name the deleted copy or its
+original. The files left behind are offered as `gone` items, and the original, now the only
+copy, is skipped unless the user forces it. `{{.Bin}} lineage retry <journal> --json` writes the lineage
 acknowledgements a move reported as pending; `--skip-conflicts` drops the ones whose session went
 another way since.
 

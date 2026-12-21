@@ -8,6 +8,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **The skill teaches cleanup.** The hopsesh skill's main page now has a "Clean up old
+  copies" section, covering the plan, the archive and its undo, and what is skipped, and its
+  description names that use, so an agent asked to clean up old copies picks it up. Before,
+  cleanup was only in its reference page. The reference also covers copies whose transcript
+  was deleted.
 - **Cleanup handles copies whose transcript was deleted, and is in the app.** Claude Desktop
   deletes a session's transcript and leaves hopsesh's lineage files beside it; such a copy
   dropped out of every listing, so `hopsesh cleanup` neither offered its files nor found the
