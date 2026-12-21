@@ -7,8 +7,9 @@ description: >-
   hand off, bring back or resume a session from another computer, to continue a session in a
   different agent ("continue this in Codex", "take my Claude session to OpenCode"), to hand a
   session off to an agent's cloud ("hand this off to Claude Code cloud", "hand this off to
-  Codex cloud"), to bring a cloud session or Codex cloud task back, asks which
-  sessions are open elsewhere, or mentions hopsesh.
+  Codex cloud"), to bring a cloud session or Codex cloud task back, to clean up the old
+  copies of a session that was moved or continued elsewhere, asks which sessions are open
+  elsewhere, or mentions hopsesh.
 license: Apache-2.0
 compatibility: Requires the hopsesh CLI; other machines need SSH access.
 metadata:
@@ -130,6 +131,23 @@ cannot type it: `/cd` is the user's command. When the session is open and `inSes
 empty (Codex: its own /cd starts a new thread), the user quits it first or allows
 `--stop-local`. hopsesh does not move an Antigravity conversation to another folder: it says
 how to carry on there with agy itself; tell the user that.
+
+## Clean up old copies
+
+After a session has moved or been continued elsewhere, its earlier copies stay behind: the
+original, copies in other agents and on other machines, their subagents and forks, and what
+failed pulls left. `{{.Bin}} cleanup <ref> --dry-run --json` plans removing them and never
+writes. Name the copy the user continues, or any copy of it: one that moved on is followed to
+where it went. Show the user what will go and what is skipped and why (each item has a
+`reason`), and ask. After a clear yes, run `{{.Bin}} cleanup <ref> --json --yes`. It archives
+by default, and `{{.Bin}} undo <result.journal>` brings everything back (the user runs it).
+`--delete` deletes for good instead: add it only when the user asks.
+
+The copy continued and copies open in their agent are never touched. A copy with work the
+continued one lacks is skipped. So is the original of a copy whose transcript was deleted
+(for example in Claude Desktop), since it is then the only copy of the conversation left.
+Taking such a copy anyway is the user's decision, as with forcing an undo: tell them, and
+never force it yourself.
 
 ## Hand a session off to an agent's cloud
 
