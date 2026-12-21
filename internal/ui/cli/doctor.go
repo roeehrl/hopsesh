@@ -9,6 +9,7 @@ import (
 
 	"github.com/roeehrl/hopsesh/internal/app"
 	"github.com/roeehrl/hopsesh/internal/config"
+	"github.com/roeehrl/hopsesh/internal/core/hosts"
 	"github.com/roeehrl/hopsesh/internal/core/integrate"
 	"github.com/roeehrl/hopsesh/internal/core/lnp"
 	"github.com/roeehrl/hopsesh/sdk/agent"
@@ -175,6 +176,14 @@ func doctorCmd() *cobra.Command {
 					add("this machine: unfinished transfer", false, unfinishedLine(u))
 				}
 			}
+			// Tailscale is optional: without its CLI, machines come from ~/.ssh/config only.
+			tsctx, tscancel := ctxTimeout(1)
+			if v, ok := hosts.TailscaleVersion(tsctx); ok {
+				add("this machine: tailscale", true, nonEmpty(v, "installed (version unknown)"))
+			} else {
+				add("this machine: tailscale", true, "not found (machines come from ~/.ssh/config only)")
+			}
+			tscancel()
 			if lnp.Gated() {
 				if who := lnp.Responsible(); who == "" {
 					add("this machine: local network", true, "always allowed from Terminal and SSH sessions")
