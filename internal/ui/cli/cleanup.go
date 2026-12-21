@@ -9,6 +9,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/roeehrl/hopsesh/internal/app"
+	"github.com/roeehrl/hopsesh/sdk/agent"
 )
 
 func cleanupCmd() *cobra.Command {
@@ -33,6 +34,11 @@ machine beside themselves (<file>.hopsesh-archived-<id>); hopsesh undo <journal>
 them back. --delete removes them for good instead. Either way the copy you continue stops
 offering to return to them. A failed pull's leftovers are removed by undoing its journal.
 
+A copy whose transcript was deleted (Claude Desktop deletes it and leaves hopsesh's lineage
+files) is offered with the others: its lineage files are archived. Naming such a copy works
+too: nothing continues its conversation any more, so its other copies are taken only with
+--force, and its own lineage files go only together with every copy they name.
+
 Antigravity and Grok Build copies on another machine are cleaned up by running hopsesh
 cleanup there. Copies whose lineage acknowledgement is still pending are named: run
 hopsesh lineage retry <journal> first.`,
@@ -52,14 +58,22 @@ hopsesh lineage retry <journal> first.`,
 			// Every allowed machine: copies may be anywhere.
 			inv := r.scanWith(cmd, "", app.ScanOptions{NoCache: true, SkipGit: true})
 			defer inv.Close()
-			named, err := inv.Find(ref)
-			if err != nil {
-				return err
-			}
 			opts := app.CopyCleanupOptions{Delete: del, Force: force}
 			ctx, cancel := ctxTimeout(5)
 			defer cancel()
-			plan, err := r.app.PlanCopyCleanup(ctx, inv, named, opts)
+			var plan *app.CopyCleanupPlan
+			named, err := inv.Find(ref)
+			switch {
+			case errors.Is(err, agent.ErrNotFound):
+				// A copy whose transcript was deleted is found from the lineage left of it.
+				if p, gerr := r.app.PlanGoneCopyCleanup(ctx, inv, ref, opts); gerr == nil {
+					plan, err = p, nil
+				} else if !errors.Is(gerr, agent.ErrNotFound) {
+					err = gerr
+				}
+			case err == nil:
+				plan, err = r.app.PlanCopyCleanup(ctx, inv, named, opts)
+			}
 			if err != nil {
 				return err
 			}
@@ -112,7 +126,11 @@ hopsesh lineage retry <journal> first.`,
 }
 
 func printCleanupPlan(r *run, p *app.CopyCleanupPlan) {
-	r.printf("Keeping %s on %s (%s, %q).\n", p.Active.Key, p.Active.Machine, p.Active.AgentName, p.Active.Title)
+	if p.Active.Gone {
+		r.printf("%s on %s (%s) was deleted; cleaning up after it.\n", p.Active.Key, p.Active.Machine, p.Active.AgentName)
+	} else {
+		r.printf("Keeping %s on %s (%s, %q).\n", p.Active.Key, p.Active.Machine, p.Active.AgentName, p.Active.Title)
+	}
 	for _, n := range p.Notes {
 		r.printf("note: %s\n", n)
 	}
@@ -126,14 +144,17 @@ func printCleanupPlan(r *run, p *app.CopyCleanupPlan) {
 	fmt.Fprintln(tw, "ACTION\tWHAT\tMACHINE\tRELATION\tDETAIL")
 	for _, it := range p.Items {
 		what := it.Key
-		if it.Kind == "leftover" {
+		switch it.Kind {
+		case "leftover":
 			what = "journal " + it.Journal
+		case "gone":
+			what += " (lineage files)"
 		}
 		detail := it.Title
 		if len(it.Children) > 0 {
 			detail += fmt.Sprintf(" (+%d sub-session(s))", len(it.Children))
 		}
-		if it.Action == app.CleanupSkip || it.Kind == "leftover" {
+		if it.Action == app.CleanupSkip || it.Kind == "leftover" || it.Kind == "gone" {
 			detail = it.Reason
 			if it.NeedsForce {
 				detail += " (--force takes it)"
@@ -149,6 +170,10 @@ func printCleanupResult(r *run, res *app.CopyCleanupResult) {
 		switch {
 		case d.Kind == "leftover":
 			r.printf("Undid the unfinished pull %s.\n", d.Journal)
+		case d.Kind == "gone" && res.Mode == app.CleanupDelete:
+			r.printf("Deleted the lineage files left of %s on %s.\n", d.Key, d.Machine)
+		case d.Kind == "gone":
+			r.printf("Archived the lineage files left of %s on %s.\n", d.Key, d.Machine)
 		case res.Mode == app.CleanupDelete:
 			r.printf("Deleted %s on %s.\n", d.Key, d.Machine)
 		default:

@@ -8,7 +8,7 @@ import { refreshSelection } from "./sessions.js";
 import { changeDirDialog } from "./cd-dialog.js";
 import { role, removeBlock, restoreBlock, isOldCopy, askOldCopy, onContinueOld, destination, movedTo } from "./guard.js";
 import { go, api, state, sys, here, agentInfo, agentShort, agentHas, localAgents, appPlace, isAppPlace, words, cloudOf, cloudTitle, toast, fail, errText, cap, entries, count, ago, h, icon, ICONS, agentBadge, pending, onMachine } from "./core.js";
-import { returnActions, returnChooser, showMovementDestination, deleteOldCopy } from "./returns.js";
+import { returnActions, returnChooser, showMovementDestination, deleteOldCopy, cleanupCopies } from "./returns.js";
 import { planFor, chooseTarget, bringLive } from "./plan.js";
 import { tabs, resume, showTerminal, moveToTerminal, openShell, associateShell, signIn } from "./term.js";
 import { planHandoff } from "./handoff.js";
@@ -445,6 +445,8 @@ function more(e, local) {
     const cdWhy = isOldCopy(e) ? `This copy moved to ${movedTo(e)}: change the active copy's folder instead`
       : e.canChangeDir ? "" : e.machine === here() ? `hopsesh can't change the folder of ${e.agentName} sessions` : `Set up hopsesh on ${e.machine} to change folders there`;
     out.push({ id: "cd", label: "Change folder…", disabled: !!cdWhy, why: cdWhy, run: () => changeDirDialog(e) });
+    out.push({ id: "cleanup", label: "Clean up old copies…", disabled: !(e.relationship || e.departure), why: e.relationship || e.departure ? "" : "This session was never moved, so it has no old copies",
+      run: () => { cleanupCopies(e); } });
     out.push({ id: "transcript", label: "Open transcript", disabled: !e.canPreview || !state.info?.previews,
       why: !e.canPreview ? `hopsesh can't read ${e.agentName} transcripts` : !state.info?.previews ? "Conversation previews are off (Settings → General)" : "", run: () => transcriptFn(e) });
   } else {

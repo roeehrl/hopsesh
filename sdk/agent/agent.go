@@ -391,6 +391,9 @@ type StrayFile struct {
 	// when that is not clear, with Why saying what is in the way.
 	Want string
 	Why  string
+	// Gone: the session's transcript is in no folder at all (deleted in the agent or its
+	// desktop app), so only hopsesh's files are left.
+	Gone bool
 }
 
 // SessionError is one session that could not be read.

@@ -308,7 +308,7 @@ func strays(pa agent.Path, sides []string, folders map[string][]string, hasSide 
 		st := agent.StrayFile{Session: agent.SessionID(strings.TrimSuffix(t, ".jsonl")), Path: p}
 		switch dirs := folders[t]; {
 		case len(dirs) == 0:
-			st.Why = "its transcript is in no project folder"
+			st.Why, st.Gone = "its transcript is in no project folder", true
 		case len(dirs) > 1:
 			st.Why = fmt.Sprintf("its transcript is in %d project folders", len(dirs))
 		case hasSide[pa.Join(dirs[0], name)]:
