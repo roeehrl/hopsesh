@@ -1,0 +1,378 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/roeehrl/hopsesh/internal/agents/all"
+	"github.com/roeehrl/hopsesh/internal/core/termapp"
+	"github.com/roeehrl/hopsesh/internal/ui/mcp"
+)
+
+// Parity: every visible command and flag of the command line is a tool, an action or a
+// parameter of the MCP server, or is excluded with a reason in internal/ui/mcp/policy.go.
+// A command or flag added without one fails here.
+func TestMCPCoversEveryCommandAndFlag(t *testing.T) {
+	for _, problem := range mcp.Check(NewRoot(new(bytes.Buffer), all.Registry())) {
+		t.Error(problem)
+	}
+}
+
+// The tools are a golden, as the command tree is: a changed tool, action or parameter is
+// a reviewed change (scripts/update-cli-golden.sh rewrites it).
+func TestMCPToolsMatchGolden(t *testing.T) {
+	tools, err := mcp.Tools(NewRoot(new(bytes.Buffer), all.Registry()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := mcp.Describe(tools)
+	path := filepath.Join("testdata", "mcp-tools.golden")
+	if *updateGolden {
+		if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	want, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(want) != got {
+		t.Errorf("the MCP tools differ from %s; if intended, run scripts/update-cli-golden.sh and review the diff.\n--- want\n%s\n--- got\n%s", path, want, got)
+	}
+}
+
+// mcpHome points hopsesh at empty folders, so a test's calls read and write nothing real.
+func mcpHome(t *testing.T) {
+	t.Helper()
+	home := t.TempDir()
+	for k, v := range map[string]string{
+		"HOME": home, "USERPROFILE": home,
+		"HOPSESH_CONFIG_DIR": filepath.Join(home, "cfg"), "HOPSESH_STATE_DIR": filepath.Join(home, "state"),
+		"CLAUDE_CONFIG_DIR": filepath.Join(home, ".claude"), "CODEX_HOME": filepath.Join(home, ".codex"),
+		"XDG_CONFIG_HOME": filepath.Join(home, ".config"), "XDG_DATA_HOME": filepath.Join(home, ".local", "share"),
+		"XDG_STATE_HOME": filepath.Join(home, ".local", "state"), "APPDATA": filepath.Join(home, "AppData", "Roaming"),
+	} {
+		t.Setenv(k, v)
+	}
+}
+
+func testEngine(t *testing.T) *mcp.Engine {
+	t.Helper()
+	modules = all.Registry()
+	e, err := newEngine()
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.Window = nil
+	return e
+}
+
+// client connects an MCP client to the server in memory. elicit nil: the client cannot
+// ask the person.
+func mcpClient(t *testing.T, e *mcp.Engine, elicit func(msg string) string) *sdk.ClientSession {
+	t.Helper()
+	ctx := context.Background()
+	ct, st := sdk.NewInMemoryTransports()
+	ss, err := mcp.NewServer(e, "test").Connect(ctx, st, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ss.Close() })
+	opts := &sdk.ClientOptions{}
+	if elicit != nil {
+		opts.ElicitationHandler = func(_ context.Context, req *sdk.ElicitRequest) (*sdk.ElicitResult, error) {
+			return &sdk.ElicitResult{Action: elicit(req.Params.Message)}, nil
+		}
+	}
+	cs, err := sdk.NewClient(&sdk.Implementation{Name: "test", Version: "0"}, opts).Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cs.Close() })
+	return cs
+}
+
+func callTool(t *testing.T, cs *sdk.ClientSession, name string, args map[string]any) (string, *sdk.CallToolResult) {
+	t.Helper()
+	res, err := cs.CallTool(context.Background(), &sdk.CallToolParams{Name: name, Arguments: args})
+	if err != nil {
+		t.Fatalf("%s: %v", name, err)
+	}
+	var text strings.Builder
+	for _, c := range res.Content {
+		if tc, ok := c.(*sdk.TextContent); ok {
+			text.WriteString(tc.Text)
+		}
+	}
+	return text.String(), res
+}
+
+func TestMCPListsAToolPerCommand(t *testing.T) {
+	mcpHome(t)
+	cs := mcpClient(t, testEngine(t), nil)
+	res, err := cs.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byName := map[string]*sdk.Tool{}
+	for _, tool := range res.Tools {
+		byName[tool.Name] = tool
+	}
+	for _, name := range []string{"hopsesh_ls", "hopsesh_plan", "hopsesh_pull", "hopsesh_hosts", "hopsesh_cleanup", "hopsesh_undo"} {
+		if byName[name] == nil {
+			t.Errorf("no tool %s", name)
+		}
+	}
+	for _, name := range []string{"hopsesh_mcp", "hopsesh_terminal_cli", "hopsesh_peer", "hopsesh_help", "hopsesh_completion"} {
+		if byName[name] != nil {
+			t.Errorf("%s is a tool; it must not be", name)
+		}
+	}
+	schema := func(name string) map[string]any {
+		b, _ := json.Marshal(byName[name].InputSchema)
+		var s struct {
+			Properties map[string]any `json:"properties"`
+		}
+		_ = json.Unmarshal(b, &s)
+		return s.Properties
+	}
+	// A password is never a parameter, and --json and --yes are the server's own.
+	for name := range byName {
+		props := schema(name)
+		for _, p := range []string{"password_stdin", "json", "help"} {
+			if _, ok := props[p]; ok {
+				t.Errorf("%s has the parameter %s", name, p)
+			}
+		}
+	}
+	if _, ok := schema("hopsesh_ls")["yes"]; ok {
+		t.Error("hopsesh_ls only reads and takes yes")
+	}
+	if _, ok := schema("hopsesh_pull")["yes"]; !ok {
+		t.Error("hopsesh_pull takes no yes")
+	}
+	if a := byName["hopsesh_ls"].Annotations; a == nil || !a.ReadOnlyHint {
+		t.Error("hopsesh_ls is not marked read-only")
+	}
+	if a := byName["hopsesh_pull"].Annotations; a == nil || a.ReadOnlyHint {
+		t.Error("hopsesh_pull is marked read-only")
+	}
+}
+
+func TestMCPReadRunsAtOnceWithJSON(t *testing.T) {
+	mcpHome(t)
+	cs := mcpClient(t, testEngine(t), nil)
+	text, res := callTool(t, cs, "hopsesh_agents", nil)
+	if res.IsError {
+		t.Fatalf("agents failed: %s", text)
+	}
+	if res.StructuredContent == nil && !strings.HasPrefix(strings.TrimSpace(text), "[") {
+		t.Errorf("agents did not answer JSON: %.200s", text)
+	}
+	text, res = callTool(t, cs, "hopsesh_history", nil)
+	if res.IsError || res.StructuredContent == nil || !strings.Contains(text, `"older":"extract"`) {
+		t.Errorf("history: error=%v %s", res.IsError, text)
+	}
+}
+
+func TestMCPWriteNeedsThePersonsYes(t *testing.T) {
+	mcpHome(t)
+	set := map[string]any{"older": "recent"}
+	isSet := func(cs *sdk.ClientSession) bool {
+		text, _ := callTool(t, cs, "hopsesh_history", nil)
+		return strings.Contains(text, `"older":"recent"`)
+	}
+
+	// A client that cannot ask: refused without yes, run with it.
+	cs := mcpClient(t, testEngine(t), nil)
+	text, res := callTool(t, cs, "hopsesh_history", set)
+	if !res.IsError || !strings.Contains(text, "hopsesh history --older=recent") || !strings.Contains(text, "yes set to true") {
+		t.Fatalf("a write without yes: error=%v\n%s", res.IsError, text)
+	}
+	if isSet(cs) {
+		t.Fatal("the refused write was applied")
+	}
+	set["yes"] = true
+	if text, res = callTool(t, cs, "hopsesh_history", set); res.IsError {
+		t.Fatalf("a write with yes failed: %s", text)
+	}
+	if !isSet(cs) {
+		t.Fatal("the write with yes was not applied")
+	}
+
+	// A client that can ask: the person's answer decides, and yes is not needed.
+	mcpHome(t)
+	var asked string
+	answer := "decline"
+	cs = mcpClient(t, testEngine(t), func(msg string) string { asked = msg; return answer })
+	delete(set, "yes")
+	text, res = callTool(t, cs, "hopsesh_history", set)
+	if !res.IsError || !strings.Contains(text, "declined") {
+		t.Fatalf("a declined write: error=%v\n%s", res.IsError, text)
+	}
+	if !strings.Contains(asked, "hopsesh history --older=recent") {
+		t.Errorf("the question does not show the command: %q", asked)
+	}
+	if isSet(cs) {
+		t.Fatal("the declined write was applied")
+	}
+	// yes from the model does not stand in for the person where the client can ask.
+	set["yes"] = true
+	if _, res = callTool(t, cs, "hopsesh_history", set); !res.IsError || isSet(cs) {
+		t.Fatal("yes overrode the person's no")
+	}
+	answer = "accept"
+	if text, res = callTool(t, cs, "hopsesh_history", set); res.IsError || !isSet(cs) {
+		t.Fatalf("an accepted write: error=%v\n%s", res.IsError, text)
+	}
+
+	// --confirm yes: the client is never asked.
+	mcpHome(t)
+	e := testEngine(t)
+	e.Confirm = mcp.ConfirmYes
+	asked = ""
+	cs = mcpClient(t, e, func(msg string) string { asked = msg; return "accept" })
+	delete(set, "yes")
+	if _, res = callTool(t, cs, "hopsesh_history", set); !res.IsError || asked != "" {
+		t.Fatalf("--confirm yes asked the client (%q) or ran without yes (error=%v)", asked, res.IsError)
+	}
+}
+
+// What a caller passes can only be the command's own parameters and positional
+// arguments: nothing in args is read as a flag, so --yes cannot be slipped in.
+func TestMCPArgumentsAreNeverFlags(t *testing.T) {
+	mcpHome(t)
+	cs := mcpClient(t, testEngine(t), nil)
+	text, res := callTool(t, cs, "hopsesh_undo", map[string]any{"args": []any{"--yes"}})
+	if !res.IsError || !strings.Contains(text, "Not run") {
+		t.Fatalf("undo with --yes as an argument: error=%v\n%s", res.IsError, text)
+	}
+	for _, args := range []map[string]any{
+		{"password_stdin": true}, {"json": false}, {"nosuch": 1}, {"limit": "many"}, {"args": "one"},
+	} {
+		if text, res := callTool(t, cs, "hopsesh_ls", args); !res.IsError {
+			t.Errorf("ls took %v: %s", args, text)
+		}
+	}
+	if text, res := callTool(t, cs, "hopsesh_hosts", map[string]any{"action": "nosuch"}); !res.IsError || !strings.Contains(text, "setup-key") {
+		t.Errorf("an unknown action: error=%v %s", res.IsError, text)
+	}
+	if text, res := callTool(t, cs, "hopsesh_hosts", nil); !res.IsError || !strings.Contains(text, "needs an action") {
+		t.Errorf("no action: error=%v %s", res.IsError, text)
+	}
+}
+
+// A command that needs a person at a terminal opens in a window, after their yes, and
+// only such a command runs from a window's ticket.
+func TestMCPTerminalCommandsOpenAWindow(t *testing.T) {
+	mcpHome(t)
+	e := testEngine(t)
+	var opened [][]string
+	e.Window = func(_ context.Context, argv []string) (mcp.Opened, error) {
+		opened = append(opened, argv)
+		return mcp.Opened{Terminal: "Test Terminal", Ended: true}, nil
+	}
+	cs := mcpClient(t, e, nil)
+	args := map[string]any{"action": "setup-key", "args": []any{"studio"}}
+	if text, res := callTool(t, cs, "hopsesh_hosts", args); !res.IsError || len(opened) != 0 || !strings.Contains(text, "terminal window") {
+		t.Fatalf("a window without yes: error=%v opened=%v\n%s", res.IsError, opened, text)
+	}
+	args["yes"] = true
+	text, res := callTool(t, cs, "hopsesh_hosts", args)
+	if res.IsError || len(opened) != 1 || strings.Join(opened[0], " ") != "hosts setup-key -- studio" {
+		t.Fatalf("a window with yes: error=%v opened=%v\n%s", res.IsError, opened, text)
+	}
+	if err := checkTerminalCommand(opened[0]); err != nil {
+		t.Errorf("the window's command is refused: %v", err)
+	}
+	// A password machine is added in a window too; a key machine is not.
+	callTool(t, cs, "hopsesh_hosts", map[string]any{"action": "add", "args": []any{"nas", "admin@nas"}, "password": true, "yes": true})
+	if len(opened) != 2 {
+		t.Errorf("hosts add --password did not open a window: %v", opened)
+	}
+	for _, argv := range [][]string{{"ls"}, {"pull", "--yes", "x"}, {"terminal-cli", "x"}, {"mcp"}, {"nosuch"}, {"hosts", "allow", "x"}} {
+		if err := checkTerminalCommand(argv); err == nil {
+			t.Errorf("a ticket may run hopsesh %s in a window", strings.Join(argv, " "))
+		}
+	}
+
+	// No way to open one: the answer is the line for the person to run.
+	e.Window = nil
+	if text, res := callTool(t, cs, "hopsesh_hosts", args); !res.IsError || !strings.Contains(text, "hopsesh hosts setup-key studio") {
+		t.Errorf("no terminal: error=%v\n%s", res.IsError, text)
+	}
+}
+
+// A plan that cannot be made is the answer; the person is not asked to agree to nothing.
+func TestMCPFailedPlanIsNotAsked(t *testing.T) {
+	mcpHome(t)
+	asked := false
+	cs := mcpClient(t, testEngine(t), func(string) string { asked = true; return "accept" })
+	text, res := callTool(t, cs, "hopsesh_pull", map[string]any{"args": []any{"no-such-session"}, "no_local": true})
+	if !res.IsError || asked {
+		t.Errorf("a pull of nothing: error=%v asked=%v\n%s", res.IsError, asked, text)
+	}
+}
+
+// The window's verb runs the ticket's command once, leaves its exit code for the server,
+// and refuses a ticket for a command that has no business in a window.
+func TestTerminalCLIRunsItsTicketOnce(t *testing.T) {
+	mcpHome(t)
+	modules = all.Registry()
+	r, err := newRun(NewRoot(new(bytes.Buffer), all.Registry()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.app.Catalog.Close()
+	run := func(id string) {
+		t.Helper()
+		root := NewRoot(new(bytes.Buffer), all.Registry())
+		root.SetArgs([]string{"terminal-cli", id})
+		if err := root.Execute(); err != nil {
+			t.Fatalf("terminal-cli: %v", err)
+		}
+	}
+	exit := func(id string) (int, bool) {
+		return r.app.LaunchExit(termapp.Handle{Verb: "terminal-cli", Ticket: id})
+	}
+
+	// hosts auth for a machine that is not there fails: exit code 1, and the ticket is gone.
+	id, err := r.app.SaveCommand([]string{"hosts", "auth", "--", "nosuch", "password"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := exit(id); ok {
+		t.Fatal("an exit code before the command ran")
+	}
+	run(id)
+	if code, ok := exit(id); !ok || code != 1 {
+		t.Errorf("exit = %d, %v; want 1", code, ok)
+	}
+	if _, err := r.app.TakeCommand(id); err == nil {
+		t.Error("the ticket ran and is still there")
+	}
+
+	// A ticket for another command is refused, and says so to the waiting server.
+	id, err = r.app.SaveCommand([]string{"receive", "on"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run(id)
+	if code, ok := exit(id); !ok || code != -1 {
+		t.Errorf("a refused ticket: exit = %d, %v; want -1", code, ok)
+	}
+	out := new(bytes.Buffer)
+	root := NewRoot(out, all.Registry())
+	root.SetArgs([]string{"receive"})
+	if err := root.Execute(); err != nil || !strings.Contains(out.String(), "Receiving sessions: off") {
+		t.Errorf("the refused command ran: %v %s", err, out)
+	}
+}

@@ -518,7 +518,12 @@ func (r *run) pullCloud(cmd *cobra.Command, cloud string, id agent.SessionID, op
 			}
 			r.printf("\n")
 		}
-		runErr := c.Run()
+		var runErr error
+		if r.headless {
+			runErr = r.windowRunHere(context.Background(), agent.Command{Argv: p.Fetch.Run.Argv, Dir: p.Fetch.Run.Dir, Unset: p.Fetch.Run.Unset})
+		} else {
+			runErr = c.Run()
+		}
 		f, err := r.app.Adopt(context.Background(), res.Journal, true)
 		if err != nil {
 			return err

@@ -54,7 +54,7 @@ func (a *App) terminals() termapp.Set {
 // (terminal-open) or a step's outcome (terminal-step).
 func (a *App) launchExit(h termapp.Handle) (int, bool) {
 	switch h.Verb {
-	case "terminal-open":
+	case "terminal-open", "terminal-cli":
 		return a.termStore().ExitOf(h.Ticket)
 	case "terminal-step":
 		if o, err := a.StepOutcomeOf(h.Ticket); err == nil && o != nil {
@@ -63,6 +63,10 @@ func (a *App) launchExit(h termapp.Handle) (int, bool) {
 	}
 	return 0, false
 }
+
+// LaunchExit is a launch's exit code once its verb wrote one (false: still running, or
+// its tab was closed first).
+func (a *App) LaunchExit(h termapp.Handle) (int, bool) { return a.launchExit(h) }
 
 // WatchLaunch reports a launch's exit code once it ends (see termapp.Watcher): from
 // hopsesh's own records, and -1 when its tab was closed first. It errors when the launch's
@@ -168,6 +172,62 @@ func (a *App) OpenStepInTerminal(ctx context.Context, prog string, t termapp.Ter
 	}
 	return a.terminals().Open(ctx, t, termapp.Launch{Program: prog, Args: append([]string{"terminal-step", stepID}, dirArgs()...), Dir: dir, Kind: termapp.KindStep, Where: termapp.Beside})
 }
+
+// OpenCommandInTerminal opens `<prog> terminal-cli <ticket>` in t (nil: MyTerminal): one of
+// hopsesh's own commands, for a program that cannot give it a terminal (the MCP server)
+// when the command needs a person at one. The arguments travel in a ticket, so the
+// terminal app is handed only hopsesh's path and an id.
+func (a *App) OpenCommandInTerminal(ctx context.Context, prog string, t termapp.Terminal, args []string) (termapp.Opened, error) {
+	if len(args) == 0 {
+		return termapp.Opened{}, errors.New("no command to open")
+	}
+	dir, err := os.UserHomeDir()
+	if err != nil {
+		return termapp.Opened{}, err
+	}
+	id, err := a.SaveCommand(args)
+	if err != nil {
+		return termapp.Opened{}, err
+	}
+	if t == nil {
+		t = a.MyTerminal(ctx)
+	}
+	o, err := a.terminals().Open(ctx, t, termapp.Launch{Program: prog, Args: append([]string{"terminal-cli", id}, dirArgs()...), Dir: dir, Kind: termapp.KindCommand, Where: termapp.NewTab})
+	if err != nil {
+		a.DropTicket(id)
+		return o, err
+	}
+	a.Audit.Write(audit.Entry{Action: "terminal.open", Detail: map[string]any{"kind": string(termapp.KindCommand), "terminal": o.Terminal, "fellBack": o.FellBack}})
+	return o, nil
+}
+
+// SaveCommand writes a command ticket (hopsesh's arguments) and returns its id.
+func (a *App) SaveCommand(args []string) (string, error) {
+	if len(args) == 0 {
+		return "", errors.New("no command to open")
+	}
+	dir, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return a.termStore().Save(termapp.Ticket{Kind: termapp.KindCommand, Argv: args, Dir: dir})
+}
+
+// TakeCommand is a command ticket's arguments, for the hidden `hopsesh terminal-cli <id>`
+// to run once. A ticket of another kind is refused.
+func (a *App) TakeCommand(id string) ([]string, error) {
+	t, err := a.termStore().Take(id, ticketAge)
+	if err != nil {
+		return nil, err
+	}
+	if t.Kind != termapp.KindCommand || len(t.Argv) == 0 {
+		return nil, errors.New("not a command ticket")
+	}
+	return t.Argv, nil
+}
+
+// CommandExit records how a command ticket's run ended, for the program that opened it.
+func (a *App) CommandExit(id string, code int) error { return a.termStore().Exit(id, code) }
 
 // dirArgs passes this process's overridden settings and state folders to a verb a terminal
 // app starts: it doesn't inherit this environment.
