@@ -42,6 +42,10 @@ type SettingsDTO struct {
 	Skill       app.SkillReport     `json:"skill"`
 	SkillBin    string              `json:"skillBin"`
 	SkillPrompt string              `json:"skillPrompt"`
+	// MCP is hopsesh's MCP server in each agent's MCP settings, and MCPState the worst
+	// state among the ones hopsesh edits.
+	MCP      []app.MCPCopy `json:"mcp"`
+	MCPState string        `json:"mcpState"`
 
 	// SetUpIntegrations: setting hopsesh up on a machine also adds its hooks and skill.
 	SetUpIntegrations bool `json:"setUpIntegrations"`
@@ -74,10 +78,11 @@ func (a *App) Settings() SettingsDTO {
 	if hookErr != nil {
 		hookProblem = hookErr.Error()
 	}
+	mcp := a.snapshot().MCPStatus(ctx, app.MCPOptions{})
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	cfg := a.core.Cfg
-	return SettingsDTO{Appearance: cfg.AppearanceMode(), NoticeHooks: hooks, NoticeHooksError: hookProblem, Version: version.Version, ReposDir: cfg.ReposDir, Layout: nonEmpty(cfg.Layout, "flat"),
+	return SettingsDTO{MCP: mcp, MCPState: app.MCPState(mcp), Appearance: cfg.AppearanceMode(), NoticeHooks: hooks, NoticeHooksError: hookProblem, Version: version.Version, ReposDir: cfg.ReposDir, Layout: nonEmpty(cfg.Layout, "flat"),
 		MovementNotices: cfg.MovementNoticesOn(), Original: cfg.OriginalGuard(), SyncCode: cfg.SyncCodeOn(), PushSource: cfg.PushSource, UpdateChk: cfg.UpdateCheck, AppIcons: cfg.AppIconsOn(), Previews: cfg.PreviewsOn(),
 		Agents: a.agentsLocked(), CLI: integrate.CheckCLI().WithVersion(), CLIReady: CLIReady(integrate.CheckCLI()), Skill: rep, SkillBin: bin, SkillPrompt: cfg.SkillPrompt,
 		SetUpIntegrations: cfg.Peer.SetUpIntegrations, LocalNetworkGated: lnp.Gated(), ConfigDir: config.Dir(), StateDir: config.StateDir()}
@@ -256,6 +261,30 @@ func (a *App) RemoveSkill(force bool) (app.SkillReport, error) {
 	core := a.snapshot()
 	err := core.RemoveSkill(ctx, files, bin, force)
 	return core.Skill(ctx, files, bin), err
+}
+
+// InstallMCP adds hopsesh's MCP server to every installed agent's MCP settings, or
+// updates it; force replaces an entry named hopsesh that starts something else. The
+// copies say what happened to each, also when some could not be changed.
+func (a *App) InstallMCP(force bool) ([]app.MCPCopy, error) {
+	if err := requireCLI(); err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	core := a.snapshot()
+	copies, err := core.MCPInstall(ctx, app.MCPOptions{Force: force})
+	if len(copies) > 0 {
+		err = errors.Join(err, core.MCPAddWithOwnCommands(ctx, copies))
+	}
+	return copies, err
+}
+
+// RemoveMCP takes hopsesh's MCP server out of every installed agent's MCP settings.
+func (a *App) RemoveMCP(force bool) ([]app.MCPCopy, error) {
+	ctx, cancel := ctx20()
+	defer cancel()
+	return a.snapshot().MCPRemove(ctx, app.MCPOptions{Force: force})
 }
 
 // SkillPreview returns the SKILL.md this build installs.

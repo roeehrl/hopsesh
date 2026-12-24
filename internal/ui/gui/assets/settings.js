@@ -270,6 +270,44 @@ function skill() {
     h("span", { class: "muted mono", style: "font-size:11px" }, `runs ${s.skillBin}`))];
 }
 
+// hopsesh's MCP server in each agent's MCP settings: the same actions as the command line's
+// hopsesh mcp status, install and remove.
+const MCP_TEXT = {
+  absent: ["Not installed", "st-ended"], current: ["Installed", "st-idle"], stale: ["Points at another hopsesh", "st-warn"],
+  foreign: ["Another server named hopsesh", "st-warn"], broken: ["Settings file can't be read", "st-error"], unmanaged: ["Added by the agent itself", ""],
+};
+function mcp() {
+  const copies = s.mcp || [], state = s.mcpState || "absent";
+  if (!copies.length) return [];
+  const managed = copies.filter((c) => c.state !== "unmanaged"), own = copies.filter((c) => c.state === "unmanaged");
+  // What a call left alone is told at once; the list shows the rest.
+  const act = (method, force, done) => run(async () => {
+    const out = await withCLI(() => api(method, force));
+    const failed = (out || []).filter((c) => c.error);
+    if (failed.length) throw new Error(failed.map((c) => `${c.agent}: ${c.error}`).join("; "));
+  }, done);
+  const acts = [];
+  if (state === "absent") acts.push(h("button", { class: "btn primary", onclick: () => act("InstallMCP", false, "Added hopsesh's MCP server; start a new session in your agent to use it") }, "Install the MCP server"));
+  if (state === "stale") acts.push(h("button", { class: "btn primary", onclick: () => act("InstallMCP", false, "Updated hopsesh's MCP server") }, "Update"));
+  if (state === "current" && own.length) acts.push(h("button", { class: "btn", onclick: () => act("InstallMCP", false, "Added hopsesh's MCP server") }, "Add to " + own.map((c) => c.agent).join(" and ")));
+  if (state === "foreign") acts.push(h("button", { class: "btn", onclick: () => act("InstallMCP", true, "Replaced it; the settings file is kept as a backup") }, "Replace it (keeps a backup)"));
+  if (managed.some((c) => c.state === "current" || c.state === "stale")) acts.push(h("button", { class: "btn", onclick: () => act("RemoveMCP", false, "Removed hopsesh's MCP server") }, "Remove"));
+  const line = (c) => c.state === "unmanaged" ? h("span", { class: "muted mono", style: "font-size:11px;overflow-wrap:anywhere" }, (c.manual || []).join(" "))
+    : h("span", { class: "muted mono", style: "font-size:11px;overflow-wrap:anywhere" }, c.path);
+  const note = (c) => c.state === "unmanaged" ? c.reason + ". Install runs the agent's own command above."
+    : c.state === "broken" ? c.detail
+    : c.state === "foreign" || c.state === "stale" ? "It starts " + [c.command, ...(c.args || [])].join(" ")
+    : "";
+  return [card(
+    h("div", { class: "set-row" }, title("The hopsesh MCP server", "Lets each installed agent use hopsesh directly, as tools. Reading runs at once; anything that changes something asks you first, and a password is typed in a terminal window, never given to the agent."),
+      chip(MCP_TEXT[state] || [state, ""])),
+    copies.map((c) => h("div", { class: "item" }, h("span", { class: "badge " + (c.state === "current" ? "ok" : c.state === "absent" || c.state === "unmanaged" ? "warn" : "err") }, c.state === "current" ? "✓" : c.state === "unmanaged" ? "·" : "!"),
+      h("div", { style: "display:flex;flex-direction:column;gap:2px;min-width:0" }, h("span", {}, c.agent + " · " + (MCP_TEXT[c.state] || [c.state])[0]),
+        line(c), note(c) ? h("span", { class: "muted", style: "font-size:12px" }, note(c)) : null))),
+    h("div", { style: "display:flex;gap:8px;flex-wrap:wrap" }, acts),
+    h("span", { class: "muted", style: "font-size:12px" }, "Agents read their MCP servers when a session starts. The skill tells them to use these tools first."))];
+}
+
 function cli() {
   const c = s.cli || {};
   const acts = [];
@@ -393,10 +431,10 @@ async function loadHistory() {
 }
 
 // This machine's command, skill and protection hooks are shown on its page in Machines.
-const machines = () => machinesPanel({ here: () => [...cli(), ...skill(), noticeSetup()] });
+const machines = () => machinesPanel({ here: () => [...cli(), ...skill(), ...mcp(), noticeSetup()] });
 const TABS = [["general", "General", general], ["machines", "Machines", machines], ["clouds", "Clouds", cloudsPanel], ["desktop", "Desktop presence", desktop], ["agents", "Agents", agents], ["history", "History", history], ["terminal", "Terminal", terminal], ["updates", "Updates", updates]];
 // Tabs that became part of This machine's page in Machines.
-const HERE_TABS = ["hooks", "skill", "cli"];
+const HERE_TABS = ["hooks", "skill", "mcp", "cli"];
 
 // The machine tab needs room for a list beside details.
 const WIDE = ["machines"];

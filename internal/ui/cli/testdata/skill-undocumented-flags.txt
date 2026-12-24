@@ -86,3 +86,8 @@ hopsesh undo --force  # loses later work: the user's decision
 hopsesh cleanup --force  # discards work the copy continued lacks: the user decides, as with undo --force
 hopsesh update --check  # updating is the user's (rule 4)
 hopsesh mcp --confirm  # the server is started by an agent's MCP settings, which the user or hopsesh mcp install writes
+hopsesh mcp install --force  # replaces another program's entry named hopsesh: the user's decision
+hopsesh mcp install --profile  # one account folder: the skill installs for every agent at once
+hopsesh mcp remove --force  # removes another program's entry named hopsesh: the user's decision
+hopsesh mcp remove --profile  # one account folder: the skill removes from every agent at once
+hopsesh mcp status --profile  # one account folder: the skill reads every agent's state at once

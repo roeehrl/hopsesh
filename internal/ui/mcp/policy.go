@@ -121,7 +121,10 @@ func (p Policy) asks() Policy { p.Asks = func(Call) bool { return true }; return
 var policies = map[string]Policy{
 	"": {Why: "the full-screen terminal UI: it is a way to pick the actions the other tools do, not an action"},
 	// The server itself; its install, remove and status are served.
-	"mcp": {Why: "this server"},
+	"mcp":         {Why: "this server"},
+	"mcp install": write,
+	"mcp remove":  write,
+	"mcp status":  read,
 
 	"accounts add":     write,
 	"accounts command": write,

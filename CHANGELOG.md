@@ -19,6 +19,17 @@ All notable changes to this project are documented here. The format follows
   sign-in) opens in a window of your terminal app, so a password never passes through the
   agent. It runs on standard input and output and needs neither the app nor
   `hopsesh serve`.
+- **`hopsesh mcp install` adds the MCP server to your agents.** It writes one entry into
+  the MCP settings of Claude Code (every account folder), Codex and Grok Build, leaving the
+  rest of each file as it is with a backup beside it, and runs OpenCode's and Antigravity's
+  own `mcp add` command for those two. `hopsesh mcp status` shows where it is installed and
+  `hopsesh mcp remove` takes it out. An entry named `hopsesh` that starts something else is
+  left alone unless you pass `--force`.
+- **The app installs the MCP server too.** Settings › Machines › This Mac shows where
+  hopsesh's MCP server is in each agent's MCP settings, with Install, Update and Remove.
+- **The skill uses the MCP tools first.** An agent with the hopsesh skill now uses the MCP
+  tools when it has them, offers once to install them when it does not, and falls back to
+  the command line if you decline or a tool fails.
 - **`hopsesh ls --since` shows only recently active sessions.** `--since 48h` or `--since 7d`
   keeps sessions whose last activity falls inside the window; a session with no known
   activity is left out.

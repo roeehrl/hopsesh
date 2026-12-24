@@ -131,10 +131,14 @@ func TestMCPListsAToolPerCommand(t *testing.T) {
 			t.Errorf("no tool %s", name)
 		}
 	}
-	for _, name := range []string{"hopsesh_mcp", "hopsesh_terminal_cli", "hopsesh_peer", "hopsesh_help", "hopsesh_completion"} {
+	for _, name := range []string{"hopsesh_terminal_cli", "hopsesh_peer", "hopsesh_help", "hopsesh_completion"} {
 		if byName[name] != nil {
 			t.Errorf("%s is a tool; it must not be", name)
 		}
+	}
+	// The server itself is not an action of its tool; installing it is.
+	if b, _ := json.Marshal(byName["hopsesh_mcp"]); !strings.Contains(string(b), `"enum":["install","remove","status"]`) {
+		t.Errorf("hopsesh_mcp: %s", b)
 	}
 	schema := func(name string) map[string]any {
 		b, _ := json.Marshal(byName[name].InputSchema)
