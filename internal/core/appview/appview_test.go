@@ -158,3 +158,40 @@ func TestChannel(t *testing.T) {
 		t.Errorf("%+v", a)
 	}
 }
+
+func TestCheckMarks(t *testing.T) {
+	b, err := CheckMarks([]byte(`{"marks":[{"shape":"outline","target":{"text":"Install"},"text":"Here"},{"shape":"step","at":[0.5,0.2]},{"shape":"stroke","points":[[0,0],[1,1]]},{"shape":"note","text":"Done"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.Op != "add" || b.Marks[0].ID != "m1" || b.Marks[0].TTL != DefaultMarkTTL || b.Marks[1].Number != 1 {
+		t.Errorf("%+v", b)
+	}
+	if _, err := CheckMarks([]byte(`{"op":"clear","ids":["m1"]}`)); err != nil {
+		t.Error(err)
+	}
+	long := strings.Repeat("x", MaxText+1)
+	many := `{"marks":[` + strings.TrimSuffix(strings.Repeat(`{"shape":"note","text":"a"},`, MaxMarks+1), ",") + `]}`
+	for _, bad := range []string{
+		`{}`, `{"op":"press","marks":[{"shape":"note"}]}`,
+		`{"marks":[{"shape":"click","at":[0,0]}]}`,
+		`{"marks":[{"shape":"outline"}]}`,
+		`{"marks":[{"shape":"outline","at":[2,0]}]}`,
+		`{"marks":[{"shape":"outline","at":[0.1,0.1],"color":"#ff0000"}]}`,
+		`{"marks":[{"shape":"outline","at":[0.1,0.1],"side":"over"}]}`,
+		`{"marks":[{"shape":"outline","target":{"text":"a","id":"b"}}]}`,
+		`{"marks":[{"shape":"outline","target":{"text":"a","kind":"password"}}]}`,
+		`{"marks":[{"shape":"outline","target":{"selector":"body"}}]}`,
+		`{"marks":[{"shape":"note","text":"` + long + `"}]}`,
+		`{"marks":[{"shape":"note","text":"a","ttl_s":100000}]}`,
+		`{"marks":[{"shape":"note","text":"a","html":"<b>"}]}`,
+		`{"marks":[{"shape":"stroke","points":[[0,0]]}]}`,
+		`{"marks":[{"shape":"note","id":"a"},{"shape":"note","id":"a"}]}`,
+		`{"marks":[{"shape":"note","text":"a"}],"script":"alert(1)"}`,
+		many,
+	} {
+		if _, err := CheckMarks([]byte(bad)); err == nil {
+			t.Errorf("taken: %.80s", bad)
+		}
+	}
+}

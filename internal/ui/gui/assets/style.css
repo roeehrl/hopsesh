@@ -1101,3 +1101,31 @@ body.terminal-right .divider[data-pane="inspector"]{display:none}
 .agent-log { display: flex; flex-direction: column; max-height: 50vh; overflow: auto; margin: 10px 0; }
 .agent-log-line { display: grid; grid-template-columns: 150px 1fr; gap: 2px 12px; padding: 6px 0; border-top: 1px solid var(--line); font-size: 12.5px; overflow-wrap: anywhere; }
 .agent-log-line > :last-child { grid-column: 2; }
+
+/* The agent's marks (marks.js). One colour that is the agent's, not the app's; the layer
+   takes no input and sits under the app's menus and dialogs. */
+:root { --agent: #a4278f; --agent-ink: #ffffff; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --agent: #ee8fdc; --agent-ink: #23081e; } }
+:root[data-theme="dark"] { --agent: #ee8fdc; --agent-ink: #23081e; }
+.agent-bar { background: color-mix(in srgb, var(--agent) 13%, var(--bar)); position: relative; z-index: 19; }
+.agent-dot { background: var(--agent); }
+#agent-marks { position: fixed; left: 0; right: 0; bottom: 0; top: 0; z-index: 18; pointer-events: none; overflow: hidden; }
+#agent-marks[hidden] { display: none; }
+.amark { --c: var(--agent); --ci: var(--agent-ink); }
+.amark-red { --c: #c62f2f; --ci: #fff; } .amark-green { --c: #1f7a43; --ci: #fff; } .amark-yellow { --c: #b98900; --ci: #fff; } .amark-blue { --c: #2563c9; --ci: #fff; }
+.amark > * { position: absolute; }
+.amark-shape { box-sizing: border-box; border: 2.5px solid var(--c); border-radius: 7px; }
+.amark-circle .amark-shape { border-radius: 50%; }
+.amark-highlight .amark-shape { border: 0; background: color-mix(in srgb, var(--c) 26%, transparent); }
+.amark-underline .amark-shape { border: 0; border-radius: 2px; background: var(--c); }
+.amark-svg { overflow: visible; }
+.amark-line { stroke: var(--c); stroke-width: 3; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.amark-head, .amark-cursor path { fill: var(--c); stroke: var(--ci); stroke-width: 1; }
+.amark-name, .amark-badge, .amark-note { background: var(--c); color: var(--ci); font-size: 12px; line-height: 1.35; }
+.amark-name { padding: 1px 6px; border-radius: 9px; white-space: nowrap; }
+.amark-badge { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-weight: 600; }
+.amark-note { max-width: 300px; padding: 5px 6px 5px 9px; border-radius: 8px; display: flex; gap: 6px; align-items: flex-start; box-shadow: 0 2px 10px rgb(0 0 0 / .22); overflow-wrap: anywhere; }
+.amark-note-bare { padding: 0; border-radius: 50%; box-shadow: none; }
+.amark-x { pointer-events: auto; flex: 0 0 auto; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 50%; background: color-mix(in srgb, var(--ci) 22%, transparent); color: var(--ci); font: 13px/1 var(--sans); cursor: pointer; }
+@media (forced-colors: active) { .amark-shape { border-color: Highlight; } .amark-note, .amark-name, .amark-badge { border: 1px solid CanvasText; } }
+.amark-note[hidden] { display: none; }

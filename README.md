@@ -672,7 +672,8 @@ when it does not, and falls back to the command line otherwise.
 
 **It shows its work in the app.** When the hopsesh app is open, your agent brings its window
 to what it just did (the session it moved, the change in Activity, a settings page) while
-it works through the tools. It never clicks for you, never brings the app to the front and
+it works through the tools, and points at it: an outline, an arrow, a short note, as on a
+whiteboard. The marks take no clicks, are never saved, and go with Esc. It never clicks for you, never brings the app to the front and
 never moves a window you are typing in; a bar in the window says which agent is connected,
 and "What it did" lists everything it asked of the window. With the app closed it gives you
 a `hopsesh://show/…` link instead, which opens the app there.

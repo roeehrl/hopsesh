@@ -178,7 +178,23 @@ func (a *App) handleIntent(ch appview.Channel, in appview.Intent) {
 		}
 		in.Route = &r
 		out.Screen, out.Params = r.Screen, r.Params
-	case appview.Look, appview.Mark, appview.Clear:
+	case appview.Mark:
+		// Checked again here: shapes, colours, sides, sizes and texts are closed lists.
+		b, err := appview.CheckMarks(in.Body)
+		if err != nil {
+			refuse(appview.Forbidden, err.Error())
+			return
+		}
+		out.Body, _ = json.Marshal(b)
+	case appview.Look:
+		var b appview.LookBody
+		if len(in.Body) > 0 && json.Unmarshal(in.Body, &b) != nil {
+			refuse(appview.Forbidden, "not a look")
+			return
+		}
+		out.Body, _ = json.Marshal(b)
+	case appview.Clear:
+		out.Body = nil
 	default:
 		refuse(appview.Unsupported, "this hopsesh app does not know that request; update it")
 		return
