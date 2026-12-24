@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/roeehrl/hopsesh/internal/core/appview"
 	"sort"
 	"strconv"
 	"strings"
@@ -52,6 +53,9 @@ type Engine struct {
 	// Window opens a command (its arguments after the program's name) in a terminal
 	// window and waits for it. nil: such commands answer with the line to run.
 	Window func(ctx context.Context, argv []string) (Opened, error)
+	// View is where the hopsesh app's window is asked to show something (the show tools).
+	// With no folder, the app is never there.
+	View appview.Channel
 
 	tools  []Tool
 	writes sync.Mutex // one write at a time, as one person at a command line

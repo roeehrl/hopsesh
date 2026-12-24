@@ -41,6 +41,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"github.com/roeehrl/hopsesh/internal/core/appview"
 	"io/fs"
 	"log"
 	"net/http"
@@ -231,6 +232,7 @@ func main() {
 		}
 		svc = gui.NewApp(all.Registry(), gui.WithoutSessionWatching())
 		svc.Emitter = relay
+		svc.ServeView()
 		if where == "" {
 			where = gui.WhereTerminal
 		}
@@ -276,6 +278,28 @@ func main() {
 		mu.RLock()
 		defer mu.RUnlock()
 		call(w, r, svc)
+	})
+	// /intent sends the window an intent as hopsesh mcp does (through the state folder)
+	// and answers with the window's answer.
+	http.HandleFunc("/intent", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Intent string            `json:"intent"`
+			Screen string            `json:"screen"`
+			Params map[string]string `json:"params"`
+			Body   json.RawMessage   `json:"body"`
+			Client string            `json:"client"`
+			Hash   string            `json:"hash"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		ch := appview.Channel{Dir: filepath.Join(config.StateDir(), "app-view")}
+		intent := appview.Intent{Intent: in.Intent, Body: in.Body, Client: in.Client}
+		if in.Screen != "" {
+			intent.Route = &appview.Route{Screen: in.Screen, Params: in.Params}
+		}
+		_ = json.NewEncoder(w).Encode(ch.Ask(r.Context(), intent))
 	})
 	http.HandleFunc("/cloud", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -949,7 +973,7 @@ var (
 
 func relay(name string, data any) {
 	switch name {
-	case gui.AccountEvent, gui.MachineSetupEvent, gui.DiscoveryEvent, "hopsesh:terminal-main", gui.TerminalPreferencesEvent, gui.TerminalWorkspaceEvent, gui.AppearanceEvent, gui.TerminalEvent, gui.QuitEvent, gui.SignedInEvent, gui.TerminalAppEvent, gui.ExternalExitEvent:
+	case gui.AccountEvent, gui.MachineSetupEvent, gui.DiscoveryEvent, "hopsesh:terminal-main", gui.TerminalPreferencesEvent, gui.TerminalWorkspaceEvent, gui.AppearanceEvent, gui.TerminalEvent, gui.QuitEvent, gui.SignedInEvent, gui.TerminalAppEvent, gui.ExternalExitEvent, gui.AgentIntentEvent, gui.AgentLinkEvent:
 	default:
 		return
 	}

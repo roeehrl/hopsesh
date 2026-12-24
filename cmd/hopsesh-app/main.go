@@ -38,6 +38,7 @@ func main() {
 	integrate.AdoptLoginPATH()
 	convert.Program = integrate.SkillBin
 	svc := gui.NewApp(reg)
+	svc.ServeView()             // an agent shows its work in the window (hopsesh mcp)
 	svc.ServeTerminalRequests() // what hopsesh mcp needs a terminal for opens in a tab here
 	app := application.New(application.Options{
 		Name:        "hopsesh",
@@ -50,7 +51,7 @@ func main() {
 		},
 		Mac: application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: false},
 		// With programs running in terminal tabs, the window asks before quitting.
-		ShouldQuit:     svc.ShouldQuit,
+		ShouldQuit: svc.ShouldQuit,
 		SingleInstance: &application.SingleInstanceOptions{UniqueID: fmt.Sprintf("hopsesh-%x", sha256.Sum256([]byte(config.Dir()))), OnSecondInstanceLaunch: func(d application.SecondInstanceData) {
 			if link := gui.LinkArg(d.Args); link != "" {
 				_ = svc.OpenLink(link) // Windows: a hopsesh:// link opened while hopsesh runs

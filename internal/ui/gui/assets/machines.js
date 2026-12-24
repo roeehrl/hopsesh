@@ -549,6 +549,7 @@ const line = (c, label, extra) => h("div", { class: "mline", "data-check": label
 // ---- Settings › Machines ------------------------------------------------------------------
 let pick = "";
 export function pickMachine(name) { if (name) pick = name; }
+export const picked = () => pick;
 
 // extras.here are this machine's own sections (its command, skill and protection hooks).
 export function machinesPanel(extras = {}) {

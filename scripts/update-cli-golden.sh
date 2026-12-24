@@ -6,5 +6,6 @@
 set -eu
 cd "$(dirname "$0")/.."
 go test ./internal/ui/cli -run '^(TestCLIGolden|TestMCPToolsMatchGolden)$' -count=1 -update
+go test ./internal/core/appview -run '^TestScreensMatchGolden$' -count=1 -update
 go test ./internal/ui/cli -run '^(TestCLIGolden|TestSkillNames|TestEveryVisibleFlagDocumented|TestSkillJSONPathsExist|TestMCP)' -count=1
-git --no-pager diff --stat -- internal/ui/cli/testdata/cli-tree.golden internal/ui/cli/testdata/mcp-tools.golden
+git --no-pager diff --stat -- internal/ui/cli/testdata/cli-tree.golden internal/ui/cli/testdata/mcp-tools.golden internal/core/appview/testdata/screens.golden

@@ -45,6 +45,7 @@ function cloudRow(a, c) {
 }
 
 let tab = "general";
+export const currentTab = () => tab;
 let s = null, saving = false;
 let checkingUpdate = false, updateError = "", installing = "";
 

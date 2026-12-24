@@ -143,7 +143,8 @@ func (t Tool) Schema() map[string]any {
 
 // NewServer is the MCP server for the engine's tools.
 func NewServer(e *Engine, version string) *sdk.Server {
-	s := sdk.NewServer(&sdk.Implementation{Name: "hopsesh", Title: "hopsesh", Version: version}, &sdk.ServerOptions{Instructions: Instructions})
+	s := sdk.NewServer(&sdk.Implementation{Name: "hopsesh", Title: "hopsesh", Version: version}, &sdk.ServerOptions{Instructions: Instructions + GUIInstructions})
+	addGUITools(s, e)
 	key := make([]byte, 32)
 	_, _ = rand.Read(key)
 	for _, t := range e.Tools() {

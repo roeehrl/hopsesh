@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/roeehrl/hopsesh/internal/config"
+	"github.com/roeehrl/hopsesh/internal/core/appview"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -85,6 +88,7 @@ func newEngine() (*mcp.Engine, error) {
 		return nil, err
 	}
 	e.Window = openCommandWindow
+	e.View = appview.Channel{Dir: filepath.Join(config.StateDir(), "app-view")}
 	return e, nil
 }
 
@@ -105,7 +109,9 @@ func openCommandWindow(ctx context.Context, argv []string) (mcp.Opened, error) {
 		return mcp.Opened{}, err
 	}
 	o, err := r.openVerb(ctx, "terminal-cli", func() (string, error) { return r.app.SaveCommand(argv) },
-		func(octx context.Context) (termapp.Opened, error) { return r.app.OpenCommandInTerminal(octx, prog, nil, argv) })
+		func(octx context.Context) (termapp.Opened, error) {
+			return r.app.OpenCommandInTerminal(octx, prog, nil, argv)
+		})
 	if err != nil {
 		return mcp.Opened{}, err
 	}
@@ -254,7 +260,9 @@ func (r *run) windowSteps() move.StepRunner {
 			return move.StepResult{}, err
 		}
 		o, err := r.openVerb(ctx, "terminal-step", func() (string, error) { return id, nil },
-			func(octx context.Context) (termapp.Opened, error) { return r.app.OpenStepInTerminal(octx, prog, nil, id, s.Run.Dir) })
+			func(octx context.Context) (termapp.Opened, error) {
+				return r.app.OpenStepInTerminal(octx, prog, nil, id, s.Run.Dir)
+			})
 		if err != nil {
 			return move.StepResult{}, fmt.Errorf("%w: hopsesh could not open a terminal for %s (%v); run the hand-off in your own terminal instead", agent.ErrNoSession, s.CloudTitle, err)
 		}
