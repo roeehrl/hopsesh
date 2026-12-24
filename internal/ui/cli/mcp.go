@@ -40,8 +40,9 @@ yes after you agreed in the conversation. --confirm yes never asks through the a
 one nobody watches): such a call then needs yes.
 
 A command that needs you at a terminal (a password, a sign-in, a session to work in) opens
-in a window of your terminal app (hopsesh terminals), and the tool says how it ended. A
-password is never a parameter.
+in a tab of the hopsesh app's Terminal when the app is running, else in a window of your
+terminal app (hopsesh terminals), and the tool says how it ended. A password is never a
+parameter.
 
 It needs neither the hopsesh app nor hopsesh serve; what it does shows in the app's
 Activity like anything done at the command line.
@@ -103,15 +104,9 @@ func openCommandWindow(ctx context.Context, argv []string) (mcp.Opened, error) {
 	if err != nil {
 		return mcp.Opened{}, err
 	}
-	octx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	o, err := r.app.OpenCommandInTerminal(octx, prog, nil, argv)
-	timedOut := octx.Err() != nil
-	cancel()
+	o, err := r.openVerb(ctx, "terminal-cli", func() (string, error) { return r.app.SaveCommand(argv) },
+		func(octx context.Context) (termapp.Opened, error) { return r.app.OpenCommandInTerminal(octx, prog, nil, argv) })
 	if err != nil {
-		if timedOut {
-			// The usual reason: macOS is asking whether hopsesh may control the terminal app.
-			return mcp.Opened{}, fmt.Errorf("the terminal app did not answer in time; if the system asked whether hopsesh may control it, allow that and try again: %w", err)
-		}
 		return mcp.Opened{}, err
 	}
 	res := mcp.Opened{Terminal: o.Terminal}
@@ -138,6 +133,41 @@ func openCommandWindow(ctx context.Context, argv []string) (mcp.Opened, error) {
 		case <-tick.C:
 		}
 	}
+}
+
+// appTerminal is what a tool's answer calls the hopsesh app's own Terminal.
+const appTerminal = "the hopsesh app's Terminal"
+
+// openVerb opens one of hopsesh's verbs on an id where the person is: in a tab of the
+// hopsesh app's Terminal when the app is running and set to open things there, else in
+// their terminal app (inTerminalApp). save writes the ticket the app's tab would run; it
+// is dropped when the terminal app opens its own.
+func (r *run) openVerb(ctx context.Context, verb string, save func() (string, error), inTerminalApp func(context.Context) (termapp.Opened, error)) (termapp.Opened, error) {
+	id, err := save()
+	if err != nil {
+		return termapp.Opened{}, err
+	}
+	if r.app.AskAppTerminal(ctx, verb, id) {
+		return termapp.Opened{Terminal: appTerminal, Handle: termapp.Handle{Terminal: appTerminal, Verb: verb, Ticket: id}}, nil
+	}
+	if verb != "terminal-step" {
+		r.app.DropTicket(id) // the terminal app's launch writes its own
+	}
+	octx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	o, err := inTerminalApp(octx)
+	if err != nil && octx.Err() != nil {
+		// The usual reason: macOS is asking whether hopsesh may control the terminal app.
+		return o, fmt.Errorf("the terminal app did not answer in time; if the system asked whether hopsesh may control it, allow that and try again: %w", err)
+	}
+	return o, err
+}
+
+// openLaunch opens an agent's program (a session, a sign-in, a driver's step) the same
+// way, through the terminal-open verb.
+func (r *run) openLaunch(ctx context.Context, prog string, l app.Launch) (termapp.Opened, error) {
+	return r.openVerb(ctx, "terminal-open", func() (string, error) { return r.app.NewTicket(l) },
+		func(octx context.Context) (termapp.Opened, error) { return r.app.OpenInTerminal(octx, prog, nil, l) })
 }
 
 // terminalCLICmd is the hidden command a terminal app runs for a command the MCP server
@@ -223,13 +253,12 @@ func (r *run) windowSteps() move.StepRunner {
 		if err != nil {
 			return move.StepResult{}, err
 		}
-		octx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		o, err := r.app.OpenStepInTerminal(octx, prog, nil, id, s.Run.Dir)
-		cancel()
+		o, err := r.openVerb(ctx, "terminal-step", func() (string, error) { return id, nil },
+			func(octx context.Context) (termapp.Opened, error) { return r.app.OpenStepInTerminal(octx, prog, nil, id, s.Run.Dir) })
 		if err != nil {
 			return move.StepResult{}, fmt.Errorf("%w: hopsesh could not open a terminal for %s (%v); run the hand-off in your own terminal instead", agent.ErrNoSession, s.CloudTitle, err)
 		}
-		ctx, cancel = context.WithTimeout(ctx, stepWait)
+		ctx, cancel := context.WithTimeout(ctx, stepWait)
 		defer cancel()
 		closed, _ := r.app.WatchLaunch(ctx, o.Handle)
 		tick := time.NewTicker(400 * time.Millisecond)
@@ -270,7 +299,7 @@ func (r *run) openInWindow(ctx context.Context, l app.Launch) error {
 	if err != nil {
 		return err
 	}
-	o, err := r.app.OpenInTerminal(ctx, prog, nil, l)
+	o, err := r.openLaunch(ctx, prog, l)
 	if err != nil {
 		return err
 	}
@@ -288,13 +317,11 @@ func (r *run) windowRunHere(ctx context.Context, c agent.Command) error {
 	if err != nil {
 		return err
 	}
-	octx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	o, err := r.app.OpenInTerminal(octx, prog, nil, app.Launch{Kind: termapp.KindStep, Run: c})
-	cancel()
+	o, err := r.openLaunch(ctx, prog, app.Launch{Kind: termapp.KindStep, Run: c})
 	if err != nil {
 		return err
 	}
-	ctx, cancel = context.WithTimeout(ctx, stepWait)
+	ctx, cancel := context.WithTimeout(ctx, stepWait)
 	defer cancel()
 	tick := time.NewTicker(400 * time.Millisecond)
 	defer tick.Stop()

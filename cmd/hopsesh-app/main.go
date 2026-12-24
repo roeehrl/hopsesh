@@ -38,6 +38,7 @@ func main() {
 	integrate.AdoptLoginPATH()
 	convert.Program = integrate.SkillBin
 	svc := gui.NewApp(reg)
+	svc.ServeTerminalRequests() // what hopsesh mcp needs a terminal for opens in a tab here
 	app := application.New(application.Options{
 		Name:        "hopsesh",
 		Description: "Continue your coding agent sessions from your other machines, or in another agent",
