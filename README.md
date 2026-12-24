@@ -655,12 +655,20 @@ and [§14](docs/design.md#14-the-command-line-tool-from-the-app).
 `hopsesh mcp` serves the same commands to an agent as MCP tools, on standard input and
 output: one tool per command (`hopsesh_ls`, `hopsesh_plan`, `hopsesh_pull`, …), with the
 command's flags as parameters and its JSON as the answer. Everything the command line
-does, the tools do. Add it to an agent that speaks MCP, for example:
+does, the tools do.
 
 ```sh
-claude mcp add hopsesh -- hopsesh mcp        # Claude Code
-codex mcp add hopsesh -- hopsesh mcp         # Codex
+hopsesh mcp install    # add it to every installed agent (and account folder), or update it
+hopsesh mcp status     # where it is installed
+hopsesh mcp remove     # take it out again
 ```
+
+`install` writes one entry named `hopsesh` into the MCP settings of Claude Code, Codex and
+Grok Build and leaves the rest of the file byte for byte (a backup is kept beside it). For
+OpenCode and Antigravity, whose settings file may hold keys hopsesh never reads, it runs
+the agent's own `mcp add` command. Start a new session in the agent afterwards. With the
+skill installed too, your agent uses the MCP tools when it has them, offers to install them
+when it does not, and falls back to the command line otherwise.
 
 Reading runs at once. Anything that changes something **asks you first**: through the
 agent's own question where it can show one, otherwise the agent shows you the plan and

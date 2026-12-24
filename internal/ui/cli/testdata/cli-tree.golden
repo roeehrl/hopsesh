@@ -133,6 +133,20 @@ hopsesh ls
   --with-forks
 hopsesh mcp
   --confirm string
+hopsesh mcp install
+  --agent string
+  --force
+  --json
+  --profile string
+hopsesh mcp remove
+  --agent string
+  --force
+  --json
+  --profile string
+hopsesh mcp status
+  --agent string
+  --json
+  --profile string
 hopsesh notices
 hopsesh notices install
   --agent string

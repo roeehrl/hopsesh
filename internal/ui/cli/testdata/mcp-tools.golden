@@ -45,6 +45,10 @@ hopsesh_lineage (changes)
   retry = hopsesh lineage retry <journal-id> [changes] skip_conflicts:boolean
 hopsesh_ls (reads)
   - = hopsesh ls [<cloud>:] [reads] agent:string cached:boolean cloud:boolean env:string group_by:string host:string limit:integer lineage:boolean live:boolean no_git:boolean no_local:boolean repo:string since:string tree:boolean with_forks:boolean
+hopsesh_mcp (changes)
+  install = hopsesh mcp install [changes] agent:string force:boolean profile:string
+  remove = hopsesh mcp remove [changes] agent:string force:boolean profile:string
+  status = hopsesh mcp status [reads] agent:string profile:string
 hopsesh_notices (changes)
   install = hopsesh notices install [changes] agent:string config_dir:string profile:string state_dir:string
   remove = hopsesh notices remove [changes] agent:string config_dir:string profile:string state_dir:string

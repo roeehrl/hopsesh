@@ -44,7 +44,11 @@ in a window of your terminal app (hopsesh terminals), and the tool says how it e
 password is never a parameter.
 
 It needs neither the hopsesh app nor hopsesh serve; what it does shows in the app's
-Activity like anything done at the command line.`,
+Activity like anything done at the command line.
+
+  hopsesh mcp install    add it to every installed agent's MCP settings (or update it)
+  hopsesh mcp status     show where it is installed
+  hopsesh mcp remove     take it out again`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			confirm, _ := cmd.Flags().GetString("confirm")
@@ -68,6 +72,7 @@ Activity like anything done at the command line.`,
 		},
 	}
 	cmd.Flags().String("confirm", string(mcp.ConfirmAsk), "how a call that changes something is confirmed: ask (the agent asks you, else it passes yes) or yes (it passes yes)")
+	addMCPInstallCommands(cmd)
 	return cmd
 }
 

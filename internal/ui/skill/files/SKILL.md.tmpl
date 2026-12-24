@@ -11,7 +11,7 @@ description: >-
   copies of a session that was moved or continued elsewhere, asks which sessions are open
   elsewhere, or mentions hopsesh.
 license: Apache-2.0
-compatibility: Requires the hopsesh CLI; other machines need SSH access.
+compatibility: Requires the hopsesh CLI (its MCP server is optional); other machines need SSH access.
 metadata:
   hopsesh-version: "{{.Version}}"
 ---
@@ -21,6 +21,34 @@ metadata:
 hopsesh finds sessions of {{.AgentNames}} on this machine and the user's other machines.
 It moves a session here in the same agent, or continues it in another agent. Run it as
 `{{.Bin}}`. Always pass `--json` and read the JSON; never scrape the text output.
+
+## Use hopsesh's MCP tools first
+
+hopsesh also has an MCP server whose tools are these same commands. Prefer it to the
+command line:
+
+1. **If you have tools named `hopsesh_ls`, `hopsesh_plan`, `hopsesh_pull` and so on** (your
+   agent may show them with a prefix, such as `mcp__hopsesh__hopsesh_ls`), use them instead of
+   running `{{.Bin}}`. Each tool is the command of the same name: a command with sub-commands
+   takes `action` (`hopsesh_hosts` with `action: "list"`), flags are parameters with `_` for
+   `-` (`--dry-run` is `dry_run`), positional arguments go in `args` in order, and the answer
+   is the command's JSON, so leave `--json` and `--yes` out. Everything below applies the
+   same; read each `{{.Bin}} <command>` as its tool.
+   - A tool that changes something asks the user itself. If it answers "Not run", show the
+     user the plan it returned, and call it again with `yes: true` only after they say yes
+     in this conversation. If it answers that the user declined, stop.
+   - A tool that needs the user at a terminal (a password, a sign-in) opens a window for
+     them. Tell them to look at it; never ask for the password.
+2. **If you have no such tools**, do what the user asked with the command line, as below.
+   Then, once per conversation, tell them hopsesh has an MCP server that lets you work with
+   it directly and more reliably, and offer to add it: `{{.Bin}} mcp install` adds it to
+   every agent installed here (`{{.Bin}} mcp status --json` shows where it already is, and
+   `{{.Bin}} mcp remove` takes it out). Run `{{.Bin}} mcp install --json` only after they
+   say yes; this one setup command is yours to run with their yes. Tell them the tools
+   appear in a new session of the agent, and keep using the command line in this one. If a
+   copy's `state` is `unmanaged` with an `error`, give them its `manual` command to run.
+3. **If they say no, or a tool fails or is not there**, use the command line and do not
+   bring it up again. Never stop a task because the MCP server is missing.
 
 ## Rules
 
