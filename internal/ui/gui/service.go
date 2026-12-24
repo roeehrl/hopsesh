@@ -44,6 +44,7 @@ const MenuEvent = "hopsesh:menu"
 type App struct {
 	Desktop          DesktopShell `json:"-"`
 	closing          bool
+	view             agentView
 	watchDone        chan struct{}
 	watchOnce        sync.Once
 	watchLocal       bool

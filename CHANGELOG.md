@@ -19,6 +19,15 @@ All notable changes to this project are documented here. The format follows
   sign-in) opens in a window of your terminal app, so a password never passes through the
   agent. It runs on standard input and output and needs neither the app nor
   `hopsesh serve`.
+- **An agent shows its work in the app's window.** With the hopsesh app open, an agent
+  connected through `hopsesh mcp` brings the window to what it did: the session it moved,
+  the change in Activity, a settings page. It works through the tools and never operates
+  the window; it never brings the app to the front, opens a window or moves one you are
+  typing in or have a dialog open in. A bar in the window names the agent, and "What it
+  did" lists everything it asked of the window. New tools: `hopsesh_gui` (the screens and
+  what the window shows), `hopsesh_gui_show`, `hopsesh_gui_state` and `hopsesh_open_gui`.
+- **Links to a screen.** `hopsesh://show/<screen>?…` opens the app on a screen, for example
+  `hopsesh://show/settings?tab=machines&machine=here`. A link only navigates.
 - **`hopsesh mcp install` adds the MCP server to your agents.** It writes one entry into
   the MCP settings of Claude Code (every account folder), Codex and Grok Build, leaving the
   rest of each file as it is with a backup beside it, and runs OpenCode's and Antigravity's

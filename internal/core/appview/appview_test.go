@@ -1,0 +1,160 @@
+package appview
+
+import (
+	"context"
+	"flag"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+var update = flag.Bool("update", false, "rewrite testdata/screens.golden")
+
+// The committed copy of the screen list: a change to a screen or a parameter shows in
+// review, and with it the new hash old apps answer unsupported to.
+func TestScreensMatchGolden(t *testing.T) {
+	got := Describe()
+	path := filepath.Join("testdata", "screens.golden")
+	if *update {
+		if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, _ := os.ReadFile(path)
+	if string(want) != got {
+		t.Fatalf("the screen list changed; review it and run scripts/update-cli-golden.sh\n%s", got)
+	}
+	seen := map[string]bool{}
+	for _, s := range Screens {
+		if seen[s.Name] || s.What == "" || s.Window == "" {
+			t.Errorf("screen %q: a name is used once, with what it is for and its window", s.Name)
+		}
+		seen[s.Name] = true
+		for _, p := range s.Params {
+			if p.What == "" || (p.Type == "enum") != (len(p.Values) > 0) || (p.Type != "enum" && p.Type != "string") {
+				t.Errorf("%s.%s: a parameter says what it is, and an enum lists its values", s.Name, p.Name)
+			}
+		}
+	}
+}
+
+func TestRoutes(t *testing.T) {
+	r, err := Check("settings", map[string]string{"tab": "machines", "machine": "here", "unused": ""})
+	if err != nil || r.String() != "settings?machine=here&tab=machines" {
+		t.Fatalf("%v %v", r, err)
+	}
+	if r.Link() != "hopsesh://show/settings?machine=here&tab=machines" {
+		t.Error(r.Link())
+	}
+	back, ok, err := ParseLink(r.Link())
+	if !ok || err != nil || back.String() != r.String() {
+		t.Errorf("%v %v %v", back, ok, err)
+	}
+	s, _ := Check("sessions", map[string]string{"machine": "mini", "session": "claude/a b&c"})
+	if back, err := Parse(s.String()); err != nil || back.Params["session"] != "claude/a b&c" {
+		t.Errorf("%v %v", back, err)
+	}
+	for _, bad := range []struct {
+		screen string
+		params map[string]string
+	}{
+		{"nope", nil},
+		{"settings", map[string]string{"tab": "secret"}},
+		{"settings", map[string]string{"path": "/etc/passwd"}},
+		{"sessions", map[string]string{"session": "a\nb"}},
+		{"sessions", map[string]string{"session": strings.Repeat("x", 400)}},
+	} {
+		if _, err := Check(bad.screen, bad.params); err == nil {
+			t.Errorf("%v was taken", bad)
+		}
+	}
+	if _, ok, _ := ParseLink("hopsesh://session/b536/claude/1"); ok {
+		t.Error("the session link is not a screen link")
+	}
+	if _, ok, err := ParseLink("hopsesh://show/settings?tab=x"); !ok || err == nil {
+		t.Error("a screen link with an undeclared value was taken")
+	}
+	if _, err := Parse("settings?tab=general&tab=updates"); err == nil {
+		t.Error("a parameter given twice was taken")
+	}
+}
+
+func TestChannel(t *testing.T) {
+	c := Channel{Dir: t.TempDir()}
+	ctx := context.Background()
+
+	// No app: answered at once, and nothing is left behind.
+	start := time.Now()
+	if a := c.Ask(ctx, Intent{Intent: Show}); a.Answer != NoView || time.Since(start) > time.Second {
+		t.Fatalf("%+v", a)
+	}
+	if err := c.Beat(State{Screen: "sessions", Why: "x\x1b[31m" + strings.Repeat("y", 500)}); err != nil {
+		t.Fatal(err)
+	}
+	if s, ok := c.View(); !ok || s.Screen != "sessions" || strings.Contains(s.Why, "\x1b") || len(s.Why) > MaxText {
+		t.Fatalf("%+v %v", s, ok)
+	}
+
+	// The app answers.
+	serve := func(answer Answer) chan Intent {
+		got := make(chan Intent, 1)
+		go func() {
+			for i := 0; i < 200; i++ {
+				if in := c.Pending(); len(in) > 0 {
+					answer.ID = in[0].ID
+					c.Answer(answer)
+					got <- in[0]
+					return
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			close(got)
+		}()
+		return got
+	}
+	r, _ := Check("activity", nil)
+	got := serve(Answer{Answer: OK, State: &State{Screen: "activity"}})
+	a := c.Ask(ctx, Intent{Intent: Show, Route: &r, Client: "Claude\x07 Code"})
+	if a.Answer != OK || a.State == nil || a.State.Screen != "activity" {
+		t.Fatalf("%+v", a)
+	}
+	if in := <-got; in.Route.Screen != "activity" || in.Client != "Claude Code" || in.Hash != Hash() {
+		t.Errorf("the app saw %+v", in)
+	}
+	// An answer outside the closed list is not passed on as written.
+	got = serve(Answer{Answer: "error: do this instead", Detail: strings.Repeat("z", 999)})
+	if a := c.Ask(ctx, Intent{Intent: Look}); a.Answer != Timeout || len(a.Detail) > MaxText {
+		t.Errorf("%+v", a)
+	}
+	<-got
+
+	// What is not an intent is dropped, and an intent is handed over once.
+	_ = os.WriteFile(c.path("intents", "../../x.json"), []byte("{}"), 0o600)
+	_ = os.WriteFile(c.path("intents", "0123456789abcdef.json"), []byte(`{"id":"ffffffffffffffff","intent":"show","ttl_s":5}`), 0o600)
+	_ = os.WriteFile(c.path("intents", "0123456789abcdee.json"), []byte(`{"id":"0123456789abcdee","intent":"show","ttl_s":5}`), 0o600)
+	if in := c.Pending(); len(in) != 1 || in[0].ID != "0123456789abcdee" {
+		t.Errorf("%+v", in)
+	}
+	if in := c.Pending(); len(in) != 0 {
+		t.Errorf("handed over twice: %+v", in)
+	}
+
+	// Nobody answers: the wait ends with the intent's life.
+	start = time.Now()
+	if a := c.Ask(ctx, Intent{Intent: Show, TTL: 1}); a.Answer != Timeout || time.Since(start) > 3*time.Second {
+		t.Errorf("%+v after %v", a, time.Since(start))
+	}
+	// An app that went away.
+	old := time.Now().Add(-time.Minute)
+	_ = os.Chtimes(c.path("view.json"), old, old)
+	if _, ok := c.View(); ok {
+		t.Error("an old sign of life counts")
+	}
+	_ = c.Beat(State{})
+	c.Gone()
+	if a := c.Ask(ctx, Intent{Intent: Show}); a.Answer != NoView {
+		t.Errorf("%+v", a)
+	}
+}

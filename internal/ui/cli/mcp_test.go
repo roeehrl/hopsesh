@@ -4,10 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/roeehrl/hopsesh/internal/config"
+	"github.com/roeehrl/hopsesh/internal/core/appview"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -32,7 +36,14 @@ func TestMCPToolsMatchGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := mcp.Describe(tools)
+	got := mcp.Describe(tools) + "\nshow tools (not commands)\n" + mcp.DescribeGUI()
+	for _, tool := range tools {
+		for _, show := range mcp.GUITools() {
+			if tool.Name == show {
+				t.Errorf("the command behind %s has the name of a show tool; rename the show tool", tool.Name)
+			}
+		}
+	}
 	path := filepath.Join("testdata", "mcp-tools.golden")
 	if *updateGolden {
 		if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
@@ -378,5 +389,84 @@ func TestTerminalCLIRunsItsTicketOnce(t *testing.T) {
 	root.SetArgs([]string{"receive"})
 	if err := root.Execute(); err != nil || !strings.Contains(out.String(), "Receiving sessions: off") {
 		t.Errorf("the refused command ran: %v %s", err, out)
+	}
+}
+
+// The show tools: an agent shows its work in the app's window. With no app the answer
+// comes at once and is not an error; with one, it is what the window answered.
+func TestMCPShowTools(t *testing.T) {
+	mcpHome(t)
+	cs := mcpClient(t, testEngine(t), nil)
+	ch := appview.Channel{Dir: filepath.Join(config.StateDir(), "app-view")}
+
+	start := time.Now()
+	text, res := callTool(t, cs, "hopsesh_gui_show", map[string]any{"screen": "sessions", "params": map[string]any{"machine": "mini", "session": "claude/abc"}})
+	if res.IsError || time.Since(start) > 2*time.Second {
+		t.Fatalf("no app: error=%v after %v: %s", res.IsError, time.Since(start), text)
+	}
+	out := res.StructuredContent.(map[string]any)
+	if out["shown"] != false || out["why"] != "no_view" || out["link"] != "hopsesh://show/sessions?machine=mini&session=claude%2Fabc" ||
+		!strings.Contains(out["note"].(string), "Not shown") || !strings.Contains(out["note"].(string), "Carry on") || strings.Contains(strings.ToLower(text), "error") {
+		t.Errorf("no app: %s", text)
+	}
+	if text, res := callTool(t, cs, "hopsesh_gui", nil); res.IsError || !strings.Contains(text, `"name":"settings"`) || !strings.Contains(text, "not running") {
+		t.Errorf("hopsesh_gui: %s", text)
+	}
+	if text, res := callTool(t, cs, "hopsesh_gui_state", nil); res.IsError || !strings.Contains(text, "not running") {
+		t.Errorf("hopsesh_gui_state: %s", text)
+	}
+	if text, res := callTool(t, cs, "hopsesh_open_gui", map[string]any{"screen": "settings", "params": map[string]any{"tab": "updates"}}); res.IsError || !strings.Contains(text, "hopsesh://show/settings?tab=updates") {
+		t.Errorf("hopsesh_open_gui: %s", text)
+	}
+	// Invalid input is the one real error.
+	for _, bad := range []map[string]any{{"screen": "nowhere"}, {"screen": "settings", "params": map[string]any{"tab": "x"}}, {"screen": "settings", "params": map[string]any{"click": "ok"}}} {
+		if text, res := callTool(t, cs, "hopsesh_gui_show", bad); !res.IsError {
+			t.Errorf("%v was taken: %s", bad, text)
+		}
+	}
+
+	// An app: it answers each intent, here as a window would.
+	stop := make(chan struct{})
+	defer close(stop)
+	answer := appview.OK
+	var mu sync.Mutex
+	var seen []appview.Intent
+	go func() {
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(20 * time.Millisecond):
+			}
+			_ = ch.Beat(appview.State{Window: "main", Screen: "sessions", Route: "sessions", Showing: "checkpoints", Front: true})
+			for _, in := range ch.Pending() {
+				mu.Lock()
+				seen = append(seen, in)
+				a := appview.Answer{ID: in.ID, Answer: answer, State: &appview.State{Screen: in.Route.Screen, Route: in.Route.String()}}
+				mu.Unlock()
+				if a.Answer == appview.Held {
+					a.Detail = "a dialog is open"
+				}
+				ch.Answer(a)
+			}
+		}
+	}()
+	time.Sleep(100 * time.Millisecond)
+	text, res = callTool(t, cs, "hopsesh_gui_show", map[string]any{"screen": "activity"})
+	if out := res.StructuredContent.(map[string]any); res.IsError || out["shown"] != true {
+		t.Errorf("shown: %s", text)
+	}
+	mu.Lock()
+	if len(seen) != 1 || seen[0].Intent != appview.Show || seen[0].Route.Screen != "activity" || seen[0].Client == "" || seen[0].Hash != appview.Hash() {
+		t.Errorf("the app saw %+v", seen)
+	}
+	answer = appview.Held
+	mu.Unlock()
+	text, res = callTool(t, cs, "hopsesh_gui_show", map[string]any{"screen": "accounts"})
+	if out := res.StructuredContent.(map[string]any); res.IsError || out["shown"] != false || out["why"] != "held" || !strings.Contains(text, "a dialog is open") || !strings.Contains(text, "hopsesh://show/accounts") {
+		t.Errorf("held: %s", text)
+	}
+	if text, _ := callTool(t, cs, "hopsesh_gui_state", nil); !strings.Contains(text, `"screen":"sessions"`) || !strings.Contains(text, `"front":true`) {
+		t.Errorf("state: %s", text)
 	}
 }

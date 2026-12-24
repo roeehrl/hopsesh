@@ -670,6 +670,13 @@ the agent's own `mcp add` command. Start a new session in the agent afterwards. 
 skill installed too, your agent uses the MCP tools when it has them, offers to install them
 when it does not, and falls back to the command line otherwise.
 
+**It shows its work in the app.** When the hopsesh app is open, your agent brings its window
+to what it just did (the session it moved, the change in Activity, a settings page) while
+it works through the tools. It never clicks for you, never brings the app to the front and
+never moves a window you are typing in; a bar in the window says which agent is connected,
+and "What it did" lists everything it asked of the window. With the app closed it gives you
+a `hopsesh://show/…` link instead, which opens the app there.
+
 Reading runs at once. Anything that changes something **asks you first**: through the
 agent's own question where it can show one, otherwise the agent shows you the plan and
 calls again after your yes. A command that needs you at a terminal (a password, a sign-in)

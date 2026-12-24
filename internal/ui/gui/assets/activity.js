@@ -94,7 +94,7 @@ function row(x) {
   const act = x.undone ? h("span", { class: "chip st-ended" }, "Undone")
     : x.canUndo ? h("button", { class: "btn", onclick: async () => { if (await undo(x.id, x.title)) render(true); } }, "Undo")
     : h("button", { class: "btn", title: "Asks before throwing work away", onclick: async () => { if (await undo(x.id, x.title)) render(true); } }, "Undo anyway…");
-  return h("div", { class: "line-item" },
+  return h("div", { class: "line-item", id: "activity-" + x.id, "data-entry": x.id },
     h("span", { class: "ico " + k.cls }, icon(k.ico, 15)),
     h("div", { style: "flex:1 1 300px;min-width:0;display:flex;flex-direction:column;gap:3px" },
       h("div", {}, h("b", { style: "font-weight:500" }, k.label), " · ", ft ? ft.title : x.title),

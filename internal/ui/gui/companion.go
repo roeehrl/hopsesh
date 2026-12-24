@@ -2,6 +2,7 @@ package gui
 
 import (
 	"errors"
+	"github.com/roeehrl/hopsesh/internal/core/appview"
 	"strings"
 	"time"
 
@@ -67,6 +68,15 @@ func (a *App) SessionLink(machine, key string) (string, error) {
 func (a *App) OpenLink(raw string) error {
 	if !strings.HasPrefix(raw, "hopsesh://") {
 		return errors.New("not a hopsesh link")
+	}
+	// A link to a screen: only declared screens and parameters, and it only navigates.
+	if r, isScreen, err := appview.ParseLink(raw); isScreen {
+		if err != nil {
+			_ = a.QuickOpen("sessions", "", "")
+			return err
+		}
+		a.openRoute(r)
+		return nil
 	}
 	endpoint, k, ok := app.ParseSessionLink(raw)
 	if !ok {

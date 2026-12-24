@@ -40,6 +40,27 @@ is a tool, an action or a parameter, or excluded with a reason; no stale entries
 `TestMCPToolsMatchGolden`, in `internal/ui/cli/mcp_test.go`. Do not weaken them to land a
 change; fix the policy.
 
+## Rule: every screen of the app is declared once
+
+An agent shows its work in the app's window through intents (`docs/design.md`, "Showing
+work in the app"). The screens it may open are `Screens` in
+`internal/core/appview/screens.go`.
+
+1. **A new screen, or a new parameter of one** (a tab, a filter, a selection someone would
+   want to be sent to) is declared in `Screens` in the same change, and opened and read
+   back in `SCREENS` in `internal/ui/gui/assets/agent.js`. A screen's name is never reused.
+2. **An intent never carries a click, a key, a script or a file path**, and the list of
+   intents is closed. An action that exists only as a button gets a command (and so a
+   tool), not a way to press it.
+3. **Nothing an intent does may show, raise or focus a window, move the keyboard focus, or
+   start the app.** A window the person is busy in answers `held` and is left alone.
+4. **A show tool's refusal is a result, not an error**: "not shown", why, carry on, the link.
+5. Run `scripts/update-cli-golden.sh` and review `internal/core/appview/testdata/screens.golden`.
+
+Tests that hold this: `TestScreensMatchGolden`, `TestAgentIntents`
+(`internal/ui/gui`), `TestMCPShowTools` (`internal/ui/cli`) and `agent-show.spec.ts`
+(`internal/devtools/webtest`), which opens every declared screen.
+
 ## Working here
 
 - Tests: `go test ./...`. Lint: `golangci-lint run`.

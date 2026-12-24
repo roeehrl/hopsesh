@@ -14,6 +14,7 @@ import { undoLast } from "./activity.js";
 import { openPalette } from "./palette.js";
 import { loadTabs, onTabs, showTerminal, tabs, exits, installGuarded, waitingFor, reopenOffer } from "./term.js";
 import { render as renderSessions, listCommand, showEntry, reveal, scan, acceptScan, queueScan, backgroundRender } from "./sessions.js";
+import { startAgent } from "./agent.js";
 import { load as loadLayout, toggle as togglePane } from "./layout.js";
 
 $("#btn-search").onclick = openPalette;
@@ -186,6 +187,7 @@ export async function start() {
   state.scan = await api("CachedScan");
   mainReady = true;
   await go("sessions");
+  startAgent().catch(() => {});
   loadTabs().catch(fail);
   scan("InitialScan").then(()=>{if(current==="sessions")renderSessions();reopenOffer();return quickRoute()}).catch(fail);
   if (state.info.updateCheck === "on") {

@@ -1,0 +1,27 @@
+hash e911097b9ba67429
+
+sessions (main)
+  The sessions on this and the other machines and clouds, with the selected session's details beside the list. Where a moved, continued, pulled or brought-back session is seen.
+  machine: string
+    The machine or cloud of the session to select, as hopsesh ls names it. With session.
+  session: string
+    The session to select: its key, <agent>/<id>, as hopsesh ls gives it.
+  scope: all|needs|here|machine|cloud
+    Which place's sessions are listed: all, the ones that need the person, this machine, one machine or one cloud (place).
+  place: string
+    The machine or cloud of scope machine or cloud.
+
+activity (main)
+  What hopsesh changed, newest first, each with its undo: moves, continuations, hand-offs, hops and sessions brought back, also while they run.
+  entry: string
+    The change to point at: its id, as hopsesh history gives it.
+
+settings (main)
+  The app's settings.
+  tab: general|machines|clouds|desktop|agents|history|terminal|updates
+    The settings page. machines also holds this machine's command, skill, MCP server and protection.
+  machine: string
+    On machines or clouds: the machine or cloud whose page is open; "here" is this machine.
+
+accounts (main)
+  The agents' accounts on this machine and which sessions belong to which.
