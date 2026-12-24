@@ -1,12 +1,9 @@
 package cli
 
 import (
-	"context"
 	"errors"
 	"fmt"
-	"os/exec"
 	"strings"
-	"time"
 
 	"github.com/spf13/cobra"
 
@@ -100,7 +97,7 @@ Start a new session in the agent afterwards: agents read their MCP servers at st
 			}
 			copies, err := r.app.MCPInstall(cmd.Context(), o)
 			if err == nil || len(copies) > 0 {
-				err = errors.Join(err, r.runOwnCommands(cmd.Context(), copies))
+				err = errors.Join(err, r.app.MCPAddWithOwnCommands(cmd.Context(), copies))
 			}
 			if r.jsonOut {
 				rep := mcpReport{State: app.MCPState(copies), Copies: copies}
@@ -154,49 +151,6 @@ Start a new session in the agent afterwards: agents read their MCP servers at st
 	addMCPTargetFlags(remove)
 	remove.Flags().Bool("force", false, "remove an entry named hopsesh even if it starts something else")
 	cmd.AddCommand(status, install, remove)
-}
-
-// ownCommandWait bounds an agent's own "mcp add".
-const ownCommandWait = 45 * time.Second
-
-// runOwnCommands adds the server to the agents hopsesh does not edit, by running each
-// agent's own command (copy.Manual) when the agent's program is on the PATH. The copy
-// then says what happened; one that could not be run keeps its command for the person.
-func (r *run) runOwnCommands(ctx context.Context, copies []app.MCPCopy) error {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	var errs []error
-	for i := range copies {
-		c := &copies[i]
-		if c.State != integrate.Unmanaged || len(c.Manual) == 0 {
-			continue
-		}
-		if c.Profile != "" {
-			continue // the agent's command writes its default folder; an account folder is the person's to add
-		}
-		prog, err := exec.LookPath(c.Manual[0])
-		if err != nil {
-			c.Error = c.Manual[0] + " is not on the PATH"
-			continue
-		}
-		cctx, cancel := context.WithTimeout(ctx, ownCommandWait)
-		command := exec.CommandContext(cctx, prog, c.Manual[1:]...)
-		command.Stdin = nil
-		out, err := command.CombinedOutput()
-		cancel()
-		if err != nil {
-			msg := strings.TrimSpace(string(out))
-			if r := []rune(msg); len(r) > 300 {
-				msg = string(r[:300]) + "…"
-			}
-			c.Error = strings.TrimSpace(fmt.Sprintf("%s failed: %v %s", c.Manual[0], err, msg))
-			errs = append(errs, fmt.Errorf("%s: %s", c.Agent, c.Error))
-			continue
-		}
-		c.Detail, c.Changed = "added with "+c.Manual[0]+"'s own command", true
-	}
-	return errors.Join(errs...)
 }
 
 func (r *run) printMCP(copies []app.MCPCopy, did string) {

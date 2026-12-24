@@ -149,3 +149,46 @@ test("the plan keeps Block the original off, with why, when the source can't blo
   await sheet.locator(".guard-why").scrollIntoViewIfNeeded();
   await page.screenshot({ path: testInfo.outputPath("plan-guard.png") });
 });
+
+// This machine's page also holds hopsesh's MCP server: where it is in each agent's MCP
+// settings, one button to add it everywhere (the agents hopsesh does not edit get their
+// own command run), and Remove.
+test("This Mac's page installs and removes hopsesh's MCP server", async ({ page }, testInfo) => {
+  await fixtures(page);
+  const calls: { m: string; a: any[] }[] = [];
+  let installed = false;
+  const copies = () => [
+    { agent: "Claude Code", agentId: "claude", path: "/Users/alice/.claude.json", state: installed ? "current" : "absent" },
+    { agent: "Codex", agentId: "codex", path: "/Users/alice/.codex/config.toml", state: installed ? "current" : "absent" },
+    { agent: "OpenCode", agentId: "opencode", state: "unmanaged", reason: "OpenCode's config file may hold provider keys, so hopsesh does not edit it",
+      manual: ["opencode", "mcp", "add", "--global", "hopsesh", "--", "/usr/local/bin/hopsesh", "mcp"] },
+  ];
+  await page.route("**/call", async (route) => {
+    const req = route.request().postDataJSON(), a = req.a || req.args || [];
+    if (req.m === "Settings") {
+      const res = await route.fetch(), body = await res.json();
+      body.result.mcp = copies(); body.result.mcpState = installed ? "current" : "absent";
+      return route.fulfill({ json: body });
+    }
+    if (req.m === "InstallMCP") { calls.push({ m: req.m, a }); installed = true; return route.fulfill({ json: { result: copies().map((c) => ({ ...c, changed: true })) } }); }
+    if (req.m === "RemoveMCP") { calls.push({ m: req.m, a }); installed = false; return route.fulfill({ json: { result: copies() } }); }
+    return route.fallback();
+  });
+  await menu(page, "settings");
+  await page.getByRole("tablist", { name: "Settings" }).getByRole("tab", { name: "Machines", exact: true }).click();
+  const card = page.locator(".mdetail section.card").filter({ hasText: "The hopsesh MCP server" });
+  await expect(card).toContainText("Not installed");
+  await expect(card).toContainText("/Users/alice/.codex/config.toml");
+  await expect(card).toContainText("opencode mcp add --global hopsesh -- /usr/local/bin/hopsesh mcp");
+  await expect(card.getByRole("button", { name: "Remove" })).toHaveCount(0);
+  await card.scrollIntoViewIfNeeded().catch(() => {}); // the page may draw again meanwhile
+  await page.screenshot({ path: testInfo.outputPath("settings-mcp.png") });
+  await card.getByRole("button", { name: "Install the MCP server" }).click();
+  await expect.poll(() => calls.map((c) => c.m)).toEqual(["InstallMCP"]);
+  expect(calls[0].a[0]).toBe(false);
+  await expect(card).toContainText("Claude Code · Installed");
+  await expect(card.getByRole("button", { name: "Install the MCP server" })).toHaveCount(0);
+  await card.getByRole("button", { name: "Remove" }).click();
+  await expect.poll(() => calls.map((c) => c.m)).toEqual(["InstallMCP", "RemoveMCP"]);
+  await expect(card).toContainText("Claude Code · Not installed");
+});

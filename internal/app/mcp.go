@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os/exec"
 	"sort"
+	"strings"
+	"time"
 
 	"github.com/roeehrl/hopsesh/internal/core/audit"
 	"github.com/roeehrl/hopsesh/internal/core/integrate"
@@ -212,4 +215,49 @@ func (a *App) mcpApply(ctx context.Context, o MCPOptions, action string, apply f
 	}
 	a.Audit.Write(audit.Entry{Action: action, Detail: map[string]any{"copies": len(out), "changed": changed, "force": o.Force, "ok": len(errs) == 0}})
 	return out, errors.Join(errs...)
+}
+
+// ownCommandWait bounds an agent's own "mcp add".
+const ownCommandWait = 45 * time.Second
+
+// MCPAddWithOwnCommands adds the server to the agents hopsesh does not edit, by running
+// each agent's own command (MCPCopy.Manual) when the agent's program is on the PATH. The
+// copy then says what happened; one that could not be run keeps its command for the
+// person. An account folder is left to the person: the agent's command writes its default
+// folder.
+func (a *App) MCPAddWithOwnCommands(ctx context.Context, copies []MCPCopy) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var errs []error
+	ran := 0
+	for i := range copies {
+		c := &copies[i]
+		if c.State != integrate.Unmanaged || len(c.Manual) == 0 || c.Profile != "" {
+			continue
+		}
+		prog, err := exec.LookPath(c.Manual[0])
+		if err != nil {
+			c.Error = c.Manual[0] + " is not on the PATH"
+			continue
+		}
+		cctx, cancel := context.WithTimeout(ctx, ownCommandWait)
+		out, err := exec.CommandContext(cctx, prog, c.Manual[1:]...).CombinedOutput()
+		cancel()
+		if err != nil {
+			msg := strings.TrimSpace(string(out))
+			if r := []rune(msg); len(r) > 300 {
+				msg = string(r[:300]) + "…"
+			}
+			c.Error = strings.TrimSpace(fmt.Sprintf("%s failed: %v %s", c.Manual[0], err, msg))
+			errs = append(errs, fmt.Errorf("%s: %s", c.Agent, c.Error))
+			continue
+		}
+		ran++
+		c.Detail, c.Changed = "added with "+c.Manual[0]+"'s own command", true
+	}
+	if ran > 0 || len(errs) > 0 {
+		a.Audit.Write(audit.Entry{Action: "mcp.install.own", Detail: map[string]any{"added": ran, "ok": len(errs) == 0}})
+	}
+	return errors.Join(errs...)
 }
