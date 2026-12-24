@@ -19,6 +19,7 @@ import (
 	"github.com/roeehrl/hopsesh/internal/core/audit"
 	"github.com/roeehrl/hopsesh/internal/core/registry"
 	"github.com/roeehrl/hopsesh/internal/core/repos"
+	"github.com/roeehrl/hopsesh/internal/ui/mcp"
 	"github.com/roeehrl/hopsesh/internal/ui/skill"
 	"github.com/roeehrl/hopsesh/sdk/agent"
 )
@@ -32,6 +33,9 @@ type run struct {
 	yes     bool
 	pw      *passwords
 	pwStdin bool
+	// headless: the MCP server started this run, so nobody is at this process's terminal
+	// and what needs one opens in a window of the person's terminal app (mcp.go).
+	headless bool
 }
 
 // modules is the registry the program was built with (set by NewRoot).
@@ -60,6 +64,10 @@ func newRun(cmd *cobra.Command) (*run, error) {
 	r.pwStdin, _ = cmd.Flags().GetBool("password-stdin")
 	r.app.Steps = r.stepRunner()
 	r.app.RunHere = r.runHere
+	if mcp.Headless(cmd.Context()) {
+		r.headless = true
+		r.app.Steps, r.app.RunHere = r.windowSteps(), r.windowRunHere
+	}
 	return r, nil
 }
 
@@ -87,6 +95,9 @@ func (r *run) confirm(q string) bool {
 		return true
 	}
 	if !r.interactive() {
+		if r.headless {
+			r.printf("%s\n", q) // the MCP server shows the person this, and asks them itself
+		}
 		return false
 	}
 	r.printf("%s [y/N] ", q)

@@ -650,6 +650,25 @@ password, the agent asks you to run `hopsesh hosts setup-key` yourself. `hopsesh
 takes it out again. Details: [docs/design.md §13](docs/design.md#13-the-hopsesh-skill-for-every-agent)
 and [§14](docs/design.md#14-the-command-line-tool-from-the-app).
 
+### MCP server
+
+`hopsesh mcp` serves the same commands to an agent as MCP tools, on standard input and
+output: one tool per command (`hopsesh_ls`, `hopsesh_plan`, `hopsesh_pull`, …), with the
+command's flags as parameters and its JSON as the answer. Everything the command line
+does, the tools do. Add it to an agent that speaks MCP, for example:
+
+```sh
+claude mcp add hopsesh -- hopsesh mcp        # Claude Code
+codex mcp add hopsesh -- hopsesh mcp         # Codex
+```
+
+Reading runs at once. Anything that changes something **asks you first**: through the
+agent's own question where it can show one, otherwise the agent shows you the plan and
+calls again after your yes. A command that needs you at a terminal (a password, a sign-in)
+opens in a window of your terminal app, so a password never passes through the agent. It
+needs neither the app nor `hopsesh serve`. Details:
+[docs/design.md §9](docs/design.md#9-interfaces).
+
 ## On your phone
 
 [MyCNC](https://codonic.dev/apps/mycnc/) is hopsesh's companion: approvals, terminals and the

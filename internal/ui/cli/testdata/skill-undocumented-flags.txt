@@ -85,3 +85,4 @@ hopsesh unblock --restore  # unblocking is the user's alone
 hopsesh undo --force  # loses later work: the user's decision
 hopsesh cleanup --force  # discards work the copy continued lacks: the user decides, as with undo --force
 hopsesh update --check  # updating is the user's (rule 4)
+hopsesh mcp --confirm  # the server is started by an agent's MCP settings, which the user or hopsesh mcp install writes

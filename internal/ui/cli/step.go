@@ -172,6 +172,11 @@ func (r *run) runHere(_ context.Context, run agent.Command) error {
 // runInThisTerminal runs a launch attached to this terminal (labels when it is one), as
 // --run and the terminal UI do; a session is recorded while it runs, so "Show" finds it.
 func (r *run) runInThisTerminal(l app.Launch) error {
+	if r.headless {
+		ctx, cancel := ctxTimeout(1)
+		defer cancel()
+		return r.openInWindow(ctx, l)
+	}
 	tio := app.TerminalIO{In: os.Stdin, Out: os.Stdout, Err: os.Stderr}
 	if f, ok := r.out.(*os.File); ok && !r.jsonOut && term.IsTerminal(int(f.Fd())) {
 		tio.Labels = true

@@ -8,6 +8,17 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **An MCP server: `hopsesh mcp`.** Every hopsesh command is now a Model Context Protocol
+  tool an agent can call: one tool per command (`hopsesh_ls`, `hopsesh_plan`,
+  `hopsesh_pull`, …), a command with sub-commands taking an `action`, the flags as
+  parameters and the command's JSON as the answer. Everything the command line does, the
+  tools do, and a test fails when a command or flag is added without its tool. Reading runs
+  at once; anything that changes something asks you first, through the agent's own
+  question where it can show one, otherwise the agent shows the plan and calls again after
+  your yes. A command that needs you at a terminal (`hosts setup-key`, a password, a
+  sign-in) opens in a window of your terminal app, so a password never passes through the
+  agent. It runs on standard input and output and needs neither the app nor
+  `hopsesh serve`.
 - **`hopsesh ls --since` shows only recently active sessions.** `--since 48h` or `--since 7d`
   keeps sessions whose last activity falls inside the window; a session with no known
   activity is left out.

@@ -15,7 +15,9 @@ import (
 // NewRoot builds the command line for the agent modules in reg. Output goes to out so
 // tests can capture it.
 func NewRoot(out io.Writer, reg *registry.Registry) *cobra.Command {
-	modules = reg
+	if modules != reg { // the MCP server builds a tree per call, from several goroutines
+		modules = reg
+	}
 	root := &cobra.Command{
 		Use:   "hopsesh",
 		Short: "Move coding-agent sessions between your machines, and between agents",
@@ -50,7 +52,7 @@ Unofficial; not affiliated with or endorsed by ` + joinWith(localVendors(), " or
 	root.AddCommand(
 		versionCmd(), updateCmd(), installsCmd(), accountsCmd(), agentsCmd(), hostsCmd(), cloudsCmd(), trustCmd(), doctorCmd(),
 		lsCmd(), showCmd(), archiveCmd(), lineageCmd(), pullCmd(), planCmd(), cdCmd(), pushCmd(), handoffCmd(), followupCmd(), receiveCmd(), historyCmd(), unblockCmd(), cleanupCmd(), peerCmd(), clientCmd(), undoCmd(), skillCmd(), noticesCmd(), noticeHookCmd(), serveCmd(),
-		openCmd(), terminalsCmd(), terminalStepCmd(), terminalOpenCmd(),
+		openCmd(), terminalsCmd(), terminalStepCmd(), terminalOpenCmd(), mcpCmd(), terminalCLICmd(),
 	)
 	return root
 }

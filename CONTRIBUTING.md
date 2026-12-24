@@ -71,6 +71,9 @@ make app      # macOS only: builds dist/macos/hopsesh.app (unsigned unless SIGN_
 - OpenCode's protection plugin (`agents/opencode/plugin`, plain JavaScript) has its own tests,
   `agents/opencode/plugin/hopsesh.test.js`, which `go test ./agents/opencode` runs with [Bun](https://bun.sh)
   when it is installed (CI's Linux and macOS jobs) and skips otherwise.
+- A new command needs an MCP policy in `internal/ui/mcp/policy.go` (`hopsesh mcp` serves
+  every command as a tool; `TestMCPCoversEveryCommandAndFlag` fails without one): see
+  [docs/design.md §9](docs/design.md#9-interfaces).
 - `scripts/update-cli-golden.sh` rewrites `internal/ui/cli/testdata/cli-tree.golden` after a
   command or flag change. Every visible flag must be in the skill or in
   `internal/ui/cli/testdata/skill-undocumented-flags.txt` with a reason; CI and the release

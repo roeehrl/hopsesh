@@ -23,8 +23,9 @@ type Labels struct {
 
 // fixed are the only labels a sign-in or shell tab gets.
 var fixed = map[Kind]Labels{
-	KindSignIn: {Title: "hopsesh · sign in"},
-	KindShell:  {Title: "hopsesh · shell"},
+	KindSignIn:  {Title: "hopsesh · sign in"},
+	KindShell:   {Title: "hopsesh · shell"},
+	KindCommand: {Title: "hopsesh"},
 }
 
 // For is the labels a launch of kind k shows: the launch's own, sanitised, or for a

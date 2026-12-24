@@ -1,0 +1,86 @@
+hopsesh_accounts (changes)
+  add = hopsesh accounts add <claude|codex|opencode> <name> [changes] command:boolean machine:string root:string tag:array
+  command = hopsesh accounts command <profile-id> [changes] remove:boolean
+  edit = hopsesh accounts edit <profile-id> [changes] name:string tag:array
+  forget = hopsesh accounts forget <profile-id> [changes] 
+  list = hopsesh accounts list [reads] 
+  login = hopsesh accounts login <profile-id> [changes] run:boolean
+  refresh = hopsesh accounts refresh <profile-id> [reads] 
+  scan = hopsesh accounts scan [reads] machine:string
+hopsesh_agents (reads)
+  - = hopsesh agents [reads] 
+hopsesh_archive (reads)
+  - = hopsesh archive <file> [reads] chunk:integer limit:integer offset:integer search:string
+hopsesh_cd (changes)
+  - = hopsesh cd [<machine>:][<agent>/]<id-or-title> <dir> [changes] dry_run:boolean other_repo:boolean stop_local:boolean wait:string
+hopsesh_cleanup (changes)
+  - = hopsesh cleanup [machine:][agent/]<id-or-title> [changes] delete:boolean dry_run:boolean force:boolean
+hopsesh_clouds (changes)
+  list = hopsesh clouds [reads] 
+  allow = hopsesh clouds allow <cloud>... [changes] 
+  cleanup = hopsesh clouds cleanup [changes] list:boolean
+  continue = hopsesh clouds continue <hop> [changes] 
+  deny = hopsesh clouds deny <cloud>... [changes] 
+  env = hopsesh clouds env <cloud> [<repository> <environment>] [changes] unset:boolean
+  test = hopsesh clouds test [<cloud>...] [reads] 
+hopsesh_doctor (reads)
+  - = hopsesh doctor [machine] [reads] all_machines:boolean
+hopsesh_handoff (changes)
+  - = hopsesh handoff [<machine>:][<agent>/]<id-or-title> | <cloud>:<id> | <cloud link> --to <cloud> [changes] attempts:integer brief_file:string bundle:boolean carry_rules:boolean cleanup:string dry_run:boolean env:string history_file:boolean in:string note_file:string operation_id:string starting_diff:boolean to:string to_dir:string untracked:array
+hopsesh_history (changes)
+  - = hopsesh history [changes] archive_mb:integer context_budget:integer lineage_mb:integer native_file_mb:integer older:string read_memory_mb:integer record_mb:integer
+hopsesh_hosts (changes)
+  list = hopsesh hosts [reads] 
+  add = hopsesh hosts add <name> <ssh-destination> [terminal] keychain:boolean password:boolean
+  allow = hopsesh hosts allow <machine>... [changes] 
+  auth = hopsesh hosts auth <machine> [key|password] [terminal] forget:boolean keychain:boolean
+  deny = hopsesh hosts deny <machine>... [changes] 
+  setup = hopsesh hosts setup <machine> [changes] 
+  setup-key = hopsesh hosts setup-key <machine> [terminal] 
+  status = hopsesh hosts status [machine...] [reads] refresh:boolean
+hopsesh_installs (changes)
+  - = hopsesh installs [changes] align:boolean
+hopsesh_lineage (changes)
+  archive = hopsesh lineage archive [machine:][agent/]<id-or-title> [changes] 
+  retry = hopsesh lineage retry <journal-id> [changes] skip_conflicts:boolean
+hopsesh_ls (reads)
+  - = hopsesh ls [<cloud>:] [reads] agent:string cached:boolean cloud:boolean env:string group_by:string host:string limit:integer lineage:boolean live:boolean no_git:boolean no_local:boolean repo:string since:string tree:boolean with_forks:boolean
+hopsesh_notices (changes)
+  install = hopsesh notices install [changes] agent:string config_dir:string profile:string state_dir:string
+  remove = hopsesh notices remove [changes] agent:string config_dir:string profile:string state_dir:string
+  status = hopsesh notices status [reads] agent:string config_dir:string profile:string state_dir:string
+hopsesh_open (changes)
+  - = hopsesh open [<agent>/]<id-or-title> [changes] app:boolean here:boolean restart_service:boolean terminal:string
+hopsesh_plan (reads)
+  - = hopsesh plan [<machine>:][<agent>/]<id-or-title> | <cloud>:<id> | <cloud link> [reads] app:boolean append:boolean attempts:integer bounded:boolean brief_file:string bundle:boolean carry_rules:boolean children:array cleanup:string clone:boolean code_only:boolean context_budget:integer dry_run:boolean env:string fidelity:string ghq:boolean go:boolean history_file:boolean in:string include_missing_cwd:boolean keep_both:boolean native:boolean new_session:boolean no_sync:boolean note_file:string notify:boolean older:string operation_id:string push:boolean rc:boolean redact:boolean replace:boolean repos:string restart_app:boolean root_only:boolean run:boolean skip_live:boolean starting_diff:boolean stop_local:boolean target_profile:string target_session:string terminal:string to:string untracked:array via:string with_children:boolean with_forks:boolean worktree:string
+hopsesh_pull (changes)
+  - = hopsesh pull [<machine>:][<agent>/]<id-or-title> | <cloud>:<id> | <cloud link> [changes] app:boolean append:boolean bounded:boolean carry_rules:boolean children:array clone:boolean code_only:boolean context_budget:integer dry_run:boolean fidelity:string ghq:boolean go:boolean in:string include_missing_cwd:boolean keep_both:boolean native:boolean new_session:boolean no_sync:boolean note_file:string notify:boolean older:string operation_id:string push:boolean rc:boolean redact:boolean replace:boolean repos:string restart_app:boolean root_only:boolean run:boolean skip_live:boolean stop_local:boolean target_profile:string target_session:string terminal:string to:string via:string with_children:boolean with_forks:boolean worktree:string
+hopsesh_push (changes)
+  - = hopsesh push [<agent>/]<id-or-title> <machine> [changes] bounded:boolean carry_rules:boolean children:array clone:boolean dry_run:boolean fidelity:string go:boolean in:string include_missing_cwd:boolean keep_both:boolean native:boolean new_session:boolean no_sync:boolean note_file:string notify:boolean operation_id:string push:boolean rc:boolean redact:boolean replace:boolean root_only:boolean skip_live:boolean target_profile:string target_session:string to:string via:string with_children:boolean with_forks:boolean worktree:string
+hopsesh_receive (changes)
+  - = hopsesh receive [on|off] [changes] 
+hopsesh_serve (changes)
+  run = hopsesh serve [terminal] 
+  install = hopsesh serve install [changes] 
+  status = hopsesh serve status [reads] 
+  uninstall = hopsesh serve uninstall [changes] 
+hopsesh_show (reads)
+  - = hopsesh show [<machine>:][<agent>/]<id-or-title> [reads] lineage:boolean
+hopsesh_skill (changes)
+  status = hopsesh skill [reads] 
+  install = hopsesh skill install [changes] add_rules:boolean force:boolean
+  remove = hopsesh skill remove [changes] force:boolean
+hopsesh_terminals (changes)
+  list = hopsesh terminals [changes] resume:string use:string
+  attach = hopsesh terminals attach <machine> <terminal-id> [terminal] 
+  run = hopsesh terminals run <machine> [terminal] agent:string dir:string profile:string restart_service:boolean resume:string
+hopsesh_trust (changes)
+  - = hopsesh trust <machine> [changes] 
+hopsesh_unblock (changes)
+  - = hopsesh unblock [<agent>/]<id-or-title> [changes] restore:boolean tree:boolean
+hopsesh_undo (changes)
+  - = hopsesh undo [<journal-id or session-id>] [changes] force:boolean list:boolean
+hopsesh_update (changes)
+  - = hopsesh update [changes] check:boolean
+hopsesh_version (reads)
+  - = hopsesh version [reads] 

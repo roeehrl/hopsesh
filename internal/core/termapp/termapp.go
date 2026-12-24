@@ -38,12 +38,15 @@ const (
 	KindSignIn Kind = "sign-in"
 	// KindShell is a plain shell: a fixed label, nothing recorded or read back.
 	KindShell Kind = "shell"
+	// KindCommand is one of hopsesh's own commands that needs a person at a terminal (a
+	// password, a sign-in, a session to work in): a fixed label, and its exit code kept.
+	KindCommand Kind = "command"
 )
 
 // Valid reports whether k is a known kind.
 func (k Kind) Valid() bool {
 	switch k {
-	case KindSession, KindStep, KindSignIn, KindShell:
+	case KindSession, KindStep, KindSignIn, KindShell, KindCommand:
 		return true
 	}
 	return false

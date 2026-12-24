@@ -131,6 +131,8 @@ hopsesh ls
   --since string
   --tree
   --with-forks
+hopsesh mcp
+  --confirm string
 hopsesh notices
 hopsesh notices install
   --agent string
