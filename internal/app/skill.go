@@ -57,42 +57,15 @@ type integration struct {
 
 // integrations are the installed agents' integration points on this machine.
 func (a *App) integrations(ctx context.Context) []integration {
-	m := a.localMachine(ctx)
 	var out []integration
-	for _, mod := range a.Modules() {
-		ig, ok := mod.(agent.Integrator)
-		if !ok {
-			continue
-		}
-		h, err := m.For(ctx, mod.Spec(), agent.Install{}, nil)
-		if err != nil {
-			continue
-		}
-		in, err := mod.Detect(ctx, h)
-		if err != nil || !in.Present && in.Binary == "" {
-			continue // not used on this machine
-		}
-		out = append(out, integration{name: mod.Spec().Name, id: mod.Spec().ID, in: in, ig: ig.Integration(h, in)})
-		// Every account folder reads its own copy where the agent keeps skills per folder
-		// (Claude Code: <folder>/skills); copies in one place are one copy.
-		if mod.Spec().Accounts == nil {
-			continue
-		}
-		installs, err := a.profileInstalls(ctx, m, mod, in, false, true)
-		if err != nil {
-			continue
-		}
-		for _, p := range installs {
-			if !p.Present || p.Profile == nil || p.Profile.Default {
-				continue
-			}
-			ph, err := m.For(ctx, mod.Spec(), p, nil)
-			if err != nil {
-				continue
-			}
-			out = append(out, integration{name: mod.Spec().Name + " (" + p.Profile.Name + ")", id: mod.Spec().ID, profile: p.ProfileID(), in: p, ig: ig.Integration(ph, p)})
-		}
-	}
+	// Every account folder reads its own copy where the agent keeps skills per folder
+	// (Claude Code: <folder>/skills); copies in one place are one copy.
+	a.agentFolders(ctx, func(mod agent.Module) bool {
+		_, ok := mod.(agent.Integrator)
+		return ok
+	}, func(mod agent.Module, name, profile string, h agent.Host, in agent.Install) {
+		out = append(out, integration{name: name, id: mod.Spec().ID, profile: profile, in: in, ig: mod.(agent.Integrator).Integration(h, in)})
+	})
 	return out
 }
 
