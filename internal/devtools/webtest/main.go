@@ -42,6 +42,7 @@ import (
 	"flag"
 	"fmt"
 	"github.com/roeehrl/hopsesh/internal/core/appview"
+	"io"
 	"io/fs"
 	"log"
 	"net/http"
@@ -300,6 +301,17 @@ func main() {
 			intent.Route = &appview.Route{Screen: in.Screen, Params: in.Params}
 		}
 		_ = json.NewEncoder(w).Encode(ch.Ask(r.Context(), intent))
+	})
+	// /job records work as a tool call of hopsesh mcp does: ?start=<what> answers its id,
+	// ?end=<id>[&failed=<why>][&result=<route>] ends it.
+	http.HandleFunc("/job", func(w http.ResponseWriter, r *http.Request) {
+		ch := appview.Channel{Dir: filepath.Join(config.StateDir(), "app-view")}
+		q := r.URL.Query()
+		if what := q.Get("start"); what != "" {
+			_, _ = io.WriteString(w, ch.StartJob(what, "Test Agent"))
+			return
+		}
+		ch.EndJob(q.Get("end"), q.Get("failed") != "", q.Get("failed"), q.Get("result"))
 	})
 	http.HandleFunc("/cloud", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -973,7 +985,7 @@ var (
 
 func relay(name string, data any) {
 	switch name {
-	case gui.AccountEvent, gui.MachineSetupEvent, gui.DiscoveryEvent, "hopsesh:terminal-main", gui.TerminalPreferencesEvent, gui.TerminalWorkspaceEvent, gui.AppearanceEvent, gui.TerminalEvent, gui.QuitEvent, gui.SignedInEvent, gui.TerminalAppEvent, gui.ExternalExitEvent, gui.AgentIntentEvent, gui.AgentLinkEvent:
+	case gui.AccountEvent, gui.MachineSetupEvent, gui.DiscoveryEvent, "hopsesh:terminal-main", gui.TerminalPreferencesEvent, gui.TerminalWorkspaceEvent, gui.AppearanceEvent, gui.TerminalEvent, gui.QuitEvent, gui.SignedInEvent, gui.TerminalAppEvent, gui.ExternalExitEvent, gui.AgentIntentEvent, gui.AgentLinkEvent, gui.AgentJobsEvent:
 	default:
 		return
 	}

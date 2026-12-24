@@ -61,6 +61,9 @@ export async function scan(method = "Scan", background = false) {
 
 // refreshHere reads this machine again (RefreshHere), keeping what the last scan found
 // elsewhere: quiet, with the list kept as it is until the answer comes.
+// refreshAfterWork reads this machine's sessions again when work the window did not start
+// ended (an agent's tool): its result appears by itself.
+export const refreshAfterWork = () => refreshHere(true);
 async function refreshHere(background = false) {
   if (state.scanning || !state.scan) return;
   state.scanning = true;

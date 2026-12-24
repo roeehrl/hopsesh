@@ -195,3 +195,49 @@ func TestCheckMarks(t *testing.T) {
 		}
 	}
 }
+
+func TestJobs(t *testing.T) {
+	c := Channel{Dir: t.TempDir()}
+	if len(c.Jobs()) != 0 {
+		t.Fatal("jobs before any")
+	}
+	a := c.StartJob("hopsesh pull mini claude/abc\x1b[0m", "Claude Code")
+	b := c.StartJob("hopsesh undo", "Codex")
+	if a == "" || b == "" {
+		t.Fatal("no job id")
+	}
+	c.EndJob(b, true, "the session was used since", "activity?job="+b)
+	jobs := c.Jobs()
+	if len(jobs) != 2 {
+		t.Fatalf("%+v", jobs)
+	}
+	by := map[string]Job{}
+	for _, j := range jobs {
+		by[j.ID] = j
+	}
+	if by[a].State != JobRunning || strings.Contains(by[a].What, "\x1b") || by[b].State != JobFailed || by[b].Result != "activity?job="+b || by[b].Detail == "" {
+		t.Errorf("%+v", jobs)
+	}
+	// A result that is not a route is not passed on.
+	c.EndJob(a, false, "", "https://example.com/x")
+	for _, j := range c.Jobs() {
+		if j.ID == a && (j.State != JobDone || j.Result != "") {
+			t.Errorf("%+v", j)
+		}
+	}
+	// A running job whose program went away goes; so does an old ended one.
+	lost := c.StartJob("hopsesh send", "X")
+	old := time.Now().Add(-time.Minute)
+	_ = os.Chtimes(c.path("jobs", lost+".json"), old, old)
+	for _, j := range c.Jobs() {
+		if j.ID == lost {
+			t.Error("a job nobody keeps fresh is listed")
+		}
+	}
+	if _, err := os.Stat(c.path("jobs", lost+".json")); err == nil {
+		t.Error("its file stayed")
+	}
+	if Level("") != LevelCheckpoints || Level("steps") != LevelSteps || Level("loud") != LevelCheckpoints {
+		t.Error("levels")
+	}
+}

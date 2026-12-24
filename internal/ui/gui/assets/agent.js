@@ -62,17 +62,22 @@ export const SCREENS = {
   },
   activity: {
     async check(p) {
+      if (p.job) {
+        state.jobs = await api("AgentJobs");
+        if (!state.jobs.jobs.some((j) => j.id === p.job)) return `no work ${p.job} running or just finished`;
+      }
       if (!p.entry) return "";
       state.activity = await api("Activity");
       return state.activity.items.some((x) => x.id === p.entry) ? "" : `no change ${p.entry} in Activity`;
     },
     async open(p) {
       await go("activity");
-      shownEntry = p.entry || "";
-      const row = p.entry && [...view.querySelectorAll("[data-entry]")].find((r) => r.dataset.entry === p.entry);
+      shownEntry = p.entry || ""; shownJob = p.job || "";
+      const row = (p.entry && [...view.querySelectorAll("[data-entry]")].find((r) => r.dataset.entry === p.entry))
+        || (p.job && [...view.querySelectorAll("[data-job]")].find((r) => r.dataset.job === p.job));
       if (row) { row.scrollIntoView({ block: "center" }); row.classList.remove("flash"); void row.offsetWidth; row.classList.add("flash"); }
     },
-    read() { return shownEntry ? { entry: shownEntry } : {}; },
+    read() { const p = {}; if (shownEntry) p.entry = shownEntry; if (shownJob) p.job = shownJob; return p; },
   },
   settings: {
     check() { return ""; },
@@ -85,12 +90,12 @@ export const SCREENS = {
   },
   accounts: { check() { return ""; }, async open() { await go("accounts"); }, read() { return {}; } },
 };
-let shownEntry = "";
+let shownEntry = "", shownJob = "";
 
 // viewNow is what the window shows, as the screen list names it.
 export function viewNow() {
   const s = SCREENS[current];
-  if (current !== "activity") shownEntry = "";
+  if (current !== "activity") shownEntry = shownJob = "";
   const why = held();
   return { screen: current, params: s ? s.read() : {}, held: !!why, why };
 }
@@ -141,6 +146,18 @@ async function handle(i) {
 }
 on("hopsesh:agent-intent", (i) => { handle(i).catch(() => {}); });
 
+// openRoute opens a route's text ("sessions?session=…") from inside the window: a button
+// beside finished work.
+export async function openRoute(text) {
+  const [screen, query = ""] = text.split("?");
+  const s = SCREENS[screen];
+  if (!s) return;
+  const p = Object.fromEntries(new URLSearchParams(query));
+  const missing = await s.check(p);
+  if (missing) { toast("Not here yet: " + missing + "."); return; }
+  await s.open(p);
+}
+
 // A hopsesh://show link the person clicked: the same routes, and nothing but navigation.
 async function openLinked(route) {
   if (!route) route = (await api("AgentState")).route;
@@ -155,6 +172,8 @@ async function openLinked(route) {
 }
 
 // ---- The bar: who is connected to this window, and what it did ------------------------
+export const LEVELS = [["off", "nothing"], ["result", "results"], ["checkpoints", "checkpoints"], ["steps", "every step"]];
+let level = "checkpoints";
 const bar = $("#agent-bar");
 let link = null, started = false;
 function drawBar() {
@@ -166,10 +185,13 @@ function drawBar() {
     h("span", { class: "agent-who" }, h("b", {}, link.client || "An agent"), " is showing its work in this window"),
     h("span", { class: "agent-doing", id: "agent-doing" }, link.doing || ""),
     h("span", { class: "spacer" }),
+    h("label", { class: "agent-level" }, "Shows ",
+      h("select", { id: "agent-level", "aria-label": "How much agents show of their work", onchange: (ev) => api("SetShowLevel", ev.target.value).then(() => { level = ev.target.value; }).catch(fail) },
+        LEVELS.map(([v, t]) => h("option", { value: v, selected: level === v }, t)))),
     marksOn ? h("button", { class: "btn small", id: "agent-clear", onclick: () => document.dispatchEvent(new CustomEvent("agent-clear-marks")) }, "Clear marks") : null,
     h("button", { class: "btn small", id: "agent-log", onclick: () => showLog().catch(fail) }, "What it did"));
 }
-on("hopsesh:agent-link", (l) => { link = l || null; drawBar(); });
+on("hopsesh:agent-link", async (l) => { link = l || null; if (link) level = await api("ShowLevel").catch(() => level); drawBar(); });
 let marksOn = 0;
 document.addEventListener("agent-marks", (ev) => { if (!!ev.detail !== !!marksOn) { marksOn = ev.detail; drawBar(); } marksOn = ev.detail; });
 
@@ -189,6 +211,7 @@ async function showLog() {
 export async function startAgent() {
   report();
   const s = await api("AgentState");
+  level = await api("ShowLevel");
   link = s.link; drawBar();
   started = true;
   if (s.route) await openLinked(s.route);

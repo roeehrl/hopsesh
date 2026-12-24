@@ -42,9 +42,11 @@ const MenuEvent = "hopsesh:menu"
 
 // App is the service bound to the frontend.
 type App struct {
-	Desktop          DesktopShell `json:"-"`
-	closing          bool
-	view             agentView
+	Desktop DesktopShell `json:"-"`
+	closing bool
+	view    agentView
+	// attendedBy replaces the desktop shell's answer to "is someone looking?" (tests).
+	attendedBy       func() bool
 	watchDone        chan struct{}
 	watchOnce        sync.Once
 	watchLocal       bool

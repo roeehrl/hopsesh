@@ -2,7 +2,9 @@ package gui
 
 import (
 	"encoding/json"
+	"errors"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -22,6 +24,9 @@ const (
 	AgentIntentEvent = "hopsesh:agent-intent"
 	// AgentLinkEvent tells the window which agent is connected to it (AgentLink; nil: none).
 	AgentLinkEvent = "hopsesh:agent-link"
+	// AgentJobsEvent tells the window the work agents' tools are doing and just did
+	// (AgentJobsDTO): work the window did not start shows in it by itself.
+	AgentJobsEvent = "hopsesh:agent-jobs"
 )
 
 // AgentIntent is an intent as the window gets it.
@@ -89,6 +94,9 @@ type agentView struct {
 	recent  []time.Time
 	// linked is a route a link asked for before the window was ready.
 	linked *appview.Route
+	// jobs is the work last told to the window, and jobsSig what it was made from.
+	jobs    []appview.Job
+	jobsSig string
 }
 
 const agentLogMax = 200
@@ -100,7 +108,7 @@ func (a *App) viewChannel() appview.Channel {
 // viewState is the window's state as the channel carries it.
 func (a *App) viewState(r ViewReport) appview.State {
 	s := appview.State{Window: "main", Screen: appview.Plain(r.Screen, 40), Held: r.Held, Why: appview.Plain(r.Why, appview.MaxText),
-		Showing: "checkpoints", Hash: appview.Hash(), Version: version.Version}
+		Showing: a.ShowLevel(), Hash: appview.Hash(), Version: version.Version}
 	if route, err := appview.Check(r.Screen, r.Params); err == nil {
 		s.Route, s.Link = route.String(), route.Link()
 	}
@@ -119,12 +127,18 @@ func (a *App) ServeView() {
 	}
 	a.view.started = true
 	a.view.pending = map[string]*pendingIntent{}
+	jobClicked = func(job string) {
+		if r, err := appview.Check("activity", map[string]string{"job": job}); err == nil {
+			a.openRoute(r)
+		}
+	}
 	a.view.mu.Unlock()
 	go func() {
 		ch := a.viewChannel()
 		tick := time.NewTicker(100 * time.Millisecond)
 		defer tick.Stop()
 		var beat time.Time
+		n := 0
 		for range tick.C {
 			a.mu.Lock()
 			closing := a.closing
@@ -146,6 +160,9 @@ func (a *App) ServeView() {
 				a.handleIntent(ch, in)
 			}
 			a.expireIntents(ch)
+			if n++; n%5 == 0 {
+				a.readJobs(ch)
+			}
 		}
 	}()
 }
@@ -405,4 +422,109 @@ type ScreensDTO struct {
 // Screens is every screen an agent or a link can open.
 func (a *App) Screens() ScreensDTO {
 	return ScreensDTO{Hash: appview.Hash(), Screens: appview.Screens}
+}
+
+// AgentJobsDTO is the work agents' tools are doing and just did.
+type AgentJobsDTO struct {
+	Jobs    []appview.Job `json:"jobs"`
+	Running int           `json:"running"`
+}
+
+func jobsDTO(jobs []appview.Job) AgentJobsDTO {
+	d := AgentJobsDTO{Jobs: jobs}
+	if d.Jobs == nil {
+		d.Jobs = []appview.Job{}
+	}
+	for _, j := range jobs {
+		if j.State == appview.JobRunning {
+			d.Running++
+		}
+	}
+	return d
+}
+
+// AgentJobs is read by the window when it opens Activity.
+func (a *App) AgentJobs() AgentJobsDTO {
+	a.view.mu.Lock()
+	defer a.view.mu.Unlock()
+	return jobsDTO(append([]appview.Job{}, a.view.jobs...))
+}
+
+// jobNotify tells the person, outside the window, that work ended (the system's
+// notification; tests replace it).
+var jobNotify = func(a *App, j appview.Job, body string) {
+	if a.Terms != nil && a.Terms.notifyOn() {
+		go osNotify(a.Terms, "job:"+j.ID, "hopsesh", body)
+	}
+}
+
+// readJobs tells the window when the work of agents' tools changed. Work that ended shows
+// its result by itself: the sessions and Activity are read again. With the app not in
+// front, the Dock icon says work is running and a notification says a result is ready,
+// following the person's notification setting; nothing is raised.
+func (a *App) readJobs(ch appview.Channel) {
+	jobs := ch.Jobs()
+	var sig strings.Builder
+	for _, j := range jobs {
+		sig.WriteString(j.ID + j.State + "|")
+	}
+	a.view.mu.Lock()
+	if sig.String() == a.view.jobsSig {
+		a.view.mu.Unlock()
+		return
+	}
+	was := map[string]string{}
+	for _, j := range a.view.jobs {
+		was[j.ID] = j.State
+	}
+	first := a.view.jobsSig == "" && len(a.view.jobs) == 0 && !a.view.ready
+	a.view.jobs, a.view.jobsSig = jobs, sig.String()
+	a.view.mu.Unlock()
+	d := jobsDTO(jobs)
+	a.emit(AgentJobsEvent, d)
+	setWorking(a, d.Running > 0)
+	for _, j := range jobs {
+		if j.State == appview.JobRunning || was[j.ID] != appview.JobRunning {
+			continue
+		}
+		if first || a.attended() {
+			continue
+		}
+		body := j.Client + " finished: " + j.What
+		if j.State == appview.JobFailed {
+			body = j.Client + " could not finish: " + j.What
+		}
+		jobNotify(a, j, body)
+	}
+}
+
+// ShowLevel is how much an agent shows of its work in the window: off, result,
+// checkpoints or steps.
+func (a *App) ShowLevel() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return appview.Level(a.core.Cfg.AgentShowing)
+}
+
+// SetShowLevel changes it.
+func (a *App) SetShowLevel(level string) error {
+	if appview.Level(level) != level {
+		return errors.New("the level is off, result, checkpoints or steps")
+	}
+	a.mu.Lock()
+	old := a.core.Cfg.AgentShowing
+	a.core.Cfg.AgentShowing = level
+	if level == appview.LevelCheckpoints {
+		a.core.Cfg.AgentShowing = ""
+	}
+	if err := a.save(); err != nil {
+		a.core.Cfg.AgentShowing = old
+		a.mu.Unlock()
+		return err
+	}
+	a.mu.Unlock()
+	a.view.mu.Lock()
+	a.view.dirty = true // programs that ask see the new level at once
+	a.view.mu.Unlock()
+	return nil
 }

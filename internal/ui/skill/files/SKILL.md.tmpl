@@ -37,6 +37,14 @@ command line:
    - A tool that changes something asks the user itself. If it answers "Not run", show the
      user the plan it returned, and call it again with `yes: true` only after they say yes
      in this conversation. If it answers that the user declined, stop.
+   - **Show your work in the hopsesh app.** The answer of a tool that changed something
+     says where its result is seen, under "show". Call `hopsesh_gui_show` with the screen
+     and the params of its result, then `hopsesh_gui_mark` with the mark of its result and
+     one line of your own as the mark's text, and say the same line to the user. Do the
+     work with the tools, never by operating the app's window. If a show tool answers "not
+     shown" (the app is closed or not in front, the user is busy in it), carry on: do not
+     retry, do not start the app or ask the user to open it, and give them the link from
+     "show" instead. It is never a failure of the task.
    - A tool that needs the user at a terminal (a password, a sign-in) opens a window for
      them. Tell them to look at it; never ask for the password.
 2. **If you have no such tools**, do what the user asked with the command line, as below.

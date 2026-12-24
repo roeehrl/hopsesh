@@ -45,8 +45,9 @@ var Screens = []Screen{
 		{Name: "scope", Type: "enum", Values: []string{"all", "needs", "here", "machine", "cloud"}, What: "Which place's sessions are listed: all, the ones that need the person, this machine, one machine or one cloud (place)."},
 		{Name: "place", Type: "string", What: "The machine or cloud of scope machine or cloud."},
 	}},
-	{Name: "activity", Window: "main", What: "What hopsesh changed, newest first, each with its undo: moves, continuations, hand-offs, hops and sessions brought back, also while they run.", Params: []Param{
-		{Name: "entry", Type: "string", What: "The change to point at: its id, as hopsesh history gives it."},
+	{Name: "activity", Window: "main", What: "What hopsesh changed, newest first, each with its undo: moves, continuations, hand-offs, hops and sessions brought back. At the top, the work an agent's tools are doing now and what they just finished.", Params: []Param{
+		{Name: "entry", Type: "string", What: "The change to point at: its id (the journal a tool's result names)."},
+		{Name: "job", Type: "string", What: "The running or just finished work to point at: its id, from a tool's show hint."},
 	}},
 	{Name: "settings", Window: "main", What: "The app's settings.", Params: []Param{
 		{Name: "tab", Type: "enum", Values: []string{"general", "machines", "clouds", "desktop", "agents", "history", "terminal", "updates"}, What: "The settings page. machines also holds this machine's command, skill, MCP server and protection."},

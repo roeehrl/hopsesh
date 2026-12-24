@@ -1,4 +1,4 @@
-hash e911097b9ba67429
+hash b90662a5dab64376
 
 sessions (main)
   The sessions on this and the other machines and clouds, with the selected session's details beside the list. Where a moved, continued, pulled or brought-back session is seen.
@@ -12,9 +12,11 @@ sessions (main)
     The machine or cloud of scope machine or cloud.
 
 activity (main)
-  What hopsesh changed, newest first, each with its undo: moves, continuations, hand-offs, hops and sessions brought back, also while they run.
+  What hopsesh changed, newest first, each with its undo: moves, continuations, hand-offs, hops and sessions brought back. At the top, the work an agent's tools are doing now and what they just finished.
   entry: string
-    The change to point at: its id, as hopsesh history gives it.
+    The change to point at: its id (the journal a tool's result names).
+  job: string
+    The running or just finished work to point at: its id, from a tool's show hint.
 
 settings (main)
   The app's settings.

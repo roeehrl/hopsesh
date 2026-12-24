@@ -37,6 +37,12 @@ func osNotify(t *Terminals, id, title, body string) {
 		}
 		svc.OnNotificationResponse(func(r notifications.NotificationResult) {
 			tab, _, _ := strings.Cut(strings.TrimPrefix(r.Response.ID, "tab-"), "-")
+			if job, ok := strings.CutPrefix(tab, "job:"); ok { // the person clicked: show the work
+				if r.Error == nil && jobClicked != nil {
+					jobClicked(job)
+				}
+				return
+			}
 			if r.Error == nil && tab != "" {
 				t.Focus(tab)
 			}
@@ -56,13 +62,44 @@ func osNotify(t *Terminals, id, title, body string) {
 	})
 }
 
-// setBadge shows n (0: nothing) on the app's Dock icon.
-func setBadge(n int) {
+// The Dock icon's badge: how many tabs wait for the person, or "…" while an agent's work
+// runs and none waits.
+var (
+	badgeMu      sync.Mutex
+	badgeCount   int
+	badgeWorking bool
+)
+
+func drawBadge() {
 	defer func() { _ = recover() }()
 	d := dock.New()
-	if n == 0 {
+	switch {
+	case badgeCount > 0:
+		_ = d.SetBadge(strconv.Itoa(badgeCount))
+	case badgeWorking:
+		_ = d.SetBadge("…")
+	default:
 		_ = d.RemoveBadge()
+	}
+}
+
+// setBadge shows n (0: nothing) on the app's Dock icon.
+func setBadge(n int) {
+	badgeMu.Lock()
+	defer badgeMu.Unlock()
+	badgeCount = n
+	drawBadge()
+}
+
+// setWorking shows on the Dock icon that an agent's work runs.
+func setWorking(a *App, on bool) {
+	if a.Wails == nil {
 		return
 	}
-	_ = d.SetBadge(strconv.Itoa(n))
+	badgeMu.Lock()
+	defer badgeMu.Unlock()
+	if badgeWorking != on {
+		badgeWorking = on
+		drawBadge()
+	}
 }
