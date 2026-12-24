@@ -673,8 +673,9 @@ when it does not, and falls back to the command line otherwise.
 Reading runs at once. Anything that changes something **asks you first**: through the
 agent's own question where it can show one, otherwise the agent shows you the plan and
 calls again after your yes. A command that needs you at a terminal (a password, a sign-in)
-opens in a window of your terminal app, so a password never passes through the agent. It
-needs neither the app nor `hopsesh serve`. Details:
+opens in a tab of the hopsesh app's Terminal when the app is running, otherwise in a window
+of your terminal app, so a password never passes through the agent. It needs neither the
+app nor `hopsesh serve`. Details:
 [docs/design.md §9](docs/design.md#9-interfaces).
 
 ## On your phone

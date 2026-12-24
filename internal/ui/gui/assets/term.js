@@ -164,6 +164,7 @@ function consequence(t, update) {
   if (t.kind === "step") return "the hand-off stops waiting for it";
   if (t.kind === "signin") return "the sign-in stops";
   if (t.kind === "shell") return "the shell and what runs in it end";
+  if (t.kind === "command") return "the command an agent asked for stops";
   const back = !reopens(t) ? "" : update ? ", and hopsesh resumes it after the update" : ", and hopsesh offers to resume it next time";
   // An agent whose turns run in its background service (OpenCode): the tab only shows it.
   const svc = (state.info?.agents || []).find((a) => a.name === t.agent)?.serviceTurns;
