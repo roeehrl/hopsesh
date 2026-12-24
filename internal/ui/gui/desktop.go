@@ -368,6 +368,9 @@ func (a *App) watchRefresh(ctx context.Context) func() {
 
 // attended is whether someone looks at hopsesh (no desktop shell: always).
 func (a *App) attended() bool {
+	if a.attendedBy != nil {
+		return a.attendedBy()
+	}
 	if shell, ok := a.Desktop.(interface{ Attended() bool }); ok {
 		return shell.Attended()
 	}

@@ -68,7 +68,9 @@ function byText(t) {
 function byID(id) {
   if (id.startsWith("session:")) {
     const rest = id.slice(8), cut = rest.indexOf("/");
-    const row = cut > 0 ? rowByKey(view, rest.slice(0, cut) + "\0" + rest.slice(cut + 1)) : null;
+    // session:<machine>/<agent>/<id>, or session:<agent>/<id> for the copy on any machine.
+    const row = (cut > 0 && rowByKey(view, rest.slice(0, cut) + "\0" + rest.slice(cut + 1)))
+      || [...view.querySelectorAll(".row")].find((r) => r.dataset.key?.split("\0")[1] === rest) || null;
     return { el: row && visible(row) ? row : null, matches: row ? 1 : 0 };
   }
   const q = CSS.escape(id);

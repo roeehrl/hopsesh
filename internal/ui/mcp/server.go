@@ -167,7 +167,7 @@ func NewServer(e *Engine, version string) *sdk.Server {
 			if r, ok := req.Params.InputResponses[confirmID].(*sdk.ElicitResult); ok && r != nil && hmac.Equal([]byte(req.Params.RequestState), []byte(state)) {
 				consent.Answered, consent.Yes = true, r.Action == "accept"
 			}
-			res := e.Call(ctx, name, req.Params.Arguments, consent)
+			res := e.Call(WithClient(ctx, clientName(req)), name, req.Params.Arguments, consent)
 			if res.Ask != "" {
 				return &sdk.CallToolResult{
 					InputRequests: sdk.InputRequestMap{confirmID: &sdk.ElicitParams{

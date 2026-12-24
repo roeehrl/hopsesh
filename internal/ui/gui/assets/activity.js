@@ -1,5 +1,7 @@
 // The Activity screen: what hopsesh did here, newest first, with Undo.
-import { navigationID, loadError, pending, api, h, fill, icon, ICONS, view, state, screen, go, current, loading, toast, fail, errText, ago, when, ask, sys, cloudTitle } from "./core.js";
+import { openRoute } from "./agent.js";
+import { refreshAfterWork } from "./sessions.js";
+import { navigationID, loadError, pending, api, on, h, fill, icon, ICONS, view, state, screen, go, current, loading, toast, fail, errText, ago, when, ask, sys, cloudTitle } from "./core.js";
 
 // undo reverses an operation. When the session was used since, it says what changed and
 // asks before throwing that work away.
@@ -111,18 +113,47 @@ function row(x) {
     h("div", { style: "flex:0 0 auto" }, act));
 }
 
+// Work the window did not start: what agents' tools (hopsesh mcp) are doing now and just
+// did. Each row is addressed by its job (activity?job=<id>), so an agent can point at it.
+const JOB = { running: ["st-running", "Running"], done: ["st-idle", "Done"], failed: ["st-needs", "Failed"] };
+function jobsCard() {
+  const jobs = state.jobs?.jobs || [];
+  if (!jobs.length) return null;
+  return h("section", { class: "card", id: "agent-jobs", "aria-label": "Agents at work" },
+    h("div", { class: "card-h" }, h("h2", { class: "name" }, "Agents at work")),
+    jobs.map((j) => h("div", { class: "line-item job-row", id: "job-" + j.id, "data-job": j.id, "data-state": j.state },
+      h("span", { class: "job-spin" + (j.state === "running" ? " on" : ""), role: j.state === "running" ? "progressbar" : null, "aria-label": j.state === "running" ? "Running" : null }),
+      h("div", { style: "flex:1 1 300px;min-width:0;display:flex;flex-direction:column;gap:3px" },
+        h("div", { class: "mono", style: "font-size:12px;overflow-wrap:anywhere" }, j.what),
+        h("span", { class: "muted", style: "font-size:12px" }, `started by ${j.client || "an agent"} · ${ago(j.started)}${j.detail ? " · " + j.detail : ""}`)),
+      h("span", { class: "chip " + (JOB[j.state] || JOB.done)[0] }, (JOB[j.state] || JOB.done)[1]),
+      j.result && j.state !== "running" && !j.result.startsWith("activity?job=") ? h("button", { class: "btn small", onclick: () => openRoute(j.result).catch(fail) }, "Show") : null)));
+}
+let jobStates = "";
+on("hopsesh:agent-jobs", (d) => {
+  const before = new Map((state.jobs?.jobs || []).map((j) => [j.id, j.state]));
+  state.jobs = d;
+  // Work that ended: its change and its session appear by themselves.
+  if (d.jobs.some((j) => j.state !== "running" && before.get(j.id) === "running")) { state.activity = null; refreshAfterWork(); }
+  const sig = d.jobs.map((j) => j.id + j.state).join();
+  if (sig === jobStates) return;
+  jobStates = sig;
+  if (current === "activity" && !document.querySelector("dialog[open]")) render(!state.activity);
+});
+
 async function render(reload = false) {
   if (current !== "activity") return;
   const visit = navigationID();
   if (reload || !state.activity) {
     loading("Reading the activity…");
-    try { const result = await api("Activity"); if (visit !== navigationID()) return; state.activity = result; } catch (e) { if (visit === navigationID() && current === "activity") fill(view, loadError(e, () => render(true))); return; }
+    try { const [result, jobs] = await Promise.all([api("Activity"), api("AgentJobs")]); if (visit !== navigationID()) return; state.activity = result; state.jobs = jobs; } catch (e) { if (visit === navigationID() && current === "activity") fill(view, loadError(e, () => render(true))); return; }
   }
   if (current !== "activity") return;
   const a = state.activity;
   fill(view, h("div", { class: "page" }, h("div", { class: "page-in" },
     h("h1", {}, "Activity"),
     h("span", { class: "muted" }, `Everything hopsesh changed on ${sys.here}. Undo puts it back, on every machine it touched; if a session was used since, hopsesh asks first. What a cloud made stays there.`),
+    jobsCard(),
     a.waiting.length ? h("section", { class: "card" },
       h("div", { class: "card-h" }, h("h2", { class: "name" }, "Waiting to be adopted")),
       a.waiting.map((w) => h("div", { class: "line-item" }, h("span", { class: "ico cloud" }, icon(ICONS.cloud, 15)),

@@ -401,6 +401,9 @@ type Config struct {
 	// MachinesPrompt are the machine notices the user answered "Not now" to (by
 	// fingerprint: a notice whose findings change comes back).
 	MachinesPrompt []string `toml:"machines_prompt,omitempty"`
+	// AgentShowing is how much an agent shows of its work in the app's window: off,
+	// result, checkpoints (the default, "") or steps.
+	AgentShowing string `toml:"agent_showing,omitempty"`
 	// AppIcons shows an agent's installed desktop app icon in the app (default on).
 	AppIcons *bool            `toml:"app_icons,omitempty"`
 	Agents   map[string]Agent `toml:"agents,omitempty"`

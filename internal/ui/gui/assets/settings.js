@@ -2,6 +2,7 @@
 // hopsesh, the command, hooks and skill), Clouds, Desktop presence, Agents, History,
 // Terminal, Updates.
 import { api, on, h, fill, view, state, screen, go, loading, toast, fail, dialog, agentBadge, sys, cliHow, icon, ask, count, current, loadError, navigationID, errText, agentInfo, localAgents, words } from "./core.js";
+import { LEVELS } from "./agent.js";
 import { desktopSettings } from "./desktop-settings.js";
 import { installGuarded, waitingFor, cancelDeferred, onDeferred } from "./term.js";
 import { withCLI, loadHookHealth } from "./guard.js";
@@ -44,6 +45,7 @@ function cloudRow(a, c) {
     note ? h("span", { class: "muted", style: "font-size:12px" }, note) : null);
 }
 
+let showLevel = "checkpoints";
 let tab = "general";
 export const currentTab = () => tab;
 let s = null, saving = false;
@@ -94,6 +96,9 @@ function general() {
       toggle("syncCode", "Bring the code along", "Fetch the session's commit (from the other machine if it isn't pushed) and fast-forward a clean checkout."),
       toggle("pushSource", "Push unpushed commits on the other machine first", "Off: commits are fetched straight from the other machine."),
       toggle("setUpIntegrations", "Add hooks and skill when hopsesh is set up on a machine", "Off: hopsesh asks first. Each machine's hooks and skill are in Machines.")),
+    card(h("span", { class: "sec-h" }, "Agents in this window"),
+      h("div", { class: "set-row" }, title("An agent shows its work here", "An agent connected through hopsesh's MCP server brings this window to what it does and points at it. Nothing: only when you ask it to. Results: once, when something is finished. Checkpoints: also when work starts and when it fails. Every step: each step, with a note."),
+        seg("An agent shows its work here", showLevel, LEVELS.map(([v, t]) => [v, t[0].toUpperCase() + t.slice(1)]), async (v) => { try { await api("SetShowLevel", v); showLevel = v; toast("Saved"); } catch (e) { fail(e); } render(); }))),
     card(h("span", { class: "sec-h" }, "Appearance"),
       h("div", { class: "set-row" }, title("Color scheme", "Choose the look for Hopsesh, Quick access and the built-in terminal. System follows your device's appearance."),
         h("select", { "aria-label": "Color scheme", disabled: saving, onchange: e => save({ appearance: e.target.value }) },
@@ -475,6 +480,7 @@ async function load() {
   if (n !== loadSequence || visit !== navigationID() || current !== "settings") return;
   if (settings.status === "rejected") { fill(view, loadError(settings.reason, load)); return; }
   s = settings.value;
+  showLevel = await api("ShowLevel").catch(() => showLevel);
   ds = desktop.status === "fulfilled" ? desktop.value : null;
   desktopError = desktop.status === "rejected" ? desktop.reason : null;
   render();

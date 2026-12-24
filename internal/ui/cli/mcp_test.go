@@ -499,3 +499,165 @@ func TestMCPShowTools(t *testing.T) {
 		t.Errorf("state: %s", text)
 	}
 }
+
+// Show your work: a call that changes something is recorded as a job for the app, and its
+// answer says where the result is seen. At level off there is no hint. None of it needs
+// the app, and a failed call has a hint too.
+func TestMCPWorkToolsCarryAShowHint(t *testing.T) {
+	mcpHome(t)
+	e := testEngine(t)
+	level := ""
+	e.Level = func() string { return level }
+	cs := mcpClient(t, e, nil)
+	ch := appview.Channel{Dir: filepath.Join(config.StateDir(), "app-view")}
+
+	if problems := mcp.CheckShows(e.Tools()); len(problems) > 0 {
+		t.Fatalf("where results are seen: %v", problems)
+	}
+	// Reading has no hint and is no job.
+	if text, _ := callTool(t, cs, "hopsesh_ls", nil); strings.Contains(text, `"show"`) || len(ch.Jobs()) != 0 {
+		t.Errorf("a read: %s, jobs %v", text, ch.Jobs())
+	}
+	// A setup change: seen on its settings page.
+	text, res := callTool(t, cs, "hopsesh_history", map[string]any{"archive_mb": 64, "yes": true})
+	if res.IsError {
+		t.Fatalf("history: %s", text)
+	}
+	if !strings.Contains(text, `"screen":"settings"`) || !strings.Contains(text, "hopsesh://show/settings?tab=history") || !strings.Contains(text, `"showing":"checkpoints"`) {
+		t.Errorf("history: %s", text)
+	}
+	jobs := ch.Jobs()
+	if len(jobs) != 1 || jobs[0].State != appview.JobDone || !strings.HasPrefix(jobs[0].What, "hopsesh history") || jobs[0].Client == "" || jobs[0].Result != "settings?tab=history" {
+		t.Errorf("the job: %+v", jobs)
+	}
+	// A failure is shown where it is visible: its job, in red.
+	text, res = callTool(t, cs, "hopsesh_undo", map[string]any{"args": []any{"no-such-change"}, "yes": true})
+	if !res.IsError || !strings.Contains(text, `"screen":"activity"`) || !strings.Contains(text, `"color":"red"`) || !strings.Contains(text, `"job":"`) {
+		t.Errorf("a failure: error=%v %s", res.IsError, text)
+	}
+	failedJobs := 0
+	for _, j := range ch.Jobs() {
+		if j.State == appview.JobFailed && j.Detail != "" {
+			failedJobs++
+		}
+	}
+	if failedJobs != 1 {
+		t.Errorf("the failed job: %+v", ch.Jobs())
+	}
+	// A call that was not agreed to did no work: no job.
+	before := len(ch.Jobs())
+	if _, res := callTool(t, cs, "hopsesh_history", map[string]any{"archive_mb": 65}); !res.IsError || len(ch.Jobs()) != before {
+		t.Errorf("an unconfirmed call is a job: %+v", ch.Jobs())
+	}
+	// Off: the work is the same, with no hint.
+	level = "off"
+	text, res = callTool(t, cs, "hopsesh_history", map[string]any{"archive_mb": 66, "yes": true})
+	if res.IsError || strings.Contains(text, `"show"`) {
+		t.Errorf("off: %s", text)
+	}
+	if text, _ := callTool(t, cs, "hopsesh_gui", nil); !strings.Contains(text, `"showing":"off"`) {
+		t.Errorf("hopsesh_gui at off: %.200s", text)
+	}
+}
+
+// Showing never blocks the work: a call that changes something gives the same answer, in
+// about the same time, with no app, with a window in front, with one the person is busy
+// in, with one that is hidden, and with one that never answers. With an app it shows by
+// itself that it runs: after the work started, and not waited for.
+func TestMCPWorkIsTheSameWhateverTheWindowAnswers(t *testing.T) {
+	mcpHome(t)
+	cs := mcpClient(t, testEngine(t), nil)
+	ch := appview.Channel{Dir: filepath.Join(config.StateDir(), "app-view")}
+	strip := func(text string) string {
+		var m map[string]any
+		if err := json.Unmarshal([]byte(text), &m); err != nil {
+			t.Fatalf("not JSON: %s", text)
+		}
+		delete(m, "show")
+		delete(m, "showing")
+		b, _ := json.Marshal(m)
+		return string(b)
+	}
+	call := func() (string, time.Duration) {
+		start := time.Now()
+		text, res := callTool(t, cs, "hopsesh_history", map[string]any{"archive_mb": 64, "yes": true})
+		if res.IsError {
+			t.Fatalf("history: %s", text)
+		}
+		return strip(text), time.Since(start)
+	}
+	wantAnswer, base := call()
+
+	var mu sync.Mutex
+	answer := appview.OK
+	var seen []appview.Intent
+	stop := make(chan struct{})
+	defer close(stop)
+	go func() {
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(20 * time.Millisecond):
+			}
+			_ = ch.Beat(appview.State{Window: "main", Screen: "sessions", Showing: "checkpoints"})
+			for _, in := range ch.Pending() {
+				mu.Lock()
+				seen = append(seen, in)
+				a := answer
+				mu.Unlock()
+				if a != "" { // "": a window that never answers
+					ch.Answer(appview.Answer{ID: in.ID, Answer: a})
+				}
+			}
+		}
+	}()
+	time.Sleep(100 * time.Millisecond)
+	for _, a := range []string{appview.OK, appview.Held, appview.Hidden, ""} {
+		mu.Lock()
+		answer = a
+		before := len(seen)
+		mu.Unlock()
+		got, took := call()
+		if got != wantAnswer {
+			t.Errorf("window answers %q: the work's answer differs\n%s\n%s", a, got, wantAnswer)
+		}
+		if took > base+2*time.Second {
+			t.Errorf("window answers %q: the call took %v (without an app %v)", a, took, base)
+		}
+		// The showing goes on behind the call: let this window see all of it before the
+		// next one answers otherwise.
+		want := 1
+		if a == appview.OK || a == appview.Hidden {
+			want = 2 // the show, then the mark
+		}
+		for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+			mu.Lock()
+			n := len(seen) - before
+			mu.Unlock()
+			if n >= want {
+				break
+			}
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	shows, marks := 0, 0
+	for _, in := range seen {
+		switch in.Intent {
+		case appview.Show:
+			shows++
+			if in.Route.Screen != "activity" || in.Route.Params["job"] == "" {
+				t.Errorf("shown: %+v", in.Route)
+			}
+		case appview.Mark:
+			marks++
+			if !strings.Contains(string(in.Body), `"pointer"`) || !strings.Contains(string(in.Body), "Running: hopsesh history") {
+				t.Errorf("marked: %s", in.Body)
+			}
+		}
+	}
+	if shows != 4 || marks != 2 { // a mark only where the show was done (ok, hidden)
+		t.Errorf("%d shows and %d marks: %+v", shows, marks, seen)
+	}
+}

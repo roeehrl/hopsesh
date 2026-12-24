@@ -59,12 +59,17 @@ work in the app"). The screens it may open are `Screens` in
    saved. A control an agent should be able to point at gets a stable `id` (or `data-id`).
    **A password field's content is never returned by a read.**
 5. **A show tool's refusal is a result, not an error**: "not shown", why, carry on, the link.
-6. Run `scripts/update-cli-golden.sh` and review `internal/core/appview/testdata/screens.golden`.
+6. **Showing never blocks work.** A tool's job, its running state and its `show` hint
+   (`internal/ui/mcp/show.go`) are never awaited and can never fail or change a call's
+   answer. A command whose result is seen on a settings page gets an entry in `seenAt`.
+7. Run `scripts/update-cli-golden.sh` and review `internal/core/appview/testdata/screens.golden`.
 
 Tests that hold this: `TestScreensMatchGolden`, `TestAgentIntents`
 (`internal/ui/gui`), `TestMCPShowTools` (`internal/ui/cli`), and in
 `internal/devtools/webtest` `agent-show.spec.ts`, which opens every declared screen, and
-`agent-marks.spec.ts` (marks pass input through, are wiped, and a read holds no password).
+`agent-marks.spec.ts` (marks pass input through, are wiped, and a read holds no password)
+and `agent-work.spec.ts` (work the window did not start appears in it);
+`TestMCPWorkToolsCarryAShowHint` and `TestMCPWorkIsTheSameWhateverTheWindowAnswers`.
 
 ## Working here
 

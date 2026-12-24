@@ -146,3 +146,80 @@ func TestOpenLinkToAScreen(t *testing.T) {
 		t.Errorf("an undeclared parameter was taken: %v", err)
 	}
 }
+
+// attendance stands in for the desktop shell: whether the person looks at the app.
+type attendance struct{ looking bool }
+
+func (s *attendance) Attended() bool { return s.looking }
+
+// Work the window did not start reaches it: the jobs of agents' tools are told to the
+// window when they start and end, and a result that is ready while the app is not in
+// front is a notification, never a raised window.
+func TestAgentJobsReachTheWindow(t *testing.T) {
+	home(t)
+	a := NewApp(all.Registry())
+	t.Cleanup(a.Shutdown)
+	var told []AgentJobsDTO
+	a.Emitter = func(name string, data any) {
+		if d, ok := data.(AgentJobsDTO); ok && name == AgentJobsEvent {
+			told = append(told, d)
+		}
+	}
+	var notes []string
+	old := jobNotify
+	jobNotify = func(_ *App, _ appview.Job, body string) { notes = append(notes, body) }
+	t.Cleanup(func() { jobNotify = old })
+	ch := a.viewChannel()
+
+	a.readJobs(ch)
+	if len(told) != 0 {
+		t.Fatalf("told about no work: %+v", told)
+	}
+	id := ch.StartJob("hopsesh pull mini claude/abc", "Claude Code")
+	a.readJobs(ch)
+	a.readJobs(ch) // nothing changed: not told again
+	if len(told) != 1 || told[0].Running != 1 || told[0].Jobs[0].What != "hopsesh pull mini claude/abc" {
+		t.Fatalf("a job started: %+v", told)
+	}
+	if got := a.AgentJobs(); got.Running != 1 {
+		t.Errorf("AgentJobs: %+v", got)
+	}
+	// The person looks at the app: the window shows it, no notification.
+	ch.EndJob(id, false, "", "sessions?session=claude%2Fabc")
+	a.readJobs(ch)
+	if len(told) != 2 || told[1].Running != 0 || told[1].Jobs[0].State != appview.JobDone || told[1].Jobs[0].Result != "sessions?session=claude%2Fabc" || len(notes) != 0 {
+		t.Fatalf("a job ended in front: %+v, notes %v", told, notes)
+	}
+	// The app is in the background: a notification for the result, and for a failure.
+	shell := &attendance{}
+	a.Desktop = nil
+	a.attendedBy = shell.Attended
+	id = ch.StartJob("hopsesh handoff claude/abc", "Codex")
+	a.readJobs(ch)
+	ch.EndJob(id, true, "the cloud refused", "activity?job="+id)
+	a.readJobs(ch)
+	if len(notes) != 1 || notes[0] != "Codex could not finish: hopsesh handoff claude/abc" {
+		t.Errorf("notes: %v", notes)
+	}
+}
+
+func TestShowLevel(t *testing.T) {
+	home(t)
+	a := NewApp(all.Registry())
+	t.Cleanup(a.Shutdown)
+	if a.ShowLevel() != appview.LevelCheckpoints {
+		t.Fatalf("default %q", a.ShowLevel())
+	}
+	if err := a.SetShowLevel("loud"); err == nil {
+		t.Error("an unknown level was taken")
+	}
+	if err := a.SetShowLevel(appview.LevelOff); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.viewState(ViewReport{Screen: "sessions"}).Showing; got != appview.LevelOff {
+		t.Errorf("the window's state says %q", got)
+	}
+	if b := NewApp(all.Registry()); b.ShowLevel() != appview.LevelOff {
+		t.Error("the level was not saved")
+	}
+}

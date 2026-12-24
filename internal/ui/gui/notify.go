@@ -129,3 +129,6 @@ func endedText(m TabMeta, i pty.Info) string {
 	}
 	return fmt.Sprintf("%s ended with code %d", cleanTitle(i.Title, 40), i.Code)
 }
+
+// jobClicked is told the job whose notification the person clicked.
+var jobClicked func(job string)

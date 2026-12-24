@@ -89,6 +89,12 @@ func newEngine() (*mcp.Engine, error) {
 	}
 	e.Window = openCommandWindow
 	e.View = appview.Channel{Dir: filepath.Join(config.StateDir(), "app-view")}
+	e.Level = func() string {
+		if cfg, err := config.Load(); err == nil {
+			return cfg.AgentShowing
+		}
+		return ""
+	}
 	return e, nil
 }
 

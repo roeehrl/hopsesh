@@ -1129,3 +1129,8 @@ body.terminal-right .divider[data-pane="inspector"]{display:none}
 .amark-x { pointer-events: auto; flex: 0 0 auto; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 50%; background: color-mix(in srgb, var(--ci) 22%, transparent); color: var(--ci); font: 13px/1 var(--sans); cursor: pointer; }
 @media (forced-colors: active) { .amark-shape { border-color: Highlight; } .amark-note, .amark-name, .amark-badge { border: 1px solid CanvasText; } }
 .amark-note[hidden] { display: none; }
+.agent-level { color: var(--muted); display: flex; align-items: center; gap: 4px; white-space: nowrap; }
+.agent-level select { font: inherit; height: 22px; }
+.job-spin { flex: 0 0 auto; width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--line); }
+.job-spin.on { border-top-color: var(--agent); animation: job-spin .9s linear infinite; }
+@keyframes job-spin { to { transform: rotate(360deg); } }

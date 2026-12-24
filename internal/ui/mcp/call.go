@@ -56,6 +56,8 @@ type Engine struct {
 	// View is where the hopsesh app's window is asked to show something (the show tools).
 	// With no folder, the app is never there.
 	View appview.Channel
+	// Level is the saved setting of how much to show, read when the app is not running.
+	Level func() string
 
 	tools  []Tool
 	writes sync.Mutex // one write at a time, as one person at a command line
@@ -132,11 +134,11 @@ func (e *Engine) Call(ctx context.Context, tool string, raw json.RawMessage, con
 		return res
 	}
 	if kind == Window {
-		return e.window(ctx, argv, line)
+		return e.shownRun(ctx, a, line, func() Result { return e.window(ctx, argv, line) })
 	}
 	e.writes.Lock()
 	defer e.writes.Unlock()
-	return e.run(ctx, a, call, argv, true)
+	return e.shownRun(ctx, a, line, func() Result { return e.run(ctx, a, call, argv, true) })
 }
 
 // agreed gets the person's yes for a call that is not a Read. ok false: res says why it

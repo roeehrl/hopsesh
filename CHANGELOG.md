@@ -32,6 +32,15 @@ All notable changes to this project are documented here. The format follows
   no input, are never saved, and go with Esc, another screen, their time, or "Clear marks"
   in the bar. `hopsesh_gui_state` can also return the controls on the screen and its
   text; a password field's content is never returned.
+- **An agent's work shows itself.** Activity lists what agents' tools are doing now and
+  what they just finished ("Agents at work"), with who started it and why a failure
+  failed; the sessions and changes it made appear without a refresh. Each changing tool's
+  answer says where its result is seen, so the agent shows it and points at it. With the
+  app in the background, the Dock icon shows that work runs and a notification says when
+  a result is ready; the app is never brought forward.
+- **You choose how much an agent shows**: nothing, results, checkpoints (the default) or
+  every step, in Settings › General and in the agent's bar (`agent_showing` in
+  `config.toml`).
 - **Links to a screen.** `hopsesh://show/<screen>?…` opens the app on a screen, for example
   `hopsesh://show/settings?tab=machines&machine=here`. A link only navigates.
 - **`hopsesh mcp install` adds the MCP server to your agents.** It writes one entry into

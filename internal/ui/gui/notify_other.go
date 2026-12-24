@@ -8,3 +8,7 @@ func osNotify(*Terminals, string, string, string) {}
 
 // setBadge: no Dock here.
 func setBadge(int) {}
+
+// setWorking: no Dock here; on Windows the taskbar button flashes when work ends
+// (Terminals.flash).
+func setWorking(*App, bool) {}
