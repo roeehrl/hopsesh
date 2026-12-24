@@ -54,12 +54,17 @@ work in the app"). The screens it may open are `Screens` in
    tool), not a way to press it.
 3. **Nothing an intent does may show, raise or focus a window, move the keyboard focus, or
    start the app.** A window the person is busy in answers `held` and is left alone.
-4. **A show tool's refusal is a result, not an error**: "not shown", why, carry on, the link.
-5. Run `scripts/update-cli-golden.sh` and review `internal/core/appview/testdata/screens.golden`.
+4. **Marks are plain text over a layer that takes no input**, with shapes, colours and
+   sizes from the closed lists in `internal/core/appview/marks.go`; nothing of a mark is
+   saved. A control an agent should be able to point at gets a stable `id` (or `data-id`).
+   **A password field's content is never returned by a read.**
+5. **A show tool's refusal is a result, not an error**: "not shown", why, carry on, the link.
+6. Run `scripts/update-cli-golden.sh` and review `internal/core/appview/testdata/screens.golden`.
 
 Tests that hold this: `TestScreensMatchGolden`, `TestAgentIntents`
-(`internal/ui/gui`), `TestMCPShowTools` (`internal/ui/cli`) and `agent-show.spec.ts`
-(`internal/devtools/webtest`), which opens every declared screen.
+(`internal/ui/gui`), `TestMCPShowTools` (`internal/ui/cli`), and in
+`internal/devtools/webtest` `agent-show.spec.ts`, which opens every declared screen, and
+`agent-marks.spec.ts` (marks pass input through, are wiped, and a read holds no password).
 
 ## Working here
 

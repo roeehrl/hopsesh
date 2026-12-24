@@ -94,6 +94,8 @@ export function viewNow() {
   const why = held();
   return { screen: current, params: s ? s.read() : {}, held: !!why, why };
 }
+// screenKey names the place marks belong to: the screen, and a Settings page.
+export const screenKey = () => current + (current === "settings" ? "/" + currentTab() : "");
 const routeKey = () => { const s = SCREENS[current]; return JSON.stringify([current, s ? s.read() : null]); };
 
 // Go keeps the last report for programs that ask what the window shows.
@@ -164,9 +166,12 @@ function drawBar() {
     h("span", { class: "agent-who" }, h("b", {}, link.client || "An agent"), " is showing its work in this window"),
     h("span", { class: "agent-doing", id: "agent-doing" }, link.doing || ""),
     h("span", { class: "spacer" }),
+    marksOn ? h("button", { class: "btn small", id: "agent-clear", onclick: () => document.dispatchEvent(new CustomEvent("agent-clear-marks")) }, "Clear marks") : null,
     h("button", { class: "btn small", id: "agent-log", onclick: () => showLog().catch(fail) }, "What it did"));
 }
 on("hopsesh:agent-link", (l) => { link = l || null; drawBar(); });
+let marksOn = 0;
+document.addEventListener("agent-marks", (ev) => { if (!!ev.detail !== !!marksOn) { marksOn = ev.detail; drawBar(); } marksOn = ev.detail; });
 
 const ANSWERS = { ok: "done", hidden: "done while the window was not in front", held: "not shown: you were busy here", not_found: "not found", forbidden: "refused", unsupported: "refused: another version", no_view: "no window", timeout: "no answer in time" };
 async function showLog() {

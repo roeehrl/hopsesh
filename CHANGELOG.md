@@ -26,6 +26,12 @@ All notable changes to this project are documented here. The format follows
   typing in or have a dialog open in. A bar in the window names the agent, and "What it
   did" lists everything it asked of the window. New tools: `hopsesh_gui` (the screens and
   what the window shows), `hopsesh_gui_show`, `hopsesh_gui_state` and `hopsesh_open_gui`.
+- **An agent marks the window and reads it.** `hopsesh_gui_mark` draws over the app's
+  window to point at the agent's work: a pointer with its name, an outline, a circle, a
+  highlight, an underline, an arrow, a note, numbered steps, a freehand stroke. Marks take
+  no input, are never saved, and go with Esc, another screen, their time, or "Clear marks"
+  in the bar. `hopsesh_gui_state` can also return the controls on the screen and its
+  text; a password field's content is never returned.
 - **Links to a screen.** `hopsesh://show/<screen>?…` opens the app on a screen, for example
   `hopsesh://show/settings?tab=machines&machine=here`. A link only navigates.
 - **`hopsesh mcp install` adds the MCP server to your agents.** It writes one entry into
