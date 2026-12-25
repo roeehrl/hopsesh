@@ -55,7 +55,8 @@ func TestMCPToolsMatchGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(want) != got {
+	// A Windows checkout may have converted the file's line endings.
+	if strings.ReplaceAll(string(want), "\r\n", "\n") != got {
 		t.Errorf("the MCP tools differ from %s; if intended, run scripts/update-cli-golden.sh and review the diff.\n--- want\n%s\n--- got\n%s", path, want, got)
 	}
 }

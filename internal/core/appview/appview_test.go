@@ -23,7 +23,8 @@ func TestScreensMatchGolden(t *testing.T) {
 		}
 	}
 	want, _ := os.ReadFile(path)
-	if string(want) != got {
+	// A Windows checkout may have converted the file's line endings.
+	if strings.ReplaceAll(string(want), "\r\n", "\n") != got {
 		t.Fatalf("the screen list changed; review it and run scripts/update-cli-golden.sh\n%s", got)
 	}
 	seen := map[string]bool{}
