@@ -1,6 +1,6 @@
 #!/bin/sh
 # The scenario matrix between macOS and Linux on one Intel Mac, both ways: an Ubuntu VM
-# (Lima, QEMU with hardware virtualization) is the Linux machine (user hsremote), and a
+# (Lima, Apple's Virtualization framework) is the Linux machine (user hsremote), and a
 # throwaway macOS user (hsremote) over this Mac's sshd the macOS one. macOS → Linux runs
 # here; Linux → macOS runs inside the VM. Used by CI on macos-15-intel; needs sudo.
 #
@@ -28,9 +28,24 @@ sudo dscl . -create "/Users/$U" UserShell /bin/zsh # as any Mac user; it reads ~
 sudo -u "$U" -H sh -c 'for f in ~/.zshenv ~/.bashrc; do echo "export PATH=/usr/local/bin:\$PATH" >> "$f"; done'
 th_start_sshd
 
-# The Linux VM.
-command -v limactl >/dev/null || brew install lima qemu
-limactl start --name=hs --tty=false --vm-type=qemu --cpus=2 --memory=4 template:ubuntu-24.04
+# The Linux VM. Lima comes from its own release, checked against a pinned checksum: Homebrew
+# has no bottles for an Intel Mac any more and builds QEMU and what it needs from source,
+# which takes longer than this job has. Apple's Virtualization framework runs the VM, so
+# QEMU is not needed.
+LIMA_VERSION=2.3.2
+if ! command -v limactl >/dev/null; then
+  case $(uname -m) in
+    x86_64) lima_arch=x86_64 lima_sum=ee8fdd7001c04ae27056b212cef451a5453fa9533858a2d74773dc8a179f9f6f ;;
+    arm64) lima_arch=arm64 lima_sum=40fcf4757d218735382c25ac69b82eb6cff87e85f55eb476352372080d92cf51 ;;
+    *) fail "no Lima release for $(uname -m)" ;;
+  esac
+  lima_tgz=$(mktemp -d)/lima.tar.gz
+  curl -fsSL --retry 3 -o "$lima_tgz" \
+    "https://github.com/lima-vm/lima/releases/download/v$LIMA_VERSION/lima-$LIMA_VERSION-Darwin-$lima_arch.tar.gz"
+  echo "$lima_sum  $lima_tgz" | shasum -a 256 -c - >/dev/null || fail "the Lima download does not match its checksum"
+  sudo tar -xzf "$lima_tgz" -C /usr/local
+fi
+limactl start --name=hs --tty=false --vm-type=vz --cpus=2 --memory=4 template:ubuntu-24.04
 G() { limactl shell hs -- "$@"; }
 G sudo sh -c 'DEBIAN_FRONTEND=noninteractive apt-get update -qq && apt-get install -y -qq git >/dev/null'
 for p in hopsesh hsmatrix fakeagent; do limactl copy "$LBIN/$p" "hs:/tmp/$p"; done
