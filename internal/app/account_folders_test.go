@@ -342,6 +342,9 @@ func TestDiscoverManagedAccountFoldersAndRespectForget(t *testing.T) {
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.MkdirAll(root+".lock", 0o700); err != nil { // a lock on the folder, not an account
+		t.Fatal(err)
+	}
 	want, _ := filepath.EvalSymlinks(root)
 	if want == "" {
 		want = root
@@ -363,6 +366,11 @@ func TestDiscoverManagedAccountFoldersAndRespectForget(t *testing.T) {
 		t.Fatal(err)
 	}
 	var found *agent.RuntimeProfile
+	for i := range ps {
+		if strings.HasSuffix(ps[i].Root, ".lock") {
+			t.Fatalf("a lock was registered as an account: %+v", ps[i])
+		}
+	}
 	for i := range ps {
 		if ps[i].Agent == "codex" && ps[i].Root == want {
 			found = &ps[i]

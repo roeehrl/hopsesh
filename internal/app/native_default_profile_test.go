@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -180,5 +181,92 @@ func TestClaudeNativeDefaultAccountProbeRefreshAndLogin(t *testing.T) {
 				t.Fatalf("auth fixture was not invoked with pinned scope: %q %v", log, err)
 			}
 		})
+	}
+}
+
+// The app (no CLAUDE_CONFIG_DIR) and a hopsesh run inside a session of an added folder
+// (CLAUDE_CONFIG_DIR names it) scan in turn: neither changes what the other saved, and a
+// plan made by one still stands.
+func TestSessionFolderIsTheDefaultOfItsOwnRunOnly(t *testing.T) {
+	_, native, custom := nativeClaudeFixture(t)
+	mod := claude.New()
+	reg, err := registry.New(mod)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := cloudApp(t, reg)
+	ctx := context.Background()
+	scan := func(configDir string) map[string]agent.Install {
+		t.Helper()
+		t.Setenv("CLAUDE_CONFIG_DIR", configDir)
+		m, err := a.accountMachine(ctx, "local")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer m.Close()
+		h, err := m.For(ctx, mod.Spec(), agent.Install{}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		base, err := mod.Detect(ctx, h)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ins, err := a.profileInstalls(ctx, m, mod, base, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]agent.Install{}
+		for _, in := range ins {
+			out[in.Profile.Root] = in
+		}
+		return out
+	}
+	scan("")
+	if _, err := a.RegisterAccount(ctx, "local", "claude", "Work", custom, nil); err != nil {
+		t.Fatal(err)
+	}
+	app := scan("")
+	saved := func() map[string][3]any {
+		t.Helper()
+		ps, err := a.Accounts()
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string][3]any{}
+		for _, p := range ps {
+			out[p.Root] = [3]any{p.Default, p.Generation, p.Binding}
+		}
+		return out
+	}
+	before := saved()
+	session := scan(custom)
+	if after := saved(); !maps.Equal(before, after) {
+		t.Fatalf("a session's scan changed the saved accounts:\n%v\n%v", before, after)
+	}
+	if !session[custom].Profile.Default || session[native].Profile.Default {
+		t.Fatalf("the session's folder is not its default: %+v", session)
+	}
+	if acct := session[native].Profile.Account; acct == nil || acct.Email != "native@example.com" {
+		t.Fatalf("the default folder's sign-in was read with the variable set: %+v", acct)
+	}
+	for _, in := range []agent.Install{app[native], app[custom], session[native], session[custom]} {
+		if err := a.checkAccountRegistration(in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A new tag leaves a plan valid; another sign-in does not.
+	p := app[custom].Profile
+	if err := a.EditAccount(p.ID, p.Name, []string{"tag"}, p.Generation); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.checkAccountRegistration(app[custom]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.accountStore().Observe(p.ID, &agent.Account{LoggedIn: true, Observation: "someone else"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.checkAccountRegistration(app[custom]); err == nil {
+		t.Fatal("a plan survived another sign-in")
 	}
 }

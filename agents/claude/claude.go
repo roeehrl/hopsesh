@@ -100,17 +100,37 @@ func (*Module) Spec() agent.Spec {
 // Detect resolves the config folder and the claude binary.
 func (m *Module) Detect(_ context.Context, h agent.Host) (agent.Install, error) {
 	in := agent.DefaultInstall(m.Spec(), h)
-	userEnv := h.Facts().UserEnv
-	if userEnv == nil {
-		userEnv = h.Facts().Env
-	}
-	if h.Facts().Home != "" && userEnv["CLAUDE_CONFIG_DIR"] == "" {
+	if h.Facts().Home != "" {
 		// Commands without a Host need this machine's verified native lookup.
-		// An explicit override, even at ~/.claude, may use alternate credentials.
-		in.NativeDefaultRoot = h.Path().Join(h.Facts().Home, ".claude")
+		// An explicit override at ~/.claude may use alternate credentials. One that names
+		// another folder (a session of an added account) says nothing about ~/.claude,
+		// whose sign-in is still the one Claude Code finds without the variable.
+		native := h.Path().Join(h.Facts().Home, ".claude")
+		if set := userConfigDir(h); set == "" || !sameFolder(h, set, native) {
+			in.NativeDefaultRoot = native
+		}
 	}
 	detectDesktop(h, &in)
 	return in, nil
+}
+
+// userConfigDir is CLAUDE_CONFIG_DIR as the machine itself has it, before hopsesh pinned an
+// account folder.
+func userConfigDir(h agent.Host) string {
+	if env := h.Facts().UserEnv; env != nil {
+		return env["CLAUDE_CONFIG_DIR"]
+	}
+	return h.Facts().Env["CLAUDE_CONFIG_DIR"]
+}
+
+func sameFolder(h agent.Host, a, b string) bool {
+	real := func(p string) string {
+		if r, err := h.FS().RealPath(p); err == nil {
+			p = r
+		}
+		return h.Path().Clean(p)
+	}
+	return real(a) == real(b)
 }
 
 // List summarises every transcript under <config>/projects, newest first. Subagent-only

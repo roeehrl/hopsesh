@@ -158,8 +158,9 @@ func (in Install) ProfileEnv() []string {
 	}
 	// Some vendors distinguish an explicit root from their native config lookup,
 	// even when both point at the same directory. Only detection metadata and an
-	// exact default-profile match authorize that lookup; aliases stay pinned.
-	if in.NativeDefaultRoot != "" && in.Profile.Default && in.Profile.Root == in.NativeDefaultRoot {
+	// exact match of the root authorize that lookup; aliases stay pinned. The profile
+	// need not be the default: inside a session of another account folder it is not.
+	if in.NativeDefaultRoot != "" && in.Profile.Root == in.NativeDefaultRoot {
 		return nil
 	}
 	// The default account of an agent with several roots is its own folders: its Root
