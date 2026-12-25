@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -276,8 +277,15 @@ func (a *App) profileInstalls(ctx context.Context, m *host.Machine, mod agent.Mo
 		}
 	}
 	autoName := mod.Spec().Name + " default"
+	// A hopsesh run inside a session of an added folder has that folder in its environment
+	// (CLAUDE_CONFIG_DIR). It is the default for this process only: saved, it and the app
+	// would keep overwriting each other's.
+	ownDefault := m.Local && a.sessionDefault(m, mod.Spec(), endpoint, defaultID, ps)
 	needsDefaultUpdate := false
 	for _, p := range ps {
+		if ownDefault {
+			break
+		}
 		if p.Endpoint == endpoint && p.Agent == base.Agent && (p.Default != (p.ID == defaultID) || p.ID != defaultID && p.Name == autoName) {
 			needsDefaultUpdate = true
 		}
@@ -295,6 +303,9 @@ func (a *App) profileInstalls(ctx context.Context, m *host.Machine, mod agent.Mo
 	for _, p := range ps {
 		if p.Endpoint != endpoint || p.Agent != base.Agent {
 			continue
+		}
+		if ownDefault {
+			p.Default = p.ID == defaultID
 		}
 		scoped := base
 		scoped.Accounts = mod.Spec().Accounts
@@ -315,6 +326,7 @@ func (a *App) profileInstalls(ctx context.Context, m *host.Machine, mod agent.Mo
 			in.Present = false
 			p.Error = "Account root is missing or its symbolic link changed; re-register it"
 			if fresh, e := a.accountStore().Observe(p.ID, nil, p.Error); e == nil {
+				fresh.Default = p.Default
 				p = fresh
 				in.Profile = &p
 			}
@@ -347,6 +359,7 @@ func (a *App) profileInstalls(ctx context.Context, m *host.Machine, mod agent.Mo
 			if e != nil {
 				return nil, e
 			}
+			fresh.Default = p.Default
 			in.Profile = &fresh
 		}
 		out = append(out, in)
@@ -355,6 +368,27 @@ func (a *App) profileInstalls(ctx context.Context, m *host.Machine, mod agent.Mo
 		return []agent.Install{base}, nil
 	}
 	return out, nil
+}
+
+// sessionDefault reports that this process's environment names selected, an account folder
+// added beside the machine's own default, as an agent's session (or its folder's command)
+// passes on to what it runs.
+func (a *App) sessionDefault(m *host.Machine, spec agent.Spec, endpoint, selected string, ps []agent.RuntimeProfile) bool {
+	if selected == "" || !slices.ContainsFunc(spec.Accounts.Vars(), func(k string) bool { return m.Facts.Env[k] != "" }) {
+		return false
+	}
+	added, other := false, false
+	for _, p := range ps {
+		if p.Endpoint != endpoint || p.Agent != spec.ID {
+			continue
+		}
+		if p.ID == selected {
+			added = p.Managed || !p.Default
+		} else if p.Default {
+			other = true
+		}
+	}
+	return added && other
 }
 
 // AccountLogin returns a vendor-owned login command; callers explicitly run it in a
@@ -437,7 +471,9 @@ func (a *App) checkAccountRegistration(in agent.Install) error {
 		if p.ID != in.Profile.ID {
 			continue
 		}
-		if p.Generation != in.Profile.Generation || p.Root != in.Profile.Root || p.Binding != in.Profile.Binding {
+		// Not Generation: new tags, a command, or another folder becoming the default
+		// change nothing a plan relies on. Its name does: the plan was approved by it.
+		if p.Name != in.Profile.Name || p.Root != in.Profile.Root || p.Binding != in.Profile.Binding {
 			return fmt.Errorf("account %q changed; scan and plan again", p.Name)
 		}
 		return nil

@@ -97,6 +97,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **A move is no longer refused because "account … changed" when nothing about it did.** A
+  hopsesh run inside a session of an added account folder and the app each saved their own
+  default folder over the other's, and a plan made meanwhile was refused. Such a session's
+  folder is now the default for that run only, and a plan is refused only when the
+  account's name, folder or sign-in changed, not for a new tag or default. A run inside
+  such a session also no longer records the default Claude Code account as signed out, and
+  a `<folder>.lock` beside an account folder is not taken for an account.
 - **Remote Control for every session: off stays off.** Turning it off now writes
   `remoteControlAtStartup: false` in each Claude Code folder's settings instead of removing
   the key. Claude Code reads a missing key as *default* (its `/config` toggle is now on, off

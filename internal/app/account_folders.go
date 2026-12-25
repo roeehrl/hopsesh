@@ -561,7 +561,8 @@ func (a *App) discoverManagedAccountFolders(ctx context.Context, m *host.Machine
 	}
 	added := false
 	for _, ent := range entries {
-		if !ent.IsDir() || strings.HasPrefix(ent.Name(), ".") {
+		// "<folder>.lock" is a lock taken on an account folder, not an account.
+		if !ent.IsDir() || strings.HasPrefix(ent.Name(), ".") || strings.HasSuffix(ent.Name(), ".lock") {
 			continue
 		}
 		cand, err := fsys.RealPath(m.Path().Join(dir, ent.Name()))

@@ -75,7 +75,7 @@ func useDesktopStore(h agent.Host, in agent.Install) bool {
 	if in.Profile != nil && !in.Profile.Default {
 		return false
 	}
-	if in.NativeDefaultRoot != "" && in.Root(home) != "" && in.Root(home) != in.NativeDefaultRoot {
+	if userConfigDir(h) == "" && in.NativeDefaultRoot != "" && in.Root(home) != "" && in.Root(home) != in.NativeDefaultRoot {
 		return false
 	}
 	return h.Facts().Home != ""
