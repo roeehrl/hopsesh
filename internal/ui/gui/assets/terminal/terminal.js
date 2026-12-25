@@ -279,6 +279,15 @@ function fitTab(t) {
 function onMessage(m) {
   if (m.rehost) { rehost(m.rehost); return; }
   if (m.notice) { toast(m.notice); return; }
+  if (m.screen) { // hopsesh asks what a tab shows now, for an agent that reads the app's window
+    const t = tabs.get(m.id);
+    if (!t) return;
+    const b = t.term.buffer.active, rows = [];
+    for (let y = b.viewportY; y < b.viewportY + t.term.rows; y++) rows.push(b.getLine(y)?.translateToString(true) || "");
+    while (rows.length && !rows[rows.length - 1]) rows.pop();
+    request({ op: "screen", id: m.screen, text: rows.join("\n").slice(0, 20000) });
+    return;
+  }
   if (m.select) { if (tabs.has(m.select)) { scope=groupKey(tabs.get(m.select));collapsedGroups.delete(scope); activate(m.select); } else pendingSelect = m.select; return; }
   if (m.prefs) setPrefs(m.prefs);
   if (!m.tabs) return;

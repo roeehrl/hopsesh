@@ -26,6 +26,8 @@ All notable changes to this project are documented here. The format follows
   typing in or have a dialog open in. A bar in the window names the agent, and "What it
   did" lists everything it asked of the window. New tools: `hopsesh_gui` (the screens and
   what the window shows), `hopsesh_gui_show`, `hopsesh_gui_state` and `hopsesh_open_gui`.
+- **An agent's read includes the Terminal.** `hopsesh_gui_state` with `content` now also
+  returns the rows on the screen of the hopsesh Terminal tab in front (not its scrollback).
 - **An agent marks the window and reads it.** `hopsesh_gui_mark` draws over the app's
   window to point at the agent's work: a pointer with its name, an outline, a circle, a
   highlight, an underline, an arrow, a note, numbered steps, a freehand stroke. Marks take

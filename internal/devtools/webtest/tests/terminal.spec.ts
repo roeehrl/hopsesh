@@ -445,3 +445,22 @@ test("many tabs: they shrink, then scroll, the active one in view, never coverin
     await check(n);
   }
 });
+
+test("an agent that reads the app's window gets the screen of the tab in front", async ({ page, context }) => {
+  const { id } = await openFake(page, "title=" + encodeURIComponent("Fix the parser · termfake"));
+  const t = await terminal(context);
+  await ready(t);
+  await focusTerminal(t);
+  await t.keyboard.type("visible words");
+  await t.keyboard.press("Enter");
+  await expect.poll(() => screen(t)).toContain("typed=visible words");
+  const look = async () => {
+    const r = await page.request.post("/intent", { data: { client: "Test Agent", intent: "look", body: { content: true } } });
+    expect(r.ok(), await r.text()).toBeTruthy();
+    return r.json();
+  };
+  let a: any;
+  await expect.poll(async () => { a = await look(); return a.body?.terminal?.text || ""; }, { timeout: 10_000, intervals: [1200] }).toContain("typed=visible words");
+  expect(a.body.terminal.tab).toBe(id);
+  expect(a.body.terminal.title).toContain("Fix the parser");
+});

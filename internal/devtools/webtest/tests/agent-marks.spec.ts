@@ -106,9 +106,12 @@ test("the layer takes no input: clicks, typing, scrolling and menus pass through
   await tree.hover();
   await page.mouse.wheel(0, 30);
   await expect.poll(async () => (await page.locator('.amark[data-mark="hl"] .amark-shape').boundingBox())?.y ?? before).not.toBe(before);
-  const rowBox = await row(page, e.title).first().boundingBox();
-  const hlBox = await page.locator('.amark[data-mark="hl"] .amark-shape').boundingBox();
-  if (rowBox && hlBox) expect(Math.abs(rowBox.y - hlBox.y)).toBeLessThan(8);
+  // The list may still be scrolling when it is measured: the mark settles on its row.
+  await expect.poll(async () => {
+    const rowBox = await row(page, e.title).first().boundingBox();
+    const hlBox = await page.locator('.amark[data-mark="hl"] .amark-shape').boundingBox();
+    return rowBox && hlBox ? Math.abs(rowBox.y - hlBox.y) : 0;
+  }).toBeLessThan(8);
   // Scrolled out of the list, the mark goes with its row, and comes back with it.
   await page.mouse.wheel(0, 3000);
   await expect(page.locator('.amark[data-mark="hl"]')).toBeHidden();

@@ -2,6 +2,7 @@ package gui
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -221,5 +222,30 @@ func TestShowLevel(t *testing.T) {
 	}
 	if b := NewApp(all.Registry()); b.ShowLevel() != appview.LevelOff {
 		t.Error("the level was not saved")
+	}
+}
+
+// The terminal page's answer to "what does this tab show" reaches only the ask that
+// waits for it: an answer nobody asked for, or one too large, is dropped.
+func TestTerminalScreenAnswers(t *testing.T) {
+	terms := &Terminals{}
+	ch := make(chan string, 1)
+	screenMu.Lock()
+	screenAsks["ask1"] = ch
+	screenMu.Unlock()
+	terms.request([]byte(`{"op":"screen","id":"other","text":"unasked"}`))
+	terms.request([]byte(`{"op":"screen","id":"ask1","text":"` + strings.Repeat("x", screenMax) + `"}`))
+	select {
+	case got := <-ch:
+		t.Fatalf("delivered %d bytes", len(got))
+	default:
+	}
+	terms.request([]byte(`{"op":"screen","id":"ask1","text":"` + strings.Repeat("row\\n", 400) + `"}`))
+	if got := <-ch; !strings.HasPrefix(got, "row\nrow") {
+		t.Errorf("got %.20q", got)
+	}
+	terms.request([]byte(`{"op":"screen","id":"ask1","text":"again"}`)) // answered once
+	if _, ok := terms.Screen(); ok {
+		t.Error("a screen with no tab in front")
 	}
 }

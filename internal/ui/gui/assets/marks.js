@@ -278,6 +278,8 @@ intents.look = async (i) => ({ verdict: "ok", act: async () => {
   if (want.content) {
     body.text = (view.innerText || "").slice(0, 40000);
     if (dlg) body.dialog_text = (dlg.innerText || "").slice(0, 10000);
+    const shown = await api("TerminalScreen").catch(() => null);
+    if (shown) body.terminal = shown;
     body.terminal_tabs = (await api("TerminalTabs").catch(() => [])).map((t) => ({ id: t.id, title: t.title, kind: t.kind, command: t.command, agent: t.agent, machine: t.machine, state: t.state, waiting: !!t.attention }));
   }
   return { body };

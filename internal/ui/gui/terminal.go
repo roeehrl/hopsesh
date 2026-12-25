@@ -10,11 +10,13 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 
 	"github.com/roeehrl/hopsesh/internal/app"
+	"github.com/roeehrl/hopsesh/internal/core/appview"
 	"github.com/roeehrl/hopsesh/internal/core/pty"
 )
 
@@ -490,10 +492,15 @@ type windowRequest struct {
 // request carries out one windowRequest.
 func (t *Terminals) request(b []byte) {
 	if len(b) > 512 {
+		t.screenAnswer(b)
 		return
 	}
 	var r windowRequest
 	if json.Unmarshal(b, &r) != nil {
+		return
+	}
+	if r.Op == "screen" {
+		t.screenAnswer(b)
 		return
 	}
 	t.mu.Lock()
@@ -852,6 +859,102 @@ func (t *Terminals) closeEnded(id string) {
 			_ = t.mgr.Close(id)
 		}
 	})
+}
+
+// Reading a tab's screen. The terminal page is cut off from the app's window, so what an
+// agent reads of a tab (hopsesh_gui_state with content) is asked of the page over its
+// list stream: {"screen": <ask>, "id": <tab>} is answered with the op "screen", the ask
+// and the text of the rows the tab shows now. Only that: no scrollback, nothing typed
+// into the tab, and no way for the page to send text that was not asked for.
+const (
+	screenWait = 1500 * time.Millisecond
+	screenMax  = 64 << 10
+)
+
+var (
+	screenMu   sync.Mutex
+	screenAsks = map[string]chan string{}
+)
+
+// screenAnswer delivers a page's answer to the ask that waits for it.
+func (t *Terminals) screenAnswer(b []byte) {
+	if len(b) > screenMax {
+		return
+	}
+	var r struct {
+		Op   string `json:"op"`
+		ID   string `json:"id"`
+		Text string `json:"text"`
+	}
+	if json.Unmarshal(b, &r) != nil || r.Op != "screen" {
+		return
+	}
+	screenMu.Lock()
+	ch := screenAsks[r.ID]
+	delete(screenAsks, r.ID)
+	screenMu.Unlock()
+	if ch != nil {
+		ch <- r.Text
+	}
+}
+
+// TermScreen is what a tab shows.
+type TermScreen struct {
+	Tab   string `json:"tab"`
+	Title string `json:"title,omitempty"`
+	// Text is the rows on the tab's screen now.
+	Text string `json:"text"`
+}
+
+// Screen is the text on the screen of the tab in front, when a terminal window shows it.
+func (t *Terminals) Screen() (TermScreen, bool) {
+	t.mu.Lock()
+	id := t.active
+	tb := t.tabs[id]
+	shown := len(t.lists) > 0
+	t.mu.Unlock()
+	if tb == nil || !shown {
+		return TermScreen{}, false
+	}
+	ask := appview.NewID()
+	ch := make(chan string, 1)
+	screenMu.Lock()
+	screenAsks[ask] = ch
+	screenMu.Unlock()
+	b, _ := json.Marshal(map[string]string{"screen": ask, "id": id})
+	t.send(b)
+	select {
+	case text := <-ch:
+		text = strings.Map(func(r rune) rune {
+			if r != '\n' && unicode.IsControl(r) {
+				return -1
+			}
+			return r
+		}, text)
+		out := TermScreen{Tab: id, Text: text}
+		for _, x := range t.Tabs() {
+			if x.ID == id {
+				out.Title = x.Title
+			}
+		}
+		return out, true
+	case <-time.After(screenWait):
+		screenMu.Lock()
+		delete(screenAsks, ask)
+		screenMu.Unlock()
+		return TermScreen{}, false
+	}
+}
+
+// TerminalScreen is the screen of the Terminal tab in front (nil: none is shown).
+func (a *App) TerminalScreen() *TermScreen {
+	if a.Terms == nil {
+		return nil
+	}
+	if s, ok := a.Terms.Screen(); ok {
+		return &s
+	}
+	return nil
 }
 
 // Focus shows the terminal window with tab id in front.
