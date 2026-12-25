@@ -11,7 +11,10 @@ app_check_exit() {
     sleep 0.25
   done
   echo "native app did not exit normally after its quit request" >&2
-  tail -n 60 "$app_log" >&2
+  # Ask the Go runtime where it is stuck: SIGQUIT prints every goroutine to the log.
+  kill -QUIT "$app_pid" 2>/dev/null || true
+  sleep 2
+  grep -v 'AssetFileServerFS' "$app_log" | tail -n 400 >&2
   # Failed check cleanup is restricted to this check's unique temporary binary.
   pkill -KILL -f "$app_binary" 2>/dev/null || true
   kill -KILL "$app_pid" 2>/dev/null || true
