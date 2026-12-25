@@ -31,7 +31,7 @@ th_start_sshd
 # The Linux VM. Lima comes from its own release, checked against a pinned checksum: Homebrew
 # has no bottles for an Intel Mac any more and builds QEMU and what it needs from source,
 # which takes longer than this job has. Apple's Virtualization framework runs the VM, so
-# QEMU is not needed.
+# QEMU is not needed. No containers run in it, so containerd is not installed (five minutes).
 LIMA_VERSION=2.3.2
 if ! command -v limactl >/dev/null; then
   case $(uname -m) in
@@ -45,7 +45,7 @@ if ! command -v limactl >/dev/null; then
   echo "$lima_sum  $lima_tgz" | shasum -a 256 -c - >/dev/null || fail "the Lima download does not match its checksum"
   sudo tar -xzf "$lima_tgz" -C /usr/local
 fi
-limactl start --name=hs --tty=false --vm-type=vz --cpus=2 --memory=4 template:ubuntu-24.04
+limactl start --name=hs --tty=false --vm-type=vz --containerd=none --cpus=2 --memory=4 template:ubuntu-24.04
 G() { limactl shell hs -- "$@"; }
 G sudo sh -c 'DEBIAN_FRONTEND=noninteractive apt-get update -qq && apt-get install -y -qq git >/dev/null'
 for p in hopsesh hsmatrix fakeagent; do limactl copy "$LBIN/$p" "hs:/tmp/$p"; done

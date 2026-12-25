@@ -404,9 +404,10 @@ jobs:
   os-pairs-macos-linux:
     name: os pairs (macos↔linux)
     runs-on: macos-15-intel
-    # VM setup and both 81-row matrices can consume an hour; leave time to
-    # copy their results without cancelling an otherwise complete test run.
-    timeout-minutes: 75
+    # VM setup and both 81-row matrices took 90 minutes when last measured (45
+    # for macOS → Linux alone); leave time to copy their results without
+    # cancelling an otherwise complete test run.
+    timeout-minutes: 110
     steps:
       - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         if: runner.os != 'Windows' # its Windows agent floods the log with PID-reuse warnings
