@@ -62,6 +62,11 @@ func osNotify(t *Terminals, id, title, body string) {
 	})
 }
 
+// jobClicked is told the job whose notification the person clicked.
+var jobClicked func(job string)
+
+func onJobClicked(f func(job string)) { jobClicked = f }
+
 // The Dock icon's badge: how many tabs wait for the person, or "…" while an agent's work
 // runs and none waits.
 var (

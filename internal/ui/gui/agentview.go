@@ -127,11 +127,11 @@ func (a *App) ServeView() {
 	}
 	a.view.started = true
 	a.view.pending = map[string]*pendingIntent{}
-	jobClicked = func(job string) {
+	onJobClicked(func(job string) {
 		if r, err := appview.Check("activity", map[string]string{"job": job}); err == nil {
 			a.openRoute(r)
 		}
-	}
+	})
 	a.view.mu.Unlock()
 	go func() {
 		ch := a.viewChannel()

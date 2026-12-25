@@ -12,3 +12,6 @@ func setBadge(int) {}
 // setWorking: no Dock here; on Windows the taskbar button flashes when work ends
 // (Terminals.flash).
 func setWorking(*App, bool) {}
+
+// onJobClicked: a notification here has nothing to click through to.
+func onJobClicked(func(job string)) {}
