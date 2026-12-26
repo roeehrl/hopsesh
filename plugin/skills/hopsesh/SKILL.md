@@ -7,12 +7,13 @@ description: >-
   hand off, bring back or resume a session from another computer, to continue a session in a
   different agent ("continue this in Codex", "take my Claude session to OpenCode"), to hand a
   session off to an agent's cloud ("hand this off to Claude Code cloud", "hand this off to
-  Codex cloud"), to bring a cloud session or Codex cloud task back, asks which
-  sessions are open elsewhere, or mentions hopsesh.
+  Codex cloud"), to bring a cloud session or Codex cloud task back, to clean up the old
+  copies of a session that was moved or continued elsewhere, asks which sessions are open
+  elsewhere, or mentions hopsesh.
 license: Apache-2.0
-compatibility: Requires the hopsesh CLI; other machines need SSH access.
+compatibility: Requires the hopsesh CLI (its MCP server is optional); other machines need SSH access.
 metadata:
-  hopsesh-version: "0.11.0"
+  hopsesh-version: "0.12.0"
 ---
 
 # Moving coding-agent sessions with hopsesh
@@ -20,6 +21,42 @@ metadata:
 hopsesh finds sessions of Claude Code, Codex, OpenCode, Antigravity and Grok Build on this machine and the user's other machines.
 It moves a session here in the same agent, or continues it in another agent. Run it as
 `hopsesh`. Always pass `--json` and read the JSON; never scrape the text output.
+
+## Use hopsesh's MCP tools first
+
+hopsesh also has an MCP server whose tools are these same commands. Prefer it to the
+command line:
+
+1. **If you have tools named `hopsesh_ls`, `hopsesh_plan`, `hopsesh_pull` and so on** (your
+   agent may show them with a prefix, such as `mcp__hopsesh__hopsesh_ls`), use them instead of
+   running `hopsesh`. Each tool is the command of the same name: a command with sub-commands
+   takes `action` (`hopsesh_hosts` with `action: "list"`), flags are parameters with `_` for
+   `-` (`--dry-run` is `dry_run`), positional arguments go in `args` in order, and the answer
+   is the command's JSON, so leave `--json` and `--yes` out. Everything below applies the
+   same; read each `hopsesh <command>` as its tool.
+   - A tool that changes something asks the user itself. If it answers "Not run", show the
+     user the plan it returned, and call it again with `yes: true` only after they say yes
+     in this conversation. If it answers that the user declined, stop.
+   - **Show your work in the hopsesh app.** The answer of a tool that changed something
+     says where its result is seen, under "show". Call `hopsesh_gui_show` with the screen
+     and the params of its result, then `hopsesh_gui_mark` with the mark of its result and
+     one line of your own as the mark's text, and say the same line to the user. Do the
+     work with the tools, never by operating the app's window. If a show tool answers "not
+     shown" (the app is closed or not in front, the user is busy in it), carry on: do not
+     retry, do not start the app or ask the user to open it, and give them the link from
+     "show" instead. It is never a failure of the task.
+   - A tool that needs the user at a terminal (a password, a sign-in) opens a window for
+     them. Tell them to look at it; never ask for the password.
+2. **If you have no such tools**, do what the user asked with the command line, as below.
+   Then, once per conversation, tell them hopsesh has an MCP server that lets you work with
+   it directly and more reliably, and offer to add it: `hopsesh mcp install` adds it to
+   every agent installed here (`hopsesh mcp status --json` shows where it already is, and
+   `hopsesh mcp remove` takes it out). Run `hopsesh mcp install --json` only after they
+   say yes; this one setup command is yours to run with their yes. Tell them the tools
+   appear in a new session of the agent, and keep using the command line in this one. If a
+   copy's `state` is `unmanaged` with an `error`, give them its `manual` command to run.
+3. **If they say no, or a tool fails or is not there**, use the command line and do not
+   bring it up again. Never stop a task because the MCP server is missing.
 
 ## Rules
 
@@ -75,12 +112,17 @@ It moves a session here in the same agent, or continues it in another agent. Run
    copy there (a warning says so). Child sub-sessions, subagents, teammates, and shared notes
    transfer with the root by default (`graph` lists them when present); pass `--root-only` for
    just the root, `--with-forks` to include linked user forks, `--children` to choose specific
-   children, or `--skip-live` to skip open sub-sessions.
+   children, or `--skip-live` to skip open sub-sessions. Finished subagents whose working
+   directory no longer exists (a removed worktree) are skipped with a warning naming each;
+   `--include-missing-cwd` brings them too, working in the root session's folder.
 2. Resolve blockers by asking the user, then plan again with the matching flag:
    - repository not here: `--clone` or `--to <dir>`;
    - the session is open here: `--stop-local` (or `--skip-live` when a child sub-session is open);
-     open in an agent's desktop app (the plan says to pass `--restart-app`): `--restart-app`,
-     which quits the app and opens it again, only after the user agrees;
+   - a session or sub-session is open in an agent's desktop app (the plan says to pass
+     `--restart-app`): `--restart-app`, which quits the app and opens it again, only after the
+     user agrees;
+   - a sub-session's working directory no longer exists: `--include-missing-cwd`, or leave it
+     out with `--children`;
    - both copies changed (`conflict`): `--keep-both`, or for the same agent `--replace`. Never
      pick for the user.
    - the session's own history changed since hopsesh moved it (`historyChanged`, e.g. it was
@@ -126,12 +168,30 @@ empty (Codex: its own /cd starts a new thread), the user quits it first or allow
 `--stop-local`. hopsesh does not move an Antigravity conversation to another folder: it says
 how to carry on there with agy itself; tell the user that.
 
+## Clean up old copies
+
+After a session has moved or been continued elsewhere, its earlier copies stay behind: the
+original, copies in other agents and on other machines, their subagents and forks, and what
+failed pulls left. `hopsesh cleanup <ref> --dry-run --json` plans removing them and never
+writes. Name the copy the user continues, or any copy of it: one that moved on is followed to
+where it went. Show the user what will go and what is skipped and why (each item has a
+`reason`), and ask. After a clear yes, run `hopsesh cleanup <ref> --json --yes`. It archives
+by default, and `hopsesh undo <result.journal>` brings everything back (the user runs it).
+`--delete` deletes for good instead: add it only when the user asks.
+
+The copy continued and copies open in their agent are never touched. A copy with work the
+continued one lacks is skipped. So is the original of a copy whose transcript was deleted
+(for example in Claude Desktop), since it is then the only copy of the conversation left.
+Taking such a copy anyway is the user's decision, as with forcing an undo: tell them, and
+never force it yourself.
+
 ## Hand a session off to an agent's cloud
 
 No cloud takes a conversation: the cloud agent gets a briefing (about 2,000 tokens, secrets
 masked) as its first prompt and the code on a branch. The clouds: `claude-cloud` (Claude
-Code on the web), `codex-cloud` (a Codex cloud task; only Codex cloud (legacy) tasks: the new
-Codex Cloud has no command line yet), `copilot-cloud` (a GitHub Copilot cloud agent task,
+Code on the web), `codex-cloud` (a Codex cloud task; with Codex 0.175 or newer, which removed
+`codex cloud`, a hand-off starts a Codex cloud thread that hopsesh can't list or bring back),
+`copilot-cloud` (a GitHub Copilot cloud agent task,
 through `gh`), `jules`, `devin` and `amp` (an Amp orb thread). Jules, Devin and Amp can't be
 told the starting branch, so the briefing asks them to check it out (`handoff.notes` says
 so). `hopsesh clouds --json` lists the clouds and their state.
