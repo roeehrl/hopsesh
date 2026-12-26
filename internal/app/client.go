@@ -186,9 +186,20 @@ func (a *App) ClientCatalog(ctx context.Context, p clientapi.CatalogParams) clie
 			return a.catalogOf(inv, false)
 		}
 	}
-	inv := a.Scan(ctx, scanFor(p))
+	return a.scanCatalog(ctx, scanFor(p))
+}
+
+func (a *App) scanCatalog(ctx context.Context, o ScanOptions) clientapi.Catalog {
+	inv := a.Scan(ctx, o)
 	defer inv.Close()
 	return a.catalogOf(inv, true)
+}
+
+// watchedCatalog is ClientCatalog for a watch, which reads again and again.
+func (a *App) watchedCatalog(ctx context.Context, p clientapi.CatalogParams) clientapi.Catalog {
+	o := scanFor(p)
+	o.Again = true
+	return a.scanCatalog(ctx, o)
 }
 
 func scanFor(p clientapi.CatalogParams) ScanOptions {
@@ -331,7 +342,16 @@ const (
 	watchLocalEvery  = 2 * time.Second
 	watchLocalPoll   = 15 * time.Second
 	watchRemoteEvery = 5 * time.Minute
+	// After a read of this machine the watch rests this many times as long as the read
+	// took (up to watchRemoteEvery): with many sessions, or on a busy machine, a read can
+	// take longer than watchLocalEvery, and a watch must not read without a break.
+	watchRest = 4
 )
+
+// watchPause is how long a watch waits after a read of this machine that took d.
+func watchPause(d time.Duration) time.Duration {
+	return min(max(watchRest*d, watchLocalEvery), watchRemoteEvery)
+}
 
 // watch answers with the catalog as it is now, then sends catalog.changed with the whole
 // catalog each time it changes, until unwatched or the connection ends.
@@ -388,7 +408,8 @@ func (a *App) watchCatalog(ctx context.Context, cur clientapi.Catalog, p clienta
 			}
 		}
 	}()
-	lastLocal := time.Now() // a watch's first event comes after its answer
+	next := time.Now().Add(watchLocalEvery) // a watch's first event comes after its answer
+	var due <-chan time.Time
 	publish := func(next clientapi.Catalog) {
 		cur = next
 		if sum := catalogSum(next); !bytes.Equal(sum, last) {
@@ -401,26 +422,23 @@ func (a *App) watchCatalog(ctx context.Context, cur clientapi.Catalog, p clienta
 		case <-ctx.Done():
 			return
 		case <-local:
-			if wait := watchLocalEvery - time.Since(lastLocal); wait > 0 {
-				select {
-				case <-ctx.Done():
-					return
-				case <-time.After(wait):
-				}
+			if due == nil {
+				due = time.After(time.Until(next))
 			}
-			lastLocal = time.Now()
-			if p.Local {
-				publish(a.ClientCatalog(ctx, p))
-				continue
-			}
+		case <-due:
+			due = nil
+			started := time.Now()
 			lp := p
 			lp.Local, lp.Cached = true, false
-			publish(mergeLocal(cur, a.ClientCatalog(ctx, lp)))
+			cat := a.watchedCatalog(ctx, lp)
+			next = time.Now().Add(watchPause(time.Since(started)))
+			if !p.Local {
+				cat = mergeLocal(cur, cat)
+			}
+			publish(cat)
 		case <-remote.C:
 			if !p.Local {
-				fresh := p
-				fresh.Cached = false
-				publish(a.ClientCatalog(ctx, fresh))
+				publish(a.watchedCatalog(ctx, p))
 			}
 		}
 	}

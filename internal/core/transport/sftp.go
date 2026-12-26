@@ -4,14 +4,19 @@ import (
 	"context"
 	"io"
 	"os"
+	"os/exec"
 	"path"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/pkg/sftp"
 )
 
 // RemoteFS is a remote filesystem over SFTP, carried by the system ssh client.
 type RemoteFS struct {
+	cmd    *exec.Cmd
+	reap   sync.Once
 	client *sftp.Client
 	cancel context.CancelFunc
 	// Windows servers expose drive paths as /C:/Users/...; ToSFTP converts native paths.
@@ -38,6 +43,7 @@ func (c *Conn) OpenSFTP(ctx context.Context, windows bool) (*RemoteFS, error) {
 	}
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
+	cmd.WaitDelay = 2 * time.Second // a ProxyCommand that kept the error output must not hold Wait
 	if err := cmd.Start(); err != nil {
 		cancel()
 		return nil, err
@@ -48,16 +54,19 @@ func (c *Conn) OpenSFTP(ctx context.Context, windows bool) (*RemoteFS, error) {
 		_ = cmd.Wait()
 		return nil, classify(err, stderr.String())
 	}
-	return &RemoteFS{client: client, cancel: cancel, windows: windows}, nil
+	return &RemoteFS{client: client, cmd: cmd, cancel: cancel, windows: windows}, nil
 }
 
 // Client is the SFTP client, for callers that need operations RemoteFS does not wrap.
 func (r *RemoteFS) Client() *sftp.Client { return r.client }
 
-// Close ends the SFTP session.
+// Close ends the SFTP session and its ssh. The ssh is waited for (in the background, so a
+// slow exit holds nobody up): a long-running hopsesh serve would otherwise keep every one
+// it ever started as a finished process.
 func (r *RemoteFS) Close() error {
 	err := r.client.Close()
 	r.cancel()
+	r.reap.Do(func() { go func() { _ = r.cmd.Wait() }() })
 	return err
 }
 
