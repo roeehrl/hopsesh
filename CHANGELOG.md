@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+## [0.12.0] - 2026-12-26
+
 ### Added
 
 - **An MCP server: `hopsesh mcp`.** Every hopsesh command is now a Model Context Protocol
@@ -82,6 +84,28 @@ All notable changes to this project are documented here. The format follows
   stay while any copy they name is left, so it can still be named. The app gains **⋯ → Clean
   up old copies…**, which shows the same plan and archives what you confirm (a box takes the
   copies that need force); Activity undoes it.
+- **`--restart-app`** for `pull` and `plan`: when an agent's desktop app on this machine has
+  the session, a sub-session or a fork open (Antigravity on a Mac, and an
+  `agy remote-control serve` that holds it), hopsesh quits the app gracefully, waits for it to
+  go (bounded; nothing is transferred if it does not), plans again, transfers, and opens the
+  app again, also when the transfer fails. Agent modules plug in through
+  `agent.AppRestarter`.
+- **`hopsesh cleanup <session>`: archive or delete the old copies of a session you continue
+  elsewhere.** Name the copy you continue (or any copy: one that moved on is followed to where
+  it went). hopsesh finds the other copies of that conversation family on this machine and the
+  machines you allowed, in every agent (older Claude Code, Codex, OpenCode and Grok Build
+  copies, Antigravity originals in the app and agy), with their sub-sessions, subagents and
+  forks, and the leftovers of pulls of it that never finished, and shows a plan first
+  (`--dry-run`, `--json`). Only copies the one you continue grows from are offered; a newer
+  copy and the copy you continue are never touched, and copies open in their agent or its
+  desktop app are refused even with `--force`. Copies with work the active copy lacks, on a
+  separate branch, or unblocked after the move need `--force`. Archiving is the default and
+  undoable (`hopsesh undo <journal>`): on this machine into hopsesh's journal (database
+  sessions through the agent's own backup), elsewhere beside the files; `--delete` removes
+  them for good. The active copy's lineage retires the removed copies, so nothing offers to
+  return to them, and their movement blocks and notices are cleared. A failed pull's
+  leftovers are removed by undoing its journal. Paths outside the agent's folders, on another
+  mounted volume, or under a device mount (Xcode's CoreDevice/DeviceFS) are never touched.
 
 ### Changed
 
@@ -94,6 +118,13 @@ All notable changes to this project are documented here. The format follows
   (and `pull --json`) repeated every node's report in `graph.report.perNode`; it is now only
   on its node (`graph.nodes[].report`), and `graph.report` keeps the totals. A 142-node plan
   went from 279 KB to 188 KB.
+- A sub-session or fork that a desktop app only has loaded, idle, no longer blocks a tree
+  transfer: it moves as it is now, with a warning (the transfer never writes the source copy).
+  One that is working, of unknown state, or also open in a terminal still blocks, and the plan
+  points at `--restart-app` when that would free it.
+- `--stop-local` also quits open sub-sessions on this machine that the agent can stop.
+- **The terminal UI's `/` filter also matches branch names.** Typing a branch such as
+  `feat/checkout` shows the sessions whose checkout is on it.
 
 ### Fixed
 
@@ -145,43 +176,6 @@ All notable changes to this project are documented here. The format follows
 - A transfer blocked by an open sub-session told you to "pass --fork", an option `pull`
   and `plan` no longer have. It now says to close it or pass `--skip-live`, and a test
   checks that every flag the planner's texts suggest exists on `plan` and `pull`.
-### Added
-
-- **`--restart-app`** for `pull` and `plan`: when an agent's desktop app on this machine has
-  the session, a sub-session or a fork open (Antigravity on a Mac, and an
-  `agy remote-control serve` that holds it), hopsesh quits the app gracefully, waits for it to
-  go (bounded; nothing is transferred if it does not), plans again, transfers, and opens the
-  app again, also when the transfer fails. Agent modules plug in through
-  `agent.AppRestarter`.
-
-### Changed
-
-- A sub-session or fork that a desktop app only has loaded, idle, no longer blocks a tree
-  transfer: it moves as it is now, with a warning (the transfer never writes the source copy).
-  One that is working, of unknown state, or also open in a terminal still blocks, and the plan
-  points at `--restart-app` when that would free it.
-- `--stop-local` also quits open sub-sessions on this machine that the agent can stop.
-### Added
-
-- **`hopsesh cleanup <session>`: archive or delete the old copies of a session you continue
-  elsewhere.** Name the copy you continue (or any copy: one that moved on is followed to where
-  it went). hopsesh finds the other copies of that conversation family on this machine and the
-  machines you allowed, in every agent (older Claude Code, Codex, OpenCode and Grok Build
-  copies, Antigravity originals in the app and agy), with their sub-sessions, subagents and
-  forks, and the leftovers of pulls of it that never finished, and shows a plan first
-  (`--dry-run`, `--json`). Only copies the one you continue grows from are offered; a newer
-  copy and the copy you continue are never touched, and copies open in their agent or its
-  desktop app are refused even with `--force`. Copies with work the active copy lacks, on a
-  separate branch, or unblocked after the move need `--force`. Archiving is the default and
-  undoable (`hopsesh undo <journal>`): on this machine into hopsesh's journal (database
-  sessions through the agent's own backup), elsewhere beside the files; `--delete` removes
-  them for good. The active copy's lineage retires the removed copies, so nothing offers to
-  return to them, and their movement blocks and notices are cleared. A failed pull's
-  leftovers are removed by undoing its journal. Paths outside the agent's folders, on another
-  mounted volume, or under a device mount (Xcode's CoreDevice/DeviceFS) are never touched.
-
-### Fixed
-
 - **`--keep-both` no longer leaves "receipt would replace another branch" warnings.** When a
   session moved earlier had its history change and was then moved again with `--keep-both`,
   the move went ahead as a separate conversation but the source's lineage acknowledgement
@@ -193,8 +187,6 @@ All notable changes to this project are documented here. The format follows
   that do not grow from one another) now says so and names the command:
   `hopsesh lineage retry <journal-id> --skip-conflicts` drops such receipts without writing.
   `lineage retry` also takes `--json`.
-### Fixed
-
 - **A Claude Code session that changes working folder keeps its lineage.** Claude Code moves
   the transcript to the new folder's project and left hopsesh's `.hopsesh.json` and
   `.hopsesh-tree.json` behind, so the session lost its family, its departure notice and its
@@ -1725,6 +1717,7 @@ is refused and set aside (the app offers this), and machines are added again.
 - The terminal UI no longer carries out a plan you pressed `y` on while a changed one was
   still being worked out.
 
+[0.12.0]: https://github.com/roeehrl/hopsesh/releases/tag/v0.12.0
 [0.11.0]: https://github.com/roeehrl/hopsesh/releases/tag/v0.11.0
 [0.10.0]: https://github.com/roeehrl/hopsesh/releases/tag/v0.10.0
 [0.9.1]: https://github.com/roeehrl/hopsesh/releases/tag/v0.9.1

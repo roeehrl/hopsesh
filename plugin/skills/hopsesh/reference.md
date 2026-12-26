@@ -1,11 +1,11 @@
-# hopsesh reference (version 0.11.0)
+# hopsesh reference (version 0.12.0)
 
 ## Read-only commands
 
 | Command | Does |
 |---|---|
-| `hopsesh ls --json [--host M] [--agent A] [--repo R] [--live] [--no-git] [--limit N] [--tree] [--with-forks]` | list sessions (with `--tree`: child sub-sessions, subagents, shared notes, and with `--with-forks`: native/desktop forks) |
-| `hopsesh show <ref> --json` | one session's details and lineage |
+| `hopsesh ls --json [--host M] [--agent A] [--repo R] [--live] [--no-git] [--limit N] [--tree] [--with-forks] [--lineage]` | list sessions (with `--tree`: child sub-sessions, subagents, shared notes, and with `--with-forks`: native/desktop forks); each lineage has its hops and revision counts, `--lineage` adds every revision (large) |
+| `hopsesh show <ref> --json [--lineage]` | one session's details and lineage (`--lineage`: every revision and state) |
 | `hopsesh plan <ref> --json [--in A] [flags]` | what pulling it would do; never writes |
 | `hopsesh agents --json` | the agents hopsesh supports and what is installed here |
 | `hopsesh hosts --json` | known machines and whether each is allowed |
@@ -34,6 +34,18 @@ session changes folder when the user types `/cd <dir>` in it, which hopsesh wait
 `hopsesh installs --align --yes` brings the other copies of hopsesh on this machine to this
 version (the app with its own updater). `hopsesh undo <id>` reverses a pull, a push, a folder change or
 a hand-off (a cloud session itself stays in the cloud).
+`hopsesh cleanup <ref> --dry-run --json` plans removing the old copies of a session the user
+continues elsewhere (every agent and allowed machine, with subagents and forks, and failed
+pulls' leftovers; it never writes), and `hopsesh cleanup <ref> --json --yes` archives them
+(`hopsesh undo <result.journal>` brings them back); `--delete` deletes them for good instead.
+Copies open in their agent and the copy continued are never touched; copies with work the one
+continued lacks are skipped, and taking them anyway is the user's call. When the copy continued
+was deleted in its agent (Claude Desktop deletes the transcript and leaves hopsesh's lineage
+files), `cleanup` still finds its family from those files: name the deleted copy or its
+original. The files left behind are offered as `gone` items, and the original, now the only
+copy, is skipped unless the user forces it. `hopsesh lineage retry <journal> --json` writes the lineage
+acknowledgements a move reported as pending; `--skip-conflicts` drops the ones whose session went
+another way since.
 
 ## handoff flags
 
@@ -78,6 +90,7 @@ a hand-off (a cloud session itself stays in the cloud).
 | `--with-forks` | include linked native and desktop user forks in a session tree transfer |
 | `--skip-live` | skip currently open child sub-sessions instead of blocking the transfer |
 | `--children <list>` | only include these child sub-sessions or forks (id, prefix, name, or title) |
+| `--include-missing-cwd` | also bring finished subagents and sub-sessions whose working directory no longer exists (a removed worktree), working in the root session's folder; by default such subagents are skipped with a warning and other sub-sessions block |
 
 ## JSON
 
@@ -99,6 +112,6 @@ lists each repository's Codex cloud environment.
 hopsesh reads other machines over SSH and writes into the agents' data folders, which agent
 sandboxes usually block. `hopsesh skill install --add-rules` adds approval rules for each agent:
 the read-only commands run without asking (and, in Codex, outside its sandbox), while `pull`,
-`push`, `handoff`, `undo`, `clouds cleanup` and `clouds continue` always ask. In OpenCode the
+`push`, `handoff`, `undo`, `cleanup`, `lineage`, `clouds cleanup` and `clouds continue` always ask. In OpenCode the
 rules work through hopsesh's plugin, which `hopsesh notices install` adds. In Antigravity and Grok Build they
 work through hopsesh's hook, which `hopsesh notices install` adds too.
