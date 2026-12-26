@@ -3,13 +3,14 @@
 # against the release's SHA-256, and put it on PATH for the next steps. On Windows (Git
 # Bash) also let its UDP traffic in, so peers can connect directly instead of by relay.
 set -euo pipefail
-V=v0.39.0
+# Not older than v0.40.1: v0.39.0 stops listening, silently, after one failed incoming connection.
+V=v0.40.4
 case "$(uname -s)-$(uname -m)" in
-  Linux-x86_64) A=linux-x86_64 S=9ac5e71983eba4cf4f47e92e4694dad0f0133abba4f14dd2a2a8428cece88fef E=tar.gz ;;
-  Linux-aarch64) A=linux-aarch64 S=8cd099afe80c69ac58bfbc975b28e29d41caea141f3dd396457345a739836a0e E=tar.gz ;;
-  Darwin-arm64) A=darwin-aarch64 S=13f284b36f2df429487975878ac8890f50ddd7916d040d988f467a919b0fba3e E=tar.gz ;;
-  Darwin-x86_64) A=darwin-x86_64 S=4480d175d7888f8f705418cd81b1512aa3c29bb84bc0f8566424c32cdc636042 E=tar.gz ;;
-  MINGW*-x86_64 | MSYS*-x86_64) A=windows-x86_64 S=a58f4e1f58281b6f5407baa6502c58cc824c41d8e0c418bbb6eea51bfd674856 E=zip ;;
+  Linux-x86_64) A=linux-x86_64 S=579cca9f0a52fe5ffff4e5872afa70c5d7c35f9400e271d5fdfc2f2eb0799d46 E=tar.gz ;;
+  Linux-aarch64) A=linux-aarch64 S=71da64f13fec9f429626ea42df36d91fbed3b3b8e8dedd4038f41661d0eed9d7 E=tar.gz ;;
+  Darwin-arm64) A=darwin-aarch64 S=5d445cc123d9d615ae12f0e2a8e98d256cbc0692ff43b44d7418df6abccb6a77 E=tar.gz ;;
+  Darwin-x86_64) A=darwin-x86_64 S=4152777ec2a53aa625db23eaeb0315d01f8c06074c7564f0970f079a5ca60c99 E=tar.gz ;;
+  MINGW*-x86_64 | MSYS*-x86_64) A=windows-x86_64 S=aee3d236629c7d6858a41880b82e840a374ad69080adc004ef94834114f5a10a E=zip ;;
   *) echo "no dumbpipe build for $(uname -s)-$(uname -m)" >&2; exit 1 ;;
 esac
 DEST="${RUNNER_TEMP:-/tmp}/dumbpipe"
