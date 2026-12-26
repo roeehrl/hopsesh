@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+## [0.12.1] - 2026-12-27
+
 ### Fixed
 
 - **Antigravity sessions on a Windows machine can be pulled.** hopsesh had no way to read a
@@ -1728,6 +1730,7 @@ is refused and set aside (the app offers this), and machines are added again.
 - The terminal UI no longer carries out a plan you pressed `y` on while a changed one was
   still being worked out.
 
+[0.12.1]: https://github.com/roeehrl/hopsesh/releases/tag/v0.12.1
 [0.12.0]: https://github.com/roeehrl/hopsesh/releases/tag/v0.12.0
 [0.11.0]: https://github.com/roeehrl/hopsesh/releases/tag/v0.11.0
 [0.10.0]: https://github.com/roeehrl/hopsesh/releases/tag/v0.10.0
