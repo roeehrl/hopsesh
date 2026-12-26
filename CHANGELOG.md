@@ -14,6 +14,8 @@ All notable changes to this project are documented here. The format follows
   Windows machine now reads them for the other one, read only (update hopsesh on both). A
   machine whose Antigravity conversations cannot be read now says why. OpenCode sessions on
   Windows are read the same way, which is faster than through OpenCode's own commands.
+- **The macOS app no longer hangs now and then when it quits.** It could be updating its View
+  menu at that moment, and the two waited for each other.
 
 ## [0.12.0] - 2026-12-26
 

@@ -91,19 +91,25 @@ func (a *App) SaveList(d ListDTO) error {
 	if l.SortBy == "last-active" {
 		l.SortBy = ""
 	}
+	set, err := a.saveList(l)
+	if set {
+		tellListMenu(nonEmpty(l.GroupBy, "repository"), nonEmpty(l.SortBy, "last-active"), l.Density == "compact")
+	}
+	return err
+}
+
+// saveList puts the list's settings in the config (set) and saves it.
+func (a *App) saveList(l config.List) (set bool, err error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	c := a.core.Cfg
 	l.TerminalCollapsed = c.List.TerminalCollapsed
 	c.List = l
 	if err := c.Check(); err != nil {
-		return err
+		return false, err
 	}
 	a.core.Cfg.List = l
-	if f := listMenu; f != nil {
-		f(nonEmpty(l.GroupBy, "repository"), nonEmpty(l.SortBy, "last-active"), l.Density == "compact")
-	}
-	return a.save()
+	return true, a.save()
 }
 
 // empty is nil for a list with nothing in it (left out of the file).
@@ -115,6 +121,14 @@ func empty(s []string) []string {
 }
 
 var listMenu func(groupBy, sortBy string, compact bool)
+
+// tellListMenu updates the View menu. Never with a.mu held: a menu item changes on the
+// main thread, which waits for a.mu while the app quits (Shutdown).
+func tellListMenu(groupBy, sortBy string, compact bool) {
+	if f := listMenu; f != nil {
+		f(groupBy, sortBy, compact)
+	}
+}
 
 // SetListMenu is how the app's View menu learns the list's grouping, sorting and rows.
 func SetListMenu(f func(groupBy, sortBy string, compact bool)) { listMenu = f }

@@ -347,6 +347,12 @@ func (a *App) info(fast bool) Info {
 		files, bin := a.skillFiles()
 		skillState = a.snapshot().Skill(ctx, files, bin).State
 	}
+	info := a.infoOf(ctx, fast, skillState)
+	tellListMenu(info.List.GroupBy, info.List.SortBy, info.List.Density == "compact")
+	return info
+}
+
+func (a *App) infoOf(ctx context.Context, fast bool, skillState string) Info {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	cfg := a.core.Cfg
@@ -387,9 +393,6 @@ func (a *App) info(fast bool) Info {
 		if t := a.core.MyTerminal(ctx); t != nil && runtime.GOOS == "darwin" {
 			info.Terminal = t.Name()
 		}
-	}
-	if f := listMenu; f != nil {
-		f(info.List.GroupBy, info.List.SortBy, info.List.Density == "compact")
 	}
 	info.Companion = app.DetectCompanion()
 	info.Where = cfg.AppResume()
