@@ -116,8 +116,13 @@ func TestWindowsWithoutAReader(t *testing.T) {
 		asked++
 		return agent.Result{Code: 1, Stderr: []byte(`error: unknown command "sql" for "hopsesh"`)}, nil
 	})
-	if old.SQL() != nil || old.SQL() != nil || asked != 1 {
-		t.Errorf("an older hopsesh: a reader, or asked %d times", asked)
+	for range 2 {
+		if old.SQL() != nil {
+			t.Error("a reader through an older hopsesh")
+		}
+	}
+	if asked != 1 {
+		t.Errorf("asked an older hopsesh %d times whether it reads", asked)
 	}
 	none := windowsMachine(func(context.Context, []byte) (agent.Result, error) {
 		t.Error("ran hopsesh where it is not")
