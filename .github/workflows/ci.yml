@@ -356,8 +356,15 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         env:
-          HSMATRIX_AGENTS: claude,codex # OpenCode's and Antigravity's rows run on Windows in the mesh (nightly), to keep this job short
+          HSMATRIX_AGENTS: claude,codex # OpenCode's and Antigravity's pairs run on Windows in the mesh (nightly), to keep this job short
         run: ./scripts/matrix-loopback.ps1 -Bin bin -Label "windows→windows" -Out "$env:RUNNER_TEMP\hsmatrix"
+      # Each once: their databases on another Windows machine are read by hopsesh there.
+      - name: scenario matrix over loopback SSH, agents that keep databases
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          HSMATRIX_AGENTS: opencode,antigravity
+        run: ./scripts/matrix-loopback.ps1 -Bin bin -Label "windows→windows databases" -Out "$env:RUNNER_TEMP\hsmatrix" -Strength 1
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ failure() }}
         with:

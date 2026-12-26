@@ -20,8 +20,9 @@ hopsesh is not affiliated with Google, the makers of Antigravity.
   is only read, never renamed, moved or written.
 - The protection hook (below) needs `agy` 1.5.27 or newer.
 - On another machine, only an SSH server, as for the other agents, and `sqlite3` or `python3`
-  there (a Mac has both): hopsesh reads Antigravity's databases with them. Without either it
-  cannot read Antigravity's conversations on that machine.
+  there (a Mac has both): hopsesh reads Antigravity's databases with them. A Windows machine
+  needs hopsesh instead, newer than 0.12.0, which reads them there. Without these hopsesh
+  cannot read Antigravity's conversations on that machine, and says so.
 
 Antigravity keeps its conversations in `~/.gemini`: `agy`'s in `antigravity-cli/`, the desktop
 app's in `antigravity/` (and the Antigravity IDE's in `antigravity-ide/`, when there is one),
@@ -266,6 +267,8 @@ rules) are left out, and so is a compacted conversation's summary.
   Linux's `/proc/locks`) to tell.
 - **"reading Antigravity's conversations needs SQLite on that machine"**: install `sqlite3` or
   `python3` there.
+- **"… on a Windows machine needs hopsesh there, up to date"**: install or update hopsesh on
+  the Windows machine (newer than 0.12.0).
 - **The protection hook is not offered**: `hopsesh notices status` says why: `agy` older than
   1.5.27, Windows, or no `agy` beside the desktop app. When it reads "off", your
   `hooks.json` sets `"enabled": false` in the `hopsesh` set.

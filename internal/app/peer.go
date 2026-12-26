@@ -25,35 +25,11 @@ import (
 // peerScript starts hopsesh peer on a Unix-like machine, wherever hopsesh is installed.
 var peerScript = remoteHopsesh("peer --stdio")
 
-// peerFindWindows prints where hopsesh.exe is on a Windows machine (the copy hopsesh set
-// up itself, its PATH, else where install.ps1 puts it) and the shell its OpenSSH server runs commands with. A path with
-// letters outside ASCII (a user name in Japanese or Chinese) is given in its 8.3 short form
-// when it has one, so no shell or code page can garble it.
-const peerFindWindows = `[Console]::OutputEncoding = [Text.Encoding]::UTF8
-$own = Join-Path $env:USERPROFILE '.hopsesh\bin\hopsesh.exe'
-$c = Get-Command hopsesh.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-$p = if (Test-Path -LiteralPath $own) { $own } elseif ($c) { $c.Source } else { Join-Path $env:LOCALAPPDATA 'Programs\hopsesh\hopsesh.exe' }
-if (-not (Test-Path -LiteralPath $p)) { [Console]::Error.WriteLine('hopsesh is not installed'); exit 127 }
-if ($p -match '[^\x00-\x7F]') { $s = (New-Object -ComObject Scripting.FileSystemObject).GetFile($p).ShortPath; if ($s) { $p = $s } }
-$sh = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\OpenSSH' -Name DefaultShell -ErrorAction SilentlyContinue).DefaultShell
-Write-Output $p
-Write-Output $sh`
-
 // peerCommandWindows is the command line that starts hopsesh peer on a Windows machine,
 // in the form its ssh shell takes: cmd.exe (the default), PowerShell, or a bash (Git Bash,
 // MSYS2). The program runs directly, so its input and output are the connection's.
-func peerCommandWindows(exe, shell string) string { return windowsLine(exe, shell, "peer --stdio") }
-
-// windowsLine runs hopsesh with args (plain words) in a Windows machine's ssh shell.
-func windowsLine(exe, shell, args string) string {
-	s := strings.ToLower(shell)
-	switch {
-	case strings.Contains(s, "powershell") || strings.Contains(s, "pwsh"):
-		return "& " + transport.PSQuote(exe) + " " + args
-	case strings.HasSuffix(s, "bash.exe") || strings.HasSuffix(s, `\sh.exe`):
-		return transport.ShQuote(strings.ReplaceAll(exe, `\`, "/")) + " " + args // C:/… works there
-	}
-	return `"` + exe + `" ` + args // Windows OpenSSH quotes the whole line for cmd /c itself
+func peerCommandWindows(exe, shell string) string {
+	return host.WindowsLine(exe, shell, "peer --stdio")
 }
 
 // maxPackage bounds the files of one pushed session.
@@ -455,21 +431,15 @@ func (a *App) sshPeer(ctx context.Context, to config.Host) (*PeerConn, error) {
 	}
 	line := "sh -c " + transport.ShQuote(peerScript)
 	if m.Facts.OS == "windows" {
-		out, err := m.Conn.RunPowerShell(ctx, peerFindWindows)
+		w, err := m.WindowsHopsesh(ctx)
 		if err != nil {
 			m.Close()
-			var re *transport.RemoteError
-			if errors.As(err, &re) && re.Code == 127 {
-				return nil, fmt.Errorf("hopsesh is not installed on %s; install it there to send sessions to it", to.Name)
+			if errors.Is(err, host.ErrNoHopsesh) {
+				return nil, fmt.Errorf("%w; install it there to send sessions to it", err)
 			}
 			return nil, err
 		}
-		f := strings.SplitN(strings.ReplaceAll(strings.TrimSpace(string(out)), "\r", ""), "\n", 2)
-		shell := ""
-		if len(f) == 2 {
-			shell = strings.TrimSpace(f[1])
-		}
-		line = peerCommandWindows(strings.TrimSpace(f[0]), shell)
+		line = peerCommandWindows(w.Exe, w.Shell)
 	}
 	pipe, err := m.Conn.StartPipe(ctx, line)
 	if err != nil {

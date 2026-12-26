@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+### Fixed
+
+- **Antigravity sessions on a Windows machine can be pulled.** hopsesh had no way to read a
+  database on another machine that runs Windows, so its Antigravity conversations were left
+  out of the list without a word and a pull said "session not found". hopsesh on the
+  Windows machine now reads them for the other one, read only (update hopsesh on both). A
+  machine whose Antigravity conversations cannot be read now says why. OpenCode sessions on
+  Windows are read the same way, which is faster than through OpenCode's own commands.
+
 ## [0.12.0] - 2026-12-26
 
 ### Added
