@@ -97,6 +97,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **`hopsesh serve` stays light while another program watches the session list.** Each read
+  of another machine left a finished `ssh` process behind until the service ended; it is
+  now cleaned up. A watch no longer starts every agent program for its version on each
+  read, and rests after a read in proportion to how long it took, so many sessions or a
+  busy machine no longer keep it reading without a break.
 - **A move is no longer refused because "account … changed" when nothing about it did.** A
   hopsesh run inside a session of an added account folder and the app each saved their own
   default folder over the other's, and a plan made meanwhile was refused. Such a session's

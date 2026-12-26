@@ -240,6 +240,7 @@ type ScanOptions struct {
 	Hosts         []string         // only these machines and clouds ("" or none: every allowed one)
 	NoLocal       bool             // leave this machine out
 	SkipGit       bool             // no git state (faster)
+	Again         bool             // a repeated background read: unchanged programs are not asked their version again
 	// GitFor, when set, limits the git probe to the folders of the sessions it accepts (the
 	// others get no git state); see App.GitFor. On another machine it also chooses the
 	// native forks that are verified (see remoteForks) and the moved copies that are observed
@@ -355,6 +356,9 @@ func (a *App) Scan(ctx context.Context, o ScanOptions) *Inventory {
 	local := sync.OnceValue(func() *host.Machine {
 		if progress != nil {
 			return &host.Machine{Name: LocalName(), Local: true, Facts: host.ProbeLocalFast(ctx, a.Specs()), Log: a.Log}
+		}
+		if o.Again {
+			return &host.Machine{Name: LocalName(), Local: true, Facts: host.ProbeLocalAgain(ctx, a.Specs()), Log: a.Log}
 		}
 		return a.localMachine(ctx)
 	})

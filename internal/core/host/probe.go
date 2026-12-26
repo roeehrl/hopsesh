@@ -58,14 +58,70 @@ func wants(specs []agent.Spec) probeWants {
 }
 
 // ProbeLocal learns this machine's facts for the given modules.
-func ProbeLocal(ctx context.Context, specs []agent.Spec) Facts { return probeLocal(ctx, specs, true) }
+func ProbeLocal(ctx context.Context, specs []agent.Spec) Facts {
+	return probeLocal(ctx, specs, true, false)
+}
+
+// ProbeLocalAgain is ProbeLocal for a read that repeats every few seconds: a program whose
+// file did not change since it last told its version is not started again to ask.
+func ProbeLocalAgain(ctx context.Context, specs []agent.Spec) Facts {
+	return probeLocal(ctx, specs, true, true)
+}
 
 // ProbeLocalFast resolves roots and executable paths without launching agents or
 // checking desktop protocols. Browsing can start before version enrichment.
 func ProbeLocalFast(ctx context.Context, specs []agent.Spec) Facts {
-	return probeLocal(ctx, specs, false)
+	return probeLocal(ctx, specs, false, false)
 }
-func probeLocal(ctx context.Context, specs []agent.Spec, detailed bool) Facts {
+
+// versionReuse is how long a program's version is taken from the last time it was asked:
+// a launcher whose own file stays the same can start another version after an update.
+const versionReuse = 10 * time.Minute
+
+// toldVersion is what a program answered, and the file that answered.
+type toldVersion struct {
+	real     string
+	size     int64
+	modified time.Time
+	version  string
+	at       time.Time
+}
+
+var toldVersions = struct {
+	sync.Mutex
+	m map[string]toldVersion
+}{m: map[string]toldVersion{}}
+
+// localVersion is the first line a program prints for its version arguments. With reuse, a
+// recent answer of the same unchanged file serves.
+func localVersion(ctx context.Context, p string, args []string, reuse bool) string {
+	now := toldVersion{at: time.Now()}
+	if real, err := filepath.EvalSymlinks(p); err == nil {
+		if fi, err := os.Stat(real); err == nil {
+			now.real, now.size, now.modified = real, fi.Size(), fi.ModTime()
+		}
+	}
+	key := strings.Join(append([]string{p}, args...), "\x00")
+	toldVersions.Lock()
+	last, ok := toldVersions.m[key]
+	toldVersions.Unlock()
+	if reuse && ok && now.real != "" && last.real == now.real && last.size == now.size &&
+		last.modified.Equal(now.modified) && now.at.Sub(last.at) < versionReuse {
+		return last.version
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	out, err := proc.CommandContext(ctx, p, args...).Output()
+	now.version = firstLine(string(out))
+	if err == nil && now.version != "" {
+		toldVersions.Lock()
+		toldVersions.m[key] = now
+		toldVersions.Unlock()
+	}
+	return now.version
+}
+
+func probeLocal(ctx context.Context, specs []agent.Spec, detailed, reuse bool) Facts {
 	w := wants(specs)
 	home, _ := os.UserHomeDir()
 	f := Facts{OS: runtime.GOOS, Arch: runtime.GOARCH, Home: home, Env: map[string]string{}, Binaries: map[string]agent.BinaryFact{}}
@@ -90,10 +146,7 @@ func probeLocal(ctx context.Context, specs []agent.Spec, detailed bool) Facts {
 		wg.Add(1)
 		go func(b agent.Binary, bf agent.BinaryFact) {
 			defer wg.Done()
-			vctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-			out, _ := proc.CommandContext(vctx, bf.Path, b.VersionArgs...).Output()
-			cancel()
-			bf.Version = firstLine(string(out))
+			bf.Version = localVersion(ctx, bf.Path, b.VersionArgs, reuse)
 			mu.Lock()
 			f.Binaries[b.Name] = bf
 			mu.Unlock()
