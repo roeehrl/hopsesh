@@ -26,7 +26,14 @@ func (m *Module) List(ctx context.Context, h agent.Host, in agent.Install) (agen
 		return agent.Listing{}, err
 	}
 	if _, err := sqlOf(h); err != nil {
-		return agent.Listing{}, nil // nothing to read with (a peer's package): nothing listed
+		// Nothing to read with. A peer's package has no databases, so nothing is missing;
+		// where there are some, say why none is listed.
+		for _, s := range stores(h, in) {
+			if convs, cerr := conversations(h, s); cerr == nil && len(convs) > 0 {
+				return agent.Listing{}, err
+			}
+		}
+		return agent.Listing{}, nil
 	}
 	var l agent.Listing
 	for _, s := range stores(h, in) {

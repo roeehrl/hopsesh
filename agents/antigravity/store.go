@@ -204,6 +204,9 @@ func locate(h agent.Host, in agent.Install, sid agent.SessionID) (store, error) 
 func sqlOf(h agent.Host) (agent.SQL, error) {
 	sq, ok := agent.HostSQL(h)
 	if !ok {
+		if h.Facts().OS == "windows" {
+			return nil, fmt.Errorf("%w: reading Antigravity's conversations on a Windows machine needs hopsesh there, up to date", agent.ErrUnsupported)
+		}
 		return nil, fmt.Errorf("%w: reading Antigravity's conversations needs SQLite on that machine", agent.ErrUnsupported)
 	}
 	return sq, nil

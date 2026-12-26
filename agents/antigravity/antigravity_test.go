@@ -371,15 +371,20 @@ func TestListCache(t *testing.T) {
 	}
 }
 
-// A machine without SQL lists nothing (a peer's package): the databases are never read
-// another way.
+// A machine without SQL lists nothing, and says so when it has conversations: the
+// databases are never read another way. A peer's package has none, which is no error.
 type noSQL struct{ agent.Host }
 
 func TestListWithoutSQL(t *testing.T) {
 	fh, m, in := fixture(t)
 	l, err := m.List(context.Background(), confined(noSQL{fh}, m, in), in)
-	if err != nil || len(l.Sessions) != 0 {
-		t.Fatalf("%v %v", l, err)
+	if !errors.Is(err, agent.ErrUnsupported) || len(l.Sessions) != 0 {
+		t.Fatalf("with conversations it cannot read: %v %v", l, err)
+	}
+	fh = agenttest.NewFakeHost(home)
+	fh.Put(cliDir+"/conversations/notes.txt", nil, time.Unix(t0, 0))
+	if l, err := m.List(context.Background(), confined(noSQL{fh}, m, in), in); err != nil || len(l.Sessions) != 0 {
+		t.Fatalf("without any: %v %v", l, err)
 	}
 }
 

@@ -14,7 +14,12 @@ app_check_exit() {
   # Ask the Go runtime where it is stuck: SIGQUIT prints every goroutine to the log.
   kill -QUIT "$app_pid" 2>/dev/null || true
   sleep 2
-  grep -v 'AssetFileServerFS' "$app_log" | tail -n 400 >&2
+  # All of them: the one holding a lock the others wait for may be the first printed.
+  if grep -q '^SIGQUIT' "$app_log"; then
+    sed -n '/^SIGQUIT/,$p' "$app_log" >&2
+  else
+    grep -v 'AssetFileServerFS' "$app_log" | tail -n 400 >&2
+  fi
   # Failed check cleanup is restricted to this check's unique temporary binary.
   pkill -KILL -f "$app_binary" 2>/dev/null || true
   kill -KILL "$app_pid" 2>/dev/null || true

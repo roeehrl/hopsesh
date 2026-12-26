@@ -52,20 +52,11 @@ func (a *App) remoteLine(ctx context.Context, m *host.Machine, args string) (str
 	if m.Facts.OS != "windows" {
 		return "sh -c " + transport.ShQuote(remoteHopsesh(args)), nil
 	}
-	out, err := m.Conn.RunPowerShell(ctx, peerFindWindows)
+	w, err := m.WindowsHopsesh(ctx)
 	if err != nil {
-		var re *transport.RemoteError
-		if errors.As(err, &re) && re.Code == 127 {
-			return "", fmt.Errorf("hopsesh is not installed on %s", m.Name)
-		}
 		return "", err
 	}
-	f := strings.SplitN(strings.ReplaceAll(strings.TrimSpace(string(out)), "\r", ""), "\n", 2)
-	shell := ""
-	if len(f) == 2 {
-		shell = strings.TrimSpace(f[1])
-	}
-	return windowsLine(strings.TrimSpace(f[0]), shell, args), nil
+	return w.Line(args), nil
 }
 
 // ----- hopsesh in the login session there -----

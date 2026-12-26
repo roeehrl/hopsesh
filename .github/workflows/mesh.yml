@@ -31,7 +31,9 @@ jobs:
       matrix:
         node: ${{ fromJSON(github.event_name == 'pull_request' && '["macos","windows"]' || '["linux","windows","macos"]') }}
     runs-on: ${{ fromJSON('{"linux":"ubuntu-24.04","windows":"windows-2025","macos":"macos-15"}')[matrix.node] }}
-    timeout-minutes: 90 # Antigravity took the pairwise rows from 98 to 126 per peer
+    # 126 rows per peer: about 2 hours from macOS and 2.5 from Windows, and the nightly run has two
+    # peers per runner. GitHub's own limit is 360.
+    timeout-minutes: 350
     env:
       NODE: ${{ matrix.node }}
       NODES: ${{ github.event_name == 'pull_request' && 'macos windows' || 'linux windows macos' }}
@@ -101,7 +103,7 @@ jobs:
           retention-days: 1
       - name: wait for the other runners (they may still be using this one)
         if: always() && steps.connect.outcome == 'success'
-        run: bin/meshrdv barrier -node "$NODE" -peers "$peers" -dir rdv -wait 30m
+        run: bin/meshrdv barrier -node "$NODE" -peers "$peers" -dir rdv -wait 3h
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

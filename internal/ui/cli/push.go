@@ -11,6 +11,7 @@ import (
 
 	"github.com/roeehrl/hopsesh/internal/app"
 	"github.com/roeehrl/hopsesh/internal/config"
+	"github.com/roeehrl/hopsesh/internal/core/host"
 	"github.com/roeehrl/hopsesh/internal/core/move"
 	"github.com/roeehrl/hopsesh/internal/core/serve"
 	"github.com/roeehrl/hopsesh/sdk/agent"
@@ -169,6 +170,25 @@ func peerCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().Bool("stdio", false, "speak the peer protocol on standard input and output")
+	return cmd
+}
+
+// sqlCmd reads one of this machine's databases for hopsesh on another (host.ServeSQL).
+func sqlCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:    "sql",
+		Short:  "Read an agent's database for hopsesh on another machine (started by it over SSH)",
+		Hidden: true,
+		Args:   cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if stdio, _ := cmd.Flags().GetBool("stdio"); !stdio {
+				_, err := fmt.Fprintln(cmd.OutOrStdout(), host.SQLProtocolLine())
+				return err
+			}
+			return host.ServeSQL(cmd.Context(), cmd.InOrStdin(), cmd.OutOrStdout())
+		},
+	}
+	cmd.Flags().Bool("stdio", false, "answer one request on standard input and output")
 	return cmd
 }
 

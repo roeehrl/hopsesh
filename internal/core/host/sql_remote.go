@@ -23,6 +23,7 @@ import (
 const (
 	tierSQLite3 = "sqlite3" // the sqlite3 shell, 3.37 or newer (-safe), marking BLOBs
 	tierPython3 = "python3" // python3 -I with a fixed script, with SQLite's authorizer
+	tierHopsesh = "hopsesh" // Windows: hopsesh there reads it (sql_hopsesh.go)
 	tierNone    = "none"    // neither: the module falls back to its agent's own program
 )
 
@@ -53,8 +54,8 @@ code=$({ { "$@"; echo $? >&5; } | head -c "$lim" >&4; } 5>&1)
 exit "${code:-1}"`
 
 // SQL returns the machine's database reader, or nil when the machine has none: a
-// snapshot, Windows over SSH, or a machine with neither a sqlite3 shell that marks BLOBs
-// (3.37+) nor python3.
+// snapshot, a machine with neither a sqlite3 shell that marks BLOBs (3.37+) nor python3,
+// or a Windows one without a hopsesh that reads databases for another (sql_hopsesh.go).
 // agent.Confine limits it to a module's tables (Only); on another machine only a limited
 // reader reads.
 func (m *Machine) SQL() agent.SQL {
@@ -64,7 +65,10 @@ func (m *Machine) SQL() agent.SQL {
 	case m.Local:
 		return localSQL{}
 	case m.Facts.OS == "windows":
-		return nil
+		if tier, _ := m.sqlTierOf(); tier != tierHopsesh {
+			return nil
+		}
+		return hopseshSQL{m: m}
 	}
 	if tier, _ := m.sqlTierOf(); tier == tierNone {
 		return nil
@@ -86,17 +90,25 @@ func (m *Machine) sqlTierOf() (string, bool) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
+	if m.Facts.OS == "windows" {
+		return m.windowsTier(ctx), false
+	}
 	res, err := m.sqlRunner().Run(ctx, []string{"sh", "-c", sqlProbeScript}, agent.RunOptions{})
 	if err != nil {
-		if m.Log != nil {
-			m.Log.Warn("probing SQL tools", "machine", m.Name, "err", err)
-		}
-		m.sqlFailed = time.Now()
+		m.sqlProbeFailed(err)
 		return tierNone, false
 	}
 	m.sqlFailed = time.Time{}
 	m.sqlTier, m.sqlPython = pickSQLTier(string(res.Stdout))
 	return m.sqlTier, m.sqlPython
+}
+
+// sqlProbeFailed keeps a failed probe for sqlProbeRetry. The caller holds sqlMu.
+func (m *Machine) sqlProbeFailed(err error) {
+	if m.Log != nil {
+		m.Log.Warn("probing SQL tools", "machine", m.Name, "err", err)
+	}
+	m.sqlFailed = time.Now()
 }
 
 // sqlRunner runs the remote readers' programs: the machine's own Exec, or a stand-in.
@@ -292,7 +304,7 @@ var errClosedWAL = errors.New("a closed WAL database")
 // (errClosedWAL): failing python3 too, the module then reads with its agent's own program
 // (ErrUnsupported), as on a machine without them.
 func (s remoteSQL) read(ctx context.Context, db string, run func(uri string) error) error {
-	// A remote database path is always a POSIX one (Windows has no reader).
+	// This path is always a POSIX one (hopsesh reads on Windows: sql_hopsesh.go).
 	uri := "file:" + uriPath(db, false) + "?mode=ro"
 	err := retryBusy(ctx, func() error { return run(uri) })
 	if !errors.Is(err, errCantOpen) || s.m.Conn == nil && s.m.fs == nil {
@@ -558,8 +570,8 @@ func readJSONObject(dec *json.Decoder) ([]string, agent.Row, error) {
 }
 
 // jsonValue is a JSON value as a Row value: whole numbers int64, other numbers float64,
-// strings, null nil, and bytes for {"b64": …} (the python3 script's BLOBs) and {"hex": …}
-// (the sqlite3 shell's, markedBlobs).
+// strings, null nil, bytes for {"b64": …} (the python3 script's BLOBs and hopsesh's) and
+// {"hex": …} (the sqlite3 shell's, markedBlobs), and a string for {"t64": …} (sqlJSON).
 func jsonValue(raw json.RawMessage) (any, error) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
@@ -583,6 +595,10 @@ func jsonValue(raw json.RawMessage) (any, error) {
 		}
 		if s, ok := x["hex"].(string); ok && len(x) == 1 {
 			return hex.DecodeString(s)
+		}
+		if s, ok := x["t64"].(string); ok && len(x) == 1 {
+			b, err := base64.StdEncoding.DecodeString(s)
+			return string(b), err
 		}
 	}
 	return nil, fmt.Errorf("unexpected value %s", raw)
@@ -694,35 +710,14 @@ func (s remoteSQL) python3(ctx context.Context, db, uri string, stmts []agent.St
 // parsePythonJSON reads the python3 script's output.
 func parsePythonJSON(out []byte, n int) ([]agent.Rows, error) {
 	var doc struct {
-		Results []struct {
-			Columns []string            `json:"columns"`
-			Rows    [][]json.RawMessage `json:"rows"`
-		} `json:"results"`
+		Results []sqlResult `json:"results"`
 	}
 	if err := json.Unmarshal(out, &doc); err != nil {
 		return nil, fmt.Errorf("reading the python3 output: %w", err)
 	}
-	if len(doc.Results) != n {
-		return nil, errors.New("reading the python3 output: a result is missing")
+	rows, err := rowsOf(doc.Results, n)
+	if err != nil {
+		return nil, fmt.Errorf("reading the python3 output: %w", err)
 	}
-	results := make([]agent.Rows, 0, n)
-	for _, r := range doc.Results {
-		rows := agent.Rows{Columns: r.Columns, Rows: make([]agent.Row, 0, len(r.Rows))}
-		for _, vals := range r.Rows {
-			if len(vals) != len(r.Columns) {
-				return nil, errors.New("reading the python3 output: a row and its columns differ")
-			}
-			row := agent.Row{}
-			for i, raw := range vals {
-				v, err := jsonValue(raw)
-				if err != nil {
-					return nil, fmt.Errorf("reading the python3 output: %w", err)
-				}
-				row[r.Columns[i]] = v
-			}
-			rows.Rows = append(rows.Rows, row)
-		}
-		results = append(results, rows)
-	}
-	return results, nil
+	return rows, nil
 }

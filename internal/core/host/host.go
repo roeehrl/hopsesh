@@ -65,6 +65,8 @@ type Machine struct {
 	sqlPython bool       // it has python3 (sql_remote.go)
 	sqlFailed time.Time  // when the last probe failed
 	sqlExec   agent.Exec // stands in for SSH in tests of the remote SQL tiers
+	sqlLine   string     // the command line of hopsesh's reader there, on Windows (sql_hopsesh.go)
+	sqlServe  sqlServer  // stands in for hopsesh there in tests (sql_hopsesh.go)
 }
 
 // FS returns the machine's filesystem (opening SFTP on first use for a remote machine).

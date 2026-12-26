@@ -117,7 +117,8 @@ func remoteMachine(os string, exec agent.Exec) *Machine {
 }
 
 // A machine reached over SSH reads with the best tool it has, probed once and kept; with
-// neither, or on Windows, it has no reader and the module falls back.
+// neither, or on Windows without hopsesh (sql_hopsesh_test.go), it has no reader and the
+// module falls back.
 func TestRemoteSQLTierSelection(t *testing.T) {
 	ctx := context.Background()
 	db := "/home/u/.local/share/agent/agent.db"
@@ -201,7 +202,7 @@ func TestRemoteSQLTierSelection(t *testing.T) {
 	t.Run("windows", func(t *testing.T) {
 		f := &fakeTools{probe: "sqlite3 3.45.1\n"}
 		if remoteMachine("windows", f).SQL() != nil || len(f.calls) != 0 {
-			t.Fatal("Windows over SSH reads with the API, never a shell")
+			t.Fatal("Windows over SSH never reads with a shell")
 		}
 	})
 }

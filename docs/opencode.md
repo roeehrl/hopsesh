@@ -17,8 +17,8 @@ hopsesh is not affiliated with Anomaly, the makers of OpenCode.
 - The protection plugin (below) needs OpenCode 2.2.7 or newer.
 - On another machine, only an SSH server, as for the other agents. hopsesh reads OpenCode's
   database there with `sqlite3` or `python3` when one is installed, and otherwise through
-  OpenCode's own commands, which is slower. Windows machines are read the slow way, and have
-  not been tried yet.
+  OpenCode's own commands, which is slower. A Windows machine is read by hopsesh there when
+  it has a version that can (after 0.12.0), and otherwise the slow way.
 
 hopsesh finds `opencode` on your PATH and in the usual install folders (Homebrew, npm,
 `~/.opencode/bin`). It counts OpenCode as installed once OpenCode has made its data folder,
