@@ -371,6 +371,9 @@ func summaryTime(s string) time.Time {
 
 // uriPath is a file:// URI's path in the machine's own form ("" for another URI).
 func uriPath(h agent.Host, uri string) string {
+	if p, ok := strings.CutPrefix(uri, "file://"); ok && h.Path().Sep() == `\` && len(p) > 2 && p[1] == ':' && p[2] == '\\' {
+		return h.Path().Clean(p) // file://C:\src, as hopsesh up to 0.12.2 wrote it
+	}
 	u, err := url.Parse(uri)
 	if err != nil || u.Scheme != "file" || u.Path == "" {
 		return ""

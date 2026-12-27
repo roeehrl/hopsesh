@@ -281,14 +281,21 @@ func idText(s string, ren map[string]string) string {
 }
 
 // pathMappings are a move's mappings with the forms agy also writes paths in: a file://
-// URI's (percent-encoded), and a JSON string's (escaped) where those differ from the path.
+// URI (percent-encoded or not), and a JSON string's (escaped) where it differs from the
+// path. A URI is mapped with its scheme, so it is matched before the path inside it: that
+// path alone would become a Windows one (file://C:\src, which is no URI).
 func pathMappings(maps []agent.Mapping) []agent.Mapping {
 	out := slices.Clone(maps)
 	for _, m := range maps {
 		if m.From == m.To {
 			continue
 		}
-		if f, t := uriEscape(m.From), uriEscape(m.To); f != m.From || t != m.To {
+		f, t := uriEscape(m.From), uriEscape(m.To)
+		out = append(out, agent.Mapping{From: "file://" + f, To: "file://" + t})
+		if pf, pt := uriSlash(m.From), uriSlash(m.To); pf != f {
+			out = append(out, agent.Mapping{From: "file://" + pf, To: "file://" + pt})
+		}
+		if f != m.From {
 			out = append(out, agent.Mapping{From: f, To: t})
 		}
 		if f, t := jsonEscape(m.From), jsonEscape(m.To); f != m.From || t != m.To {
@@ -299,12 +306,15 @@ func pathMappings(maps []agent.Mapping) []agent.Mapping {
 }
 
 // uriEscape is a path as a file:// URI holds it (without the scheme).
-func uriEscape(p string) string {
+func uriEscape(p string) string { return (&url.URL{Path: uriSlash(p)}).EscapedPath() }
+
+// uriSlash is uriEscape's path before it is percent-encoded: C:\src is /C:/src.
+func uriSlash(p string) string {
 	slash := strings.ReplaceAll(p, `\`, "/")
 	if len(slash) > 1 && slash[1] == ':' {
 		slash = "/" + slash
 	}
-	return (&url.URL{Path: slash}).EscapedPath()
+	return slash
 }
 
 // jsonEscape is a string as a JSON string holds it (without the quotes).
