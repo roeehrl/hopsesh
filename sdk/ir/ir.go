@@ -250,6 +250,10 @@ type WriteRequest struct {
 	Expect Cursor `json:"expect"`
 	Header Header `json:"header"`
 	Items  []Item `json:"items"`
+	// Capacity is what this write may add, measured before the operation wrote anything.
+	// A writer checks Items against it and does not measure again: what the operation has
+	// written so far would change the answer. nil: the writer measures.
+	Capacity *Capacity `json:"capacity,omitempty"`
 
 	// Optional graph fields for writing child sub-sessions, forks, or roots with rosters.
 	ParentID      string         `json:"parentId,omitempty"`

@@ -27,12 +27,11 @@ func (m *Module) Profile(agent.Install) ir.Profile {
 // those events). Paginated appends preserve contiguous native ordinals.
 func (m *Module) Write(ctx context.Context, h agent.Host, in agent.Install, req ir.WriteRequest) (ir.WriteResult, error) {
 	fsys, pa := h.FS(), h.Path()
-	capacity, err := m.ContextCapacity(ctx, h, in, nil)
-	if err != nil {
-		return ir.WriteResult{}, err
-	}
-	if err = capacity.Check(req.Items); err != nil {
-		return ir.WriteResult{}, err
+	var err error
+	if req.Mode == ir.WriteNew {
+		if err = agent.CheckWrite(ctx, m, h, in, nil, req); err != nil {
+			return ir.WriteResult{}, err
+		}
 	}
 
 	var file string
@@ -151,11 +150,7 @@ func (m *Module) Write(ctx context.Context, h agent.Host, in agent.Install, req 
 			}
 		}
 
-		capacity, err = m.ContextCapacity(ctx, h, in, &agent.Summary{Path: file})
-		if err != nil {
-			return ir.WriteResult{}, err
-		}
-		if err = capacity.Check(req.Items); err != nil {
+		if err = agent.CheckWrite(ctx, m, h, in, &agent.Summary{Path: file}, req); err != nil {
 			return ir.WriteResult{}, err
 		}
 		from = fi.Size()

@@ -33,11 +33,7 @@ func (m *Module) WriteChild(ctx context.Context, h agent.Host, in agent.Install,
 	case ir.WriteAppend:
 		return m.writeChildAppend(ctx, h, in, homeRoot, req)
 	case ir.WriteNew:
-		capacity, err := m.ContextCapacity(ctx, h, in, nil)
-		if err != nil {
-			return ir.WriteResult{}, err
-		}
-		if err = capacity.Check(req.Items); err != nil {
+		if err := agent.CheckWrite(ctx, m, h, in, nil, req); err != nil {
 			return ir.WriteResult{}, err
 		}
 		childDir, err := fsys.RealPath(req.Header.CWD)
@@ -263,11 +259,7 @@ func (m *Module) writeChildAppend(ctx context.Context, h agent.Host, in agent.In
 		}
 	}
 
-	capacity, err := m.ContextCapacity(ctx, h, in, &sum)
-	if err != nil {
-		return ir.WriteResult{}, err
-	}
-	if err = capacity.Check(req.Items); err != nil {
+	if err := agent.CheckWrite(ctx, m, h, in, &sum, req); err != nil {
 		return ir.WriteResult{}, err
 	}
 

@@ -76,6 +76,12 @@ func TestReadWriteAndRecover(t *testing.T) {
 			{Role: ir.RoleAgent, Text: "Missing import in main.go; I fixed it."},
 		},
 	}
+	// A write goes by the capacity the transfer planned for it.
+	small := req
+	small.Capacity = &ir.Capacity{Window: 100}
+	if _, err := mod.Write(ctx, h, in, small); err == nil {
+		t.Fatal("a write over the capacity it was given was accepted")
+	}
 	res, err := mod.Write(ctx, h, in, req)
 	if err != nil {
 		t.Fatal(err)

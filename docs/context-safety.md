@@ -81,12 +81,15 @@ estimate. It does not use the old bytes/4 heuristic or claim exact tokenizer mea
 A transfer uses at most 30% of the window. Existing active context reduces that allowance;
 30% of the window is reserved for instructions, tools and the next response.
 
-The fallback window is 64,000 tokens, explicitly labeled unverified. Codex's selected
-configuration profile can lower this using `model_context_window` or
-`model_auto_compact_token_limit`; a configured larger value never raises the fallback.
-Claude uses the fallback because account/model entitlements are not reliably observable
-through the supported local interfaces. This is deliberately conservative, not a promise
-about arbitrary custom model providers or arbitrary project/tool instruction sizes.
+The fallback window is 64,000 tokens, explicitly labeled unverified. Codex's window is the
+one it reported in the session, or in the newest of its rollouts that reports one; its
+selected configuration profile can lower this using `model_context_window` or
+`model_auto_compact_token_limit`, and a configured larger value never raises it. Claude's is
+the documented window of the model its settings name, else of the model in its newest
+transcripts. Sessions hopsesh wrote say nothing about either until the agent answers in them,
+so they are looked at last. Without evidence the fallback applies. This is deliberately
+conservative, not a promise about arbitrary custom model providers or arbitrary project/tool
+instruction sizes.
 
 For Codex, active context counts response items once, excluding their duplicate UI events.
 A verified `replacement_history` resets the active-context count; a compacted record without
@@ -103,10 +106,16 @@ the conversation held, plus that call's reply), else that call's token counts an
 table of model windows, else the fallback. No adapter equates archive file size with active
 context.
 
-Planning counts the final text after path mapping, redaction, notes and framing. Application
-rechecks the source revision, destination cursor and capacity. The native writer checks
-again, including for cloud fetch/adoption appends. Configuration fingerprints also detect model changes even when the fallback stays the
-same. A changed configuration requires a fresh plan. Readers check cancellation and reject transcripts beyond a 256 MiB analysis limit
+Planning counts the final text after path mapping, redaction, notes and framing. Before
+anything is written, application rechecks the source revision, the destination cursor and,
+for every session it is about to write, that the content still fits what the destination
+takes now. A changed model or window setting requires a fresh plan; other changes to the
+agent's settings files do not. The writes then go by the capacity the plan was made for
+(`ir.WriteRequest.Capacity`) and do not measure again: the sessions a transfer has written so
+far would change the answer. A module's writer checks with `agent.CheckWrite`, which measures
+only when the request carries no capacity.
+
+Readers check cancellation and reject transcripts beyond a 256 MiB analysis limit
 instead of silently truncating them. Native readers retain tool output for the portable
 archive; the working-context renderer applies tool-output limits separately.
 

@@ -28,7 +28,6 @@ func (m *Module) ContextCapacity(ctx context.Context, h agent.Host, in agent.Ins
 		return c, err
 	}
 	if err == nil {
-		c.ConfigHash = fmt.Sprintf("%x", sha256.Sum256(raw))
 		var cfg struct {
 			Model    string `toml:"model"`
 			Window   int    `toml:"model_context_window"`
@@ -60,19 +59,24 @@ func (m *Module) ContextCapacity(ctx context.Context, h agent.Host, in agent.Ins
 				configured = v
 			}
 		}
+		// Only what the window can come from: Codex writes other settings to this file
+		// while it is used (a trusted folder, a notice seen), and those must not make a
+		// plan stale.
+		if cfg.Model != "" || configured > 0 {
+			c.ConfigHash = fmt.Sprintf("%x", sha256.Sum256(fmt.Appendf(nil, "%s\x00%d", cfg.Model, configured)))
+		}
 	}
 	// Codex records the window it actually serves in its token_count events. Use the
 	// session's own, or for a new session the newest rollouts'; configuration still lowers it.
-	observedFrom := []string{}
+	observed := 0
 	if s != nil {
-		observedFrom = append(observedFrom, s.Path)
+		observed = observedWindow(h.FS(), s.Path)
 	}
-	observedFrom = append(observedFrom, recentRollouts(h, in, 5)...)
-	for _, p := range observedFrom {
-		if w := observedWindow(h.FS(), p); w > 0 {
-			c.Window, c.Source = w, "window reported by Codex in its own rollout"
-			break
-		}
+	if observed == 0 {
+		observed = newestWindow(h, in)
+	}
+	if observed > 0 {
+		c.Window, c.Source = observed, "window reported by Codex in its own rollout"
 	}
 	if configured > 0 && configured < c.Window {
 		c.Window, c.Source = configured, "destination config.toml (bounded by "+c.Source+")"
@@ -144,35 +148,65 @@ func observedWindow(fsys agent.FS, p string) int {
 	return w
 }
 
-// recentRollouts are the newest rollout files (sessions/YYYY/MM/DD/*.jsonl).
-func recentRollouts(h agent.Host, in agent.Install, limit int) []string {
+// How many rollouts are read for the window Codex serves: its own sessions, then those
+// hopsesh wrote (which report one once Codex has answered in them).
+const (
+	ownRollouts     = 20
+	writtenRollouts = 20
+)
+
+// newestWindow is the window the newest rollout that reports one was served
+// (sessions/YYYY/MM/DD/*.jsonl, newest first), 0 when none does. A rollout hopsesh wrote
+// reports none until Codex answers in it, so those are read last: a move of many sessions
+// must not hide the ones that do.
+func newestWindow(h agent.Host, in agent.Install) int {
 	fsys, pa := h.FS(), h.Path()
-	var out []string
-	var walk func(dir string, depth int)
-	walk = func(dir string, depth int) {
+	archived := agent.ArchivedSessions(h, in.Root(home))
+	var written []string
+	window, read := 0, 0
+	var walk func(dir string, depth int) bool // false: stop
+	walk = func(dir string, depth int) bool {
 		entries, err := fsys.ReadDir(dir)
 		if err != nil {
-			return
+			return true
 		}
-		if depth == 3 {
-			sort.Slice(entries, func(i, j int) bool { return entries[i].ModTime().After(entries[j].ModTime()) })
+		if depth < 3 {
+			sort.Slice(entries, func(i, j int) bool { return entries[i].Name() > entries[j].Name() })
 			for _, e := range entries {
-				if len(out) < limit && !e.IsDir() && strings.HasSuffix(e.Name(), ".jsonl") {
-					out = append(out, pa.Join(dir, e.Name()))
+				if e.IsDir() && !walk(pa.Join(dir, e.Name()), depth+1) {
+					return false
 				}
 			}
-			return
+			return true
 		}
-		sort.Slice(entries, func(i, j int) bool { return entries[i].Name() > entries[j].Name() })
+		sort.Slice(entries, func(i, j int) bool { return entries[i].ModTime().After(entries[j].ModTime()) })
 		for _, e := range entries {
-			if len(out) >= limit {
-				return
+			name, ok := strings.CutSuffix(e.Name(), ".jsonl")
+			if !ok || e.IsDir() {
+				continue
 			}
-			if e.IsDir() {
-				walk(pa.Join(dir, e.Name()), depth+1)
+			p := pa.Join(dir, e.Name())
+			if len(name) >= 36 && archived[agent.SessionID(name[len(name)-36:])] {
+				if len(written) < writtenRollouts {
+					written = append(written, p)
+				}
+				continue
+			}
+			if window = observedWindow(fsys, p); window > 0 {
+				return false
+			}
+			if read++; read >= ownRollouts {
+				return false
 			}
 		}
+		return true
 	}
 	walk(pa.Join(in.Root(home), "sessions"), 0)
-	return out
+	for _, p := range written {
+		if window > 0 {
+			break
+		}
+		window = observedWindow(fsys, p)
+	}
+	return window
 }
