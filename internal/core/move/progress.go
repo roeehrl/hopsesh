@@ -149,7 +149,7 @@ func (e *RollbackError) Error() string {
 		problem := strings.TrimPrefix(e.Problem.Error(), "undo was incomplete:")
 		return fmt.Sprintf("%v\nThe automatic rollback did not finish, so part of what this wrote is still there:%s\nTo remove the rest, run: %s", e.Cause, indentLines(problem), e.UndoCommand())
 	}
-	return fmt.Sprintf("%v\nhopsesh rolled back everything this wrote (%d change(s)), so nothing of it is left.", e.Cause, e.Changes)
+	return fmt.Sprintf("%s.\nhopsesh rolled back everything this wrote (%d change(s)), so nothing of it is left.", strings.TrimRight(e.Cause.Error(), ". \n"), e.Changes)
 }
 
 func (e *RollbackError) Unwrap() error { return e.Cause }

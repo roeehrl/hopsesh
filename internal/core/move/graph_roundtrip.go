@@ -53,6 +53,7 @@ type plannedChildLineage struct {
 	fullNodes       []ir.Node
 	deltaNodes      []ir.Node
 	capacity        ir.Capacity
+	targetSummary   agent.Summary // the session an append adds to
 	needsReturnHop  bool
 	snapshotFork    bool
 }
@@ -402,6 +403,7 @@ func prepareGraphRoundTrip(
 							pc.targetCWD = nonEmpty(dstRep.CWD, nonEmpty(dstSeg.Header.CWD, resolveChildCWD(p, in, *gn, srcHost, targetHost)))
 							pc.expect = dstSeg.Cursor
 							pc.capacity = childCap
+							pc.targetSummary = dstSum
 							pc.deltaNodes = deltaNodes
 							gn.Segment.Nodes = deltaNodes
 							usedIDs[pc.targetID] = true

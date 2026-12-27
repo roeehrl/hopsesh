@@ -688,6 +688,7 @@ func applyGraphContinue(
 			AddedDirs:   gn.Workspace.AddedDirs,
 			Header:      hdr,
 			Items:       conv.Result.Items,
+			Capacity:    &conv.Result.Report.Capacity,
 		}
 		if isRoot {
 			req.OperationID = p.OperationID

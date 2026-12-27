@@ -630,7 +630,7 @@ func importThen(ctx context.Context, p *Plan, in Input, h agent.Host, j *journal
 	}
 	idReplica := p.manifest.Upsert(lineage.Replica{Endpoint: in.Target.Machine.Facts.Endpoint, Binding: in.Target.Install.BindingID(), Key: s.Key, Line: p.targetLine, Location: p.Target.Location, AgentVersion: in.Target.Install.Version, Time: seg.Header.Created})
 	p.manifest.ReplaceProjection(idReplica, seg.Cursor, projection, p.sourceState.Heads, []string{"vendor import; per-turn fidelity not verified"})
-	req := ir.WriteRequest{OperationID: p.OperationID, Mode: ir.WriteAppend, SessionID: string(id), TargetStore: p.Placement.TargetStore, Expect: seg.Cursor, Header: cp.header, Items: cp.items}
+	req := ir.WriteRequest{OperationID: p.OperationID, Mode: ir.WriteAppend, SessionID: string(id), TargetStore: p.Placement.TargetStore, Expect: seg.Cursor, Header: cp.header, Items: cp.items, Capacity: &capacity}
 	if err = operationRequest(env, p, req, nativeDst, ir.Cursor{}); err != nil {
 		return ir.WriteResult{}, err
 	}
@@ -656,10 +656,6 @@ func applyContinue(ctx context.Context, p *Plan, in Input, env Env) (_ *Result, 
 	if err != nil {
 		return nil, err
 	}
-	capacity, err := agent.CapacityFor(ctx, tgt.Module, preflightHost, tgt.Install, cp.AppendTo)
-	if err != nil {
-		return nil, err
-	}
 	if cp.AppendTo != nil {
 		if detector, ok := tgt.Module.(agent.LiveDetector); ok {
 			live, err := detector.Live(ctx, preflightHost, tgt.Install, []agent.SessionID{cp.AppendTo.Key.Session})
@@ -671,10 +667,7 @@ func applyContinue(ctx context.Context, p *Plan, in Input, env Env) (_ *Result, 
 			}
 		}
 	}
-	if capacity != cp.Report.Capacity {
-		return nil, fmt.Errorf("destination capacity changed since planning; refresh the plan")
-	}
-	if err = capacity.Check(cp.items); err != nil {
+	if err := verifyCapacity(ctx, p, in, preflightHost); err != nil {
 		return nil, err
 	}
 	for path, expect := range p.ExpectedDestination {
@@ -744,7 +737,7 @@ func applyContinue(ctx context.Context, p *Plan, in Input, env Env) (_ *Result, 
 	if cp.Via == ViaImport {
 		w, err = importThen(ctx, p, in, h, j, env, nativeDst, step)
 	} else {
-		req := ir.WriteRequest{OperationID: p.OperationID, Mode: ir.WriteNew, SessionID: string(p.Placement.Key.Session), TargetStore: p.Placement.TargetStore, Header: cp.header, Items: cp.items}
+		req := ir.WriteRequest{OperationID: p.OperationID, Mode: ir.WriteNew, SessionID: string(p.Placement.Key.Session), TargetStore: p.Placement.TargetStore, Header: cp.header, Items: cp.items, Capacity: &cp.Report.Capacity}
 		if cp.Relation == RelationAppend {
 			req.Mode, req.Expect = ir.WriteAppend, cp.expect
 		}

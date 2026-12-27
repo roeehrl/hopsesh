@@ -6,6 +6,21 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+### Fixed
+
+- **A session with many sub-sessions moves to Codex whole.** hopsesh worked out how much the
+  destination can take again before each session it wrote, from the agent's newest sessions.
+  After a few writes those were its own, which say nothing about the model, so a later
+  sub-session was refused for a window of 64,000 tokens and the whole move was rolled back.
+  The limit is now worked out once, before anything is written, for every agent.
+- **A move made after a large one is not shortened needlessly.** Sessions hopsesh wrote no
+  longer hide the window of the model that Codex or Claude Code uses.
+- **An unrelated settings change no longer stops a move.** Codex and Claude Code write to
+  their settings files while they are used, and a move planned before that failed with
+  "destination capacity changed since planning". Only a change of the model or its window
+  does that now, before anything is written.
+- The message about a conversation that does not fit is in plain words.
+
 ## [0.12.1] - 2026-12-27
 
 ### Fixed

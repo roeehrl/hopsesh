@@ -64,11 +64,7 @@ func (m *Module) Write(ctx context.Context, h agent.Host, in agent.Install, req 
 	if strings.TrimSpace(req.Header.CWD) == "" {
 		return ir.WriteResult{}, errors.New("an OpenCode session needs a folder to be imported in")
 	}
-	capacity, err := m.ContextCapacity(ctx, h, in, nil)
-	if err != nil {
-		return ir.WriteResult{}, err
-	}
-	if err := capacity.Check(req.Items); err != nil {
+	if err := agent.CheckWrite(ctx, m, h, in, nil, req); err != nil {
 		return ir.WriteResult{}, err
 	}
 	sid := writtenID(req)

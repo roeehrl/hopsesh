@@ -82,6 +82,7 @@ func portableWrite(ctx context.Context, h agent.Host, m agent.Module, in agent.I
 		return req, rendered, rolled, fmt.Errorf("preserving portable history: %w", err)
 	}
 	req.Items = rendered.Items
+	req.Capacity = &capacity
 	return req, rendered, rolled, nil
 }
 
@@ -172,4 +173,61 @@ func activeCopies(ctx context.Context, in Input, opt Options) []Copy {
 		}
 	}
 	return out
+}
+
+// verifyCapacity checks, before anything is written, that every session the plan writes
+// still fits where it goes: the settings the window comes from are the same, and what is
+// added fits what the destination takes now. It stops a transfer here rather than half way
+// through; the writes then go by the plan's own capacities (ir.WriteRequest.Capacity).
+func verifyCapacity(ctx context.Context, p *Plan, in Input, h agent.Host) error {
+	cp, tgt := p.Continue, in.Target
+	stale := func(planned ir.Capacity, s *agent.Summary, items []ir.Item) error {
+		now, err := agent.CapacityFor(ctx, tgt.Module, h, tgt.Install, s)
+		if err != nil {
+			return err
+		}
+		if now.ConfigHash != planned.ConfigHash || now.Unknown != planned.Unknown {
+			return fmt.Errorf("destination capacity changed since planning (the model settings differ); refresh the plan")
+		}
+		if err := now.Check(items); err != nil {
+			return fmt.Errorf("destination capacity changed since planning; refresh the plan: %w", err)
+		}
+		return nil
+	}
+	if err := stale(cp.Report.Capacity, cp.AppendTo, cp.items); err != nil {
+		return err
+	}
+	if p.Graph == nil {
+		return nil
+	}
+	// The other new sessions share one measurement: the largest has to fit.
+	var largest []ir.Item
+	var fresh *ir.Capacity
+	for i := range p.Graph.graph.Nodes {
+		n := &p.Graph.graph.Nodes[i]
+		conv, ok := p.Graph.converted.Nodes[n.ID]
+		if n.ID == p.Graph.graph.RootID || !ok {
+			continue
+		}
+		var pc *plannedChildLineage
+		if p.Graph.rt != nil {
+			pc = p.Graph.rt.children[n.ID]
+		}
+		planned, items := conv.Result.Report.Capacity, conv.Result.Items
+		switch {
+		case pc != nil && pc.relation == graphActionSame:
+		case pc != nil && pc.relation == graphActionAppend:
+			if err := stale(planned, &pc.targetSummary, items); err != nil {
+				return fmt.Errorf("sub-session %q: %w", nonEmpty(n.Title, n.ID), err)
+			}
+		default:
+			if fresh == nil || ir.ItemsCost(items) > ir.ItemsCost(largest) {
+				fresh, largest = &planned, items
+			}
+		}
+	}
+	if fresh == nil {
+		return nil
+	}
+	return stale(*fresh, nil, largest)
 }

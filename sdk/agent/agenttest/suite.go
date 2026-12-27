@@ -182,6 +182,9 @@ func Run(t *testing.T, m agent.Module, newHost func(t *testing.T) *FakeHost) {
 
 	if w, ok := m.(agent.Writer); ok {
 		t.Run("writer", func(t *testing.T) { runWriter(t, m, w, setup) })
+		if cs, ok := m.(agent.ContextSizer); ok {
+			t.Run("writer-capacity", func(t *testing.T) { runWriterCapacity(t, cs, w, setup) })
+		}
 	}
 
 	// A module that reads a database must cope with a host that cannot (a peer's snapshot,
@@ -618,6 +621,33 @@ func runWriter(t *testing.T, m agent.Module, w agent.Writer, setup func(t *testi
 		if !errors.Is(err, agent.ErrDiverged) {
 			t.Fatalf("an append at a stale cursor must fail with ErrDiverged, got %v", err)
 		}
+	}
+}
+
+// runWriterCapacity checks that a write goes by the capacity it is given, both ways: the
+// sessions a transfer has written so far change what a module would measure, and half a
+// session tree must not be refused for that.
+func runWriterCapacity(t *testing.T, cs agent.ContextSizer, w agent.Writer, setup func(t *testing.T) (*FakeHost, agent.Host, agent.Install, agent.Listing)) {
+	ctx := context.Background()
+	_, h, in, l := setup(t)
+	measured, err := cs.ContextCapacity(ctx, h, in, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 10, 2, 12, 0, 0, 0, time.UTC)
+	req := func(size int, c *ir.Capacity) ir.WriteRequest {
+		return ir.WriteRequest{Mode: ir.WriteNew, Header: ir.Header{CWD: l.Sessions[0].CWD, Title: "capacity", Created: now}, Capacity: c,
+			Items: []ir.Item{{Node: "n1", Role: ir.RoleUser, Time: now, Text: strings.Repeat("x", size)}, {Node: "n2", Role: ir.RoleAgent, Time: now, Text: "ok"}}}
+	}
+	over := measured.Allowance() + 1000
+	if _, err := w.Write(ctx, h, in, req(over, nil)); err == nil {
+		t.Fatal("a write over the measured capacity was accepted")
+	}
+	if _, err := w.Write(ctx, h, in, req(1000, &ir.Capacity{Window: 1000})); err == nil {
+		t.Fatal("a write over the capacity it was given was accepted")
+	}
+	if _, err := w.Write(ctx, h, in, req(over, &ir.Capacity{Window: measured.EffectiveWindow() * 4})); err != nil {
+		t.Fatalf("a write within the capacity it was given was refused: %v", err)
 	}
 }
 

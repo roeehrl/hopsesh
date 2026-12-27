@@ -64,7 +64,7 @@ func (c Capacity) Check(items []Item) error {
 		return fmt.Errorf("active context cannot be measured safely; create a bounded continuation instead")
 	}
 	if used := ItemsCost(items); used > c.Allowance() {
-		return fmt.Errorf("context capacity: incoming upper estimate %d exceeds allowance %d (existing %d, window %d; %s); create a bounded continuation", used, c.Allowance(), c.Existing, c.EffectiveWindow(), c.Source)
+		return fmt.Errorf("context capacity: this conversation needs up to %d tokens and at most %d may be added (the model's window is taken as %d, %d of it in use: %s); create a bounded continuation", used, c.Allowance(), c.EffectiveWindow(), c.Existing, c.Source)
 	}
 	return nil
 }

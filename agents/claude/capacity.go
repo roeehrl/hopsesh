@@ -29,18 +29,16 @@ func (m *Module) ContextCapacity(ctx context.Context, h agent.Host, in agent.Ins
 			Compact int `json:"autoCompactWindow"`
 		} `json:"modelSettings"`
 	}
-	// Hash every consulted settings scope so a plan cannot survive a changed
-	// project limit. Reads use the receiving machine, including over SSH.
+	// Every consulted settings scope counts, so a plan cannot survive a changed project
+	// limit. Reads use the receiving machine, including over SSH.
 	paths := []string{h.Path().Join(in.Root(home), "settings.json")}
 	if s != nil && s.CWD != "" {
 		paths = append(paths, h.Path().Join(s.CWD, ".claude", "settings.json"), h.Path().Join(s.CWD, ".claude", "settings.local.json"))
 	}
 	cfg.Env = map[string]string{}
-	rawConfig := []string{}
 	for _, path := range paths {
 		raw, e := h.FS().ReadFile(path, 1<<20)
 		if errors.Is(e, fs.ErrNotExist) {
-			rawConfig = append(rawConfig, "")
 			continue
 		}
 		if e != nil {
@@ -59,7 +57,6 @@ func (m *Module) ContextCapacity(ctx context.Context, h agent.Host, in agent.Ins
 		if part.Models != nil {
 			cfg.Models = part.Models
 		}
-		rawConfig = append(rawConfig, string(raw))
 	}
 	env := func(key string) string {
 		if v, ok := cfg.Env[key]; ok {
@@ -67,7 +64,9 @@ func (m *Module) ContextCapacity(ctx context.Context, h agent.Host, in agent.Ins
 		}
 		return h.Facts().Env[key]
 	}
-	config, _ := json.Marshal([]any{rawConfig, env("ANTHROPIC_MODEL"), env("CLAUDE_CODE_DISABLE_1M_CONTEXT"), env("CLAUDE_CODE_AUTO_COMPACT_WINDOW")})
+	// Only what the window can come from: the rest of these files changes while Claude Code
+	// is used (a permission allowed, a hook installed), and must not make a plan stale.
+	config, _ := json.Marshal([]any{cfg.Model, cfg.Compact, cfg.Models, env("ANTHROPIC_MODEL"), env("CLAUDE_CODE_DISABLE_1M_CONTEXT"), env("CLAUDE_CODE_AUTO_COMPACT_WINDOW")})
 	c.ConfigHash = fmt.Sprintf("%x", sha256.Sum256(config))
 	c.Model = cfg.Model
 	if v := env("ANTHROPIC_MODEL"); v != "" {
@@ -150,8 +149,17 @@ func (m *Module) ContextCapacity(ctx context.Context, h agent.Host, in agent.Ins
 	return c, nil
 }
 
+// How many transcripts are read for the model an account uses: Claude Code's own, then
+// those hopsesh wrote (which name one once Claude Code has answered in them).
+const (
+	ownTranscripts     = 20
+	writtenTranscripts = 20
+)
+
 // recentModel is the model of the newest assistant record in the most recently written
-// transcripts, read from their tails only.
+// transcripts, read from their tails only. A transcript hopsesh wrote from another agent
+// names none until Claude Code answers in it, so those are read last: a move of many
+// sessions must not hide the ones that do.
 func recentModel(h agent.Host, in agent.Install) string {
 	fsys, pa := h.FS(), h.Path()
 	projects := pa.Join(in.Root(home), "projects")
@@ -179,7 +187,16 @@ func recentModel(h agent.Host, in agent.Install) string {
 		}
 	}
 	sort.Slice(files, func(i, j int) bool { return files[i].mod > files[j].mod })
-	for _, f := range files[:min(len(files), 5)] {
+	archived := agent.ArchivedSessions(h, in.Root(home))
+	var own, written []file
+	for _, f := range files {
+		if archived[agent.SessionID(strings.TrimSuffix(pa.Base(f.path), ".jsonl"))] {
+			written = append(written, f)
+		} else {
+			own = append(own, f)
+		}
+	}
+	for _, f := range append(own[:min(len(own), ownTranscripts)], written[:min(len(written), writtenTranscripts)]...) {
 		if m := tailModel(fsys, f.path); m != "" {
 			return m
 		}
