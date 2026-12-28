@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+### Fixed
+
+- **An Antigravity conversation moved from macOS or Linux to Windows keeps its folder.**
+  hopsesh wrote the folder's address in a form that is not one (`file://D:\app` for
+  `file:///D:/app`), so the conversation had no folder there, and named the wrong one once it
+  was moved back. Copies made before are read right too.
+
 ## [0.12.2] - 2026-12-27
 
 ### Fixed
