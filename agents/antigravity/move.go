@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/roeehrl/hopsesh/sdk/agent"
+	"github.com/roeehrl/hopsesh/sdk/ir"
 )
 
 // A conversation moves as files: its conversation file (convfile.go) at its anchor,
@@ -236,7 +237,7 @@ func familyOf(ctx context.Context, h agent.Host, st store, root string) ([]strin
 					continue
 				}
 				cid := strings.TrimSuffix(e.Name(), ".json")
-				if b, rerr := h.FS().ReadFile(h.Path().Join(dir, e.Name()), 256<<10); rerr == nil {
+				if b, rerr := h.FS().ReadFile(h.Path().Join(dir, e.Name()), 16<<20); rerr == nil {
 					var sc subagentSidecarJSON
 					if json.Unmarshal(b, &sc) == nil && sc.ConversationID != "" {
 						cid = sc.ConversationID
@@ -383,9 +384,9 @@ func (m *Module) Materialize(ctx context.Context, h agent.Host, in agent.Install
 
 // exportConv is a conversation's file, from its database in one snapshot.
 func exportConv(ctx context.Context, h agent.Host, st store, hdr convHeader) ([]byte, error) {
-	rows, err := readRows(ctx, h, st.db(h, hdr.ID))
+	rows, err := readRows(ctx, h, st.db(h, hdr.ID), fileRead, agent.FileSQLLimits(ctx))
 	if err != nil {
-		return nil, err
+		return nil, agent.SQLTooLarge(ctx, err, ir.StageNative)
 	}
 	hdr.UserVersion = convUserVersion
 	if hdr.Root == "" { // the root: its family's trajectory ids

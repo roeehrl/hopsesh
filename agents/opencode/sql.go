@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/roeehrl/hopsesh/sdk/agent"
+	"github.com/roeehrl/hopsesh/sdk/ir"
 )
 
 // The module's queries. Each names only allowed tables and columns (the permission
@@ -170,16 +171,17 @@ func (r sqlReader) list(ctx context.Context) ([]listed, error) {
 
 // transcript is a session with its settled messages, read in one snapshot.
 func (r sqlReader) transcript(ctx context.Context, sid agent.SessionID) (session, []message, error) {
+	lim := agent.HistorySQLLimits(ctx)
 	stmts := []agent.Statement{
 		{Query: r.schema.sessionQuery(), Args: []any{string(sid)}},
-		{Query: messagesQuery, Args: []any{string(sid)}},
+		{Query: messagesQuery, Args: []any{string(sid)}, Limits: lim},
 	}
 	if r.schema.parts {
-		stmts = append(stmts, agent.Statement{Query: partsQuery, Args: []any{string(sid)}})
+		stmts = append(stmts, agent.Statement{Query: partsQuery, Args: []any{string(sid)}, Limits: lim})
 	}
 	rs, err := r.sq.Batch(ctx, r.db, stmts)
 	if err != nil {
-		return session{}, nil, err
+		return session{}, nil, agent.SQLTooLarge(ctx, err, ir.StageRead)
 	}
 	rs = append(rs, agent.Rows{})
 	if len(rs[0].Rows) == 0 {

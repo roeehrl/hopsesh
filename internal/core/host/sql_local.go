@@ -86,7 +86,7 @@ func (s localSQL) batch(ctx context.Context, db string, stmts []agent.Statement)
 		return nil, sqlError(err)
 	}
 	defer func() { _ = tx.Rollback() }() // after Commit, ErrTxDone
-	budget := agent.NewSQLBudget()
+	budget := agent.NewSQLBudget(stmts)
 	out := make([]agent.Rows, 0, len(stmts))
 	for _, st := range stmts {
 		rs, err := tx.QueryContext(ctx, st.Query, st.Args...)

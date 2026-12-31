@@ -67,7 +67,10 @@ func statOf(fsys agent.FS, path string) (statKey, error) {
 	return statKey{Size: info.Size(), Modified: info.ModTime()}, nil
 }
 
-// boundedMemo is a small process-wide cache, cleared when full.
+// boundedMemo is a small process-wide cache, cleared when full. Its keys name what was
+// read (a copy, a family), never its version, which the value holds: a session someone
+// works in changes every few seconds, and a key per version kept every one of them, for
+// gigabytes in a process that runs for days.
 type boundedMemo[V any] struct {
 	mu    sync.Mutex
 	limit int
@@ -219,6 +222,7 @@ var errRecalled = errors.New("observation recalled")
 // copyObservation is one copy's observation against its family's committed receipts:
 // what it found and the records observing added to the in-memory graph.
 type copyObservation struct {
+	version      string // what it was observed from (copyObservationVersion)
 	state        lineage.State
 	valid        bool
 	agentAnchors map[string]bool
@@ -264,8 +268,14 @@ func committedPrint(inv *Inventory, family string) string {
 	return fmt.Sprintf("%x", sha256.Sum256(b))
 }
 
-func copyObservationKey(committed string, e Entry, st statKey, in agent.Install, r lineage.Replica, id lineage.ReplicaID) string {
-	b, _ := json.Marshal([]any{committed, e.Machine, e.Session.Key.String(), e.Session.Path, st, in.BindingID(), in.Version, r.Binding, id})
+// copyObservationKey names a copy as one of its family's branches; copyObservationVersion
+// is everything its observation depends on that changes.
+func copyObservationKey(e Entry, in agent.Install, r lineage.Replica, id lineage.ReplicaID) string {
+	return strings.Join([]string{e.Machine, e.Session.Key.String(), e.Session.Path, in.BindingID(), r.Binding, string(id)}, "\x00")
+}
+
+func copyObservationVersion(committed string, st statKey, in agent.Install) string {
+	b, _ := json.Marshal([]any{committed, st, in.Version})
 	return fmt.Sprintf("%x", sha256.Sum256(b))
 }
 
@@ -321,26 +331,36 @@ func (r graphRecords) since(before graphRecords) graphRecords {
 	return out
 }
 
-type mergedGraph struct{ graph *lineage.Manifest } // nil: the receipts conflict
+type mergedGraph struct {
+	version string            // its receipts (committedPrint)
+	graph   *lineage.Manifest // nil: the receipts conflict
+}
 
 var committedGraphs = &boundedMemo[mergedGraph]{limit: 256}
 
 // committedGraph merges a family's receipts once per version of them and returns a copy
 // observation may extend (its record lists are its own; records are never edited).
 func committedGraph(inv *Inventory, family string, rows []int) *lineage.Manifest {
-	key := committedPrint(inv, family)
+	// The family as these rows see it: a listing of this machine only and one of every
+	// machine merge different receipts.
+	ids := make([]string, 0, len(rows)+1)
+	for _, i := range rows {
+		ids = append(ids, EntryIdentity(inv.Entries[i].Machine, inv.Entries[i].Session.Key.String()))
+	}
+	slices.Sort(ids)
+	key, version := strings.Join(append(ids, family), "\x00"), committedPrint(inv, family)
 	c, ok := committedGraphs.get(key)
-	if !ok {
+	if !ok || c.version != version {
 		var g *lineage.Manifest
 		for _, i := range rows {
 			if g == nil {
-				g = inv.Entries[i].Lineage.Clone()
+				g = shareRecords(inv.Entries[i].Lineage)
 			} else if g.Merge(inv.Entries[i].Lineage) != nil {
 				g = nil
 				break
 			}
 		}
-		c = mergedGraph{g}
+		c = mergedGraph{version, g}
 		committedGraphs.put(key, c)
 	}
 	if c.graph == nil {
@@ -357,6 +377,14 @@ func recordCopy(g *lineage.Manifest, branch string) *lineage.Manifest {
 	c.Branch = branch
 	c.Branches, c.Replicas, c.Revisions, c.States, c.Hops, c.Compensations, c.Cleanups = slices.Clone(g.Branches), slices.Clone(g.Replicas), slices.Clone(g.Revisions), slices.Clone(g.States), slices.Clone(g.Hops), slices.Clone(g.Compensations), slices.Clone(g.Cleanups)
 	return &c
+}
+
+// shareRecords is recordCopy on m's own branch (nil for none).
+func shareRecords(m *lineage.Manifest) *lineage.Manifest {
+	if m == nil {
+		return nil
+	}
+	return recordCopy(m, m.Branch)
 }
 
 // movementRecords remembers, per session, the sidecar version and notice its movement

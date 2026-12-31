@@ -38,10 +38,11 @@ func TestAnalysisLargeRepeatedCompaction(t *testing.T) {
 	last := `{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"LATEST-WORK"}]}}` + "\n"
 	const copies = 260
 	expected := int64(len(meta) + copies*len(record) + len(last))
-	if expected <= ir.MaxTranscriptBytes {
+	ctx := ir.WithLimits(context.Background(), ir.Limits{ReadBytes: 256 << 20})
+	if expected <= ir.LimitsFrom(ctx).ReadBytes {
 		t.Fatal("fixture does not cross raw analysis cap")
 	}
-	rs, end, err := readAnalysisLines(context.Background(), io.MultiReader(strings.NewReader(meta), &repeatedAnalysisRecord{record: record, remaining: copies}, strings.NewReader(last)))
+	rs, end, err := readAnalysisLines(ctx, io.MultiReader(strings.NewReader(meta), &repeatedAnalysisRecord{record: record, remaining: copies}, strings.NewReader(last)))
 	if err != nil {
 		t.Fatal(err)
 	}

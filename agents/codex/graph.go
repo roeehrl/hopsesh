@@ -48,6 +48,8 @@ func (m *Module) DiscoverGraph(ctx context.Context, h agent.Host, in agent.Insta
 		}
 		files = nil
 	}
+	replaced, _ := earlierRollouts(h.Path(), files)
+	files = slices.DeleteFunc(files, func(r rollout) bool { return replaced[r.path] != "" })
 	slices.SortFunc(files, func(a, b rollout) int {
 		if c := b.info.ModTime().Compare(a.info.ModTime()); c != 0 {
 			return c
@@ -430,7 +432,7 @@ func readTreeForkIDs(h agent.Host, in agent.Install, rootPath string) []string {
 	if rootPath == "" {
 		return nil
 	}
-	b, err := h.FS().ReadFile(rootPath+".hopsesh-tree.json", 4<<20)
+	b, err := h.FS().ReadFile(rootPath+".hopsesh-tree.json", ir.CeilingLineageBytes)
 	if err != nil {
 		return nil
 	}

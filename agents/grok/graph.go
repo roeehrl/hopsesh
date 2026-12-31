@@ -195,7 +195,7 @@ func (m *Module) ReadGraph(ctx context.Context, h agent.Host, in agent.Install, 
 		}
 	}
 	for _, np := range gs.NotePaths {
-		data, nerr := h.FS().ReadFile(np, 4<<20)
+		data, nerr := h.FS().ReadFile(np, ir.CeilingRecordBytes)
 		if nerr != nil {
 			continue
 		}

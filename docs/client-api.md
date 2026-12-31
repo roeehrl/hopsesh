@@ -148,7 +148,7 @@ then sends `catalog.changed` events, each carrying the whole catalog, whenever i
 {"event":"catalog.changed","for":3,"data":{"sessions":[…],"machines":[…],"complete":true,"at":"…"}}
 ```
 
-This machine is read again within about 3 seconds of a change. The other machines are read
+This machine is read again soon after a change, less often while changes keep coming. The other machines are read
 every minute. The watch stops with `{"method":"catalog.unwatch","params":{"watch":3}}` (the
 watch request's id), or when the connection ends.
 

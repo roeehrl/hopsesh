@@ -115,8 +115,9 @@ agent's settings files do not. The writes then go by the capacity the plan was m
 far would change the answer. A module's writer checks with `agent.CheckWrite`, which measures
 only when the request carries no capacity.
 
-Readers check cancellation and reject transcripts beyond a 256 MiB analysis limit
-instead of silently truncating them. Native readers retain tool output for the portable
+Readers check cancellation and reject transcripts beyond the analysis limit (1 GiB unless
+`history.read_memory_mb` says otherwise) instead of silently truncating them. The limit
+holds for the rows of an agent's database too. Native readers retain tool output for the portable
 archive; the working-context renderer applies tool-output limits separately.
 
 ## Vendor import

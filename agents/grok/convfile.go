@@ -107,7 +107,7 @@ func (c convFile) encode() ([]byte, error) {
 
 func parseConvFile(name string, data []byte) (convFile, error) {
 	sc := bufio.NewScanner(bytes.NewReader(data))
-	sc.Buffer(make([]byte, 64<<10), 64<<20)
+	sc.Buffer(make([]byte, 64<<10), 256<<20)
 	if !sc.Scan() {
 		return convFile{}, fmt.Errorf("%s: empty Grok Build conversation file", name)
 	}

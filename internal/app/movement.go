@@ -314,7 +314,7 @@ func (a *App) observeFamily(ctx context.Context, inv *Inventory, family string, 
 			continue
 		}
 		h, err := m.host.For(ctx, mod.Spec(), in, nil)
-		var copyKey string
+		var copyKey, copyVersion string
 		var before graphRecords
 		if err == nil {
 			// An unchanged copy against unchanged receipts observes the same way: replay
@@ -329,8 +329,8 @@ func (a *App) observeFamily(ctx context.Context, inv *Inventory, family string, 
 				}
 			}
 			if statErr == nil && !st.Missing {
-				copyKey = copyObservationKey(committed, *e, st, in, r, id)
-				if c, ok := copyObservations.get(copyKey); ok {
+				copyKey, copyVersion = copyObservationKey(*e, in, r, id), copyObservationVersion(committed, st, in)
+				if c, ok := copyObservations.get(copyKey); ok && c.version == copyVersion {
 					c.replay(g)
 					observation.state, observation.valid, observation.agentAnchors, observation.checked = c.state, c.valid, c.agentAnchors, e.ObservedAt
 					err = errRecalled
@@ -364,7 +364,7 @@ func (a *App) observeFamily(ctx context.Context, inv *Inventory, family string, 
 				observation.valid = err == nil
 				observation.checked = e.ObservedAt
 				if copyKey != "" && ctx.Err() == nil {
-					copyObservations.put(copyKey, copyObservation{state: observation.state, valid: observation.valid, agentAnchors: observation.agentAnchors, added: recordsOf(g).since(before)})
+					copyObservations.put(copyKey, copyObservation{version: copyVersion, state: observation.state, valid: observation.valid, agentAnchors: observation.agentAnchors, added: recordsOf(g).since(before)})
 				}
 			}
 		}

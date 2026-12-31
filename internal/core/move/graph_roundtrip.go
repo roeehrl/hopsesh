@@ -513,8 +513,11 @@ func candidateTargetRootPaths(p *Plan, in Input) []string {
 }
 
 func readChildManifest(srcFS agent.FS, endpoint, binding string, sum agent.Summary, baseTree *lineage.TreeManifest, limits ir.Limits) (*lineage.Manifest, error) {
-	if sum.Path != "" {
-		m, err := lineage.Read(srcFS, sum.Path, limits)
+	for _, main := range append([]string{sum.Path}, sum.EarlierPaths...) {
+		if main == "" {
+			continue
+		}
+		m, err := lineage.Read(srcFS, main, limits)
 		if err != nil {
 			return nil, err
 		}

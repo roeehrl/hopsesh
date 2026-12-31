@@ -1,10 +1,14 @@
 package observe
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
+
+	"github.com/roeehrl/hopsesh/sdk/agent"
 )
 
 func TestFilesNotifiesForWritesAndMissingRootCreation(t *testing.T) {
@@ -160,5 +164,75 @@ func TestFilesSkipArtifactSubdirs(t *testing.T) {
 	}
 	if !hasSessions {
 		t.Fatalf("expected %s to be watched, got %v", keepDir, f.w.WatchList())
+	}
+}
+
+// A folder someone saved inside an agent's project folder held 22,000 build files: each
+// cost an open file on macOS, and each scan walked them.
+func TestFilesDoNotFollowAFolderOfThousandsOfFiles(t *testing.T) {
+	root := t.TempDir()
+	project := filepath.Join(root, "projects", "a")
+	junk := filepath.Join(project, "saved-copy", "build", "out")
+	if err := os.MkdirAll(junk, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 3000 {
+		if err := os.WriteFile(filepath.Join(junk, fmt.Sprintf("%d.o", i)), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	events := make(chan struct{}, 100)
+	f, err := NewFiles(4096, func() { events <- struct{}{} })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := f.SetRoots([]string{filepath.Join(root, "projects", agent.WatchChildren)}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.w.WatchList(); len(got) != 2 {
+		t.Fatalf("watches %v, want the projects folder and the project", got)
+	}
+	if err := os.WriteFile(filepath.Join(project, "session.jsonl"), []byte("{}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-events:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a new session was not observed")
+	}
+}
+
+// Where each file in a watched folder costs an open file, the files count against the
+// limit, and the folders in use now come first.
+func TestFilesLimitCountsFilesAndPrefersRecentFolders(t *testing.T) {
+	root := t.TempDir()
+	for name, files := range map[string]int{"old": 50, "new": 50} {
+		dir := filepath.Join(root, name)
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		for i := range files {
+			if err := os.WriteFile(filepath.Join(dir, fmt.Sprint(i)), nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	past := time.Now().Add(-48 * time.Hour)
+	if err := os.Chtimes(filepath.Join(root, "old"), past, past); err != nil {
+		t.Fatal(err)
+	}
+	f, err := NewFiles(60, func() {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	f.perFile = true
+	if err := f.SetRoots([]string{root}); err == nil {
+		t.Fatal("a folder left out was not reported")
+	}
+	got := f.w.WatchList()
+	if !slices.Contains(got, filepath.Join(root, "new")) || slices.Contains(got, filepath.Join(root, "old")) {
+		t.Fatalf("watches %v", got)
 	}
 }

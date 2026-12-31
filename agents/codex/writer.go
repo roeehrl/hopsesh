@@ -103,12 +103,7 @@ func (m *Module) Write(ctx context.Context, h agent.Host, in agent.Install, req 
 		}
 		if file == "" {
 			if files, rerr := rollouts(h, in); rerr == nil {
-				for _, r := range files {
-					if strings.HasSuffix(r.path, "-"+sid+".jsonl") {
-						file = r.path
-						break
-					}
-				}
+				file = rolloutPaths(h, in)[agent.SessionID(sid)]
 				if file == "" {
 					for _, r := range files {
 						if head, herr := readHead(h, r.path); herr == nil {

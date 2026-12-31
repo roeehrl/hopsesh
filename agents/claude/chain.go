@@ -4,11 +4,14 @@ package claude
 // in real transcripts, and both walkers (the full reader and the tail preview) repair
 // them the same way before following parentUuid:
 //
-//   - A child written just before its parent. A tool result can land one record ahead of
+//   - A child written before its parent. A tool result can land one record ahead of
 //     the tool call it answers, and a reply ahead of the attachment it follows; their
-//     timestamps are the same millisecond. writeOrder puts the parent first when it
-//     follows within reorderWindow chain records. A parent further ahead, or a cycle,
-//     is left for the walk to refuse.
+//     timestamps are the same millisecond. Two windows on one session save at their own
+//     pace: the turns one of them added can land hundreds of records after the reply to
+//     them. writeOrder puts the parent first, however far ahead it is, when it was
+//     written once (compaction writes a kept message again, with another parent: then
+//     only one within reorderWindow chain records). A cycle is left for the walk to
+//     refuse.
 //   - A parent that was never written. Some Claude Code versions leave the first reply
 //     of a turn naming a record they never saved (hundreds per long session), a full disk
 //     loses records mid-turn, and a compaction boundary's logical parent can be missing
@@ -37,17 +40,18 @@ func chainLink(typ, uuid string, parent *string, logical string, sidechain bool)
 	return l
 }
 
-// reorderWindow bounds how far ahead a parent may be written: Claude Code's own write
-// races put it on the next record.
+// reorderWindow bounds how far ahead a parent that was written more than once may be:
+// Claude Code's own write races put it on the next record.
 const reorderWindow = 4
 
-// writeOrder returns record indexes with each early child moved after its parent, when
-// the parent follows within reorderWindow main-chain records. Everything else keeps
-// file order.
+// writeOrder returns record indexes with each early child placed after its parent (which
+// one that is: see above). Everything else keeps file order.
 func writeOrder(ls []link) []int {
 	first := map[string]int{}
+	times := map[string]int{}
 	for i, l := range ls {
 		if l.main {
+			times[l.uuid]++
 			if _, ok := first[l.uuid]; !ok {
 				first[l.uuid] = i
 			}
@@ -56,24 +60,45 @@ func writeOrder(ls []link) []int {
 	order := make([]int, 0, len(ls))
 	placed := make([]bool, len(ls))
 	defined := map[string]bool{}
-	var place func(i, depth int)
-	place = func(i, depth int) {
-		if placed[i] {
-			return
-		}
-		if l := ls[i]; l.main && l.explicit && !defined[l.parent] && depth < reorderWindow {
-			if j, ok := first[l.parent]; ok && j > i && !placed[j] && mainBetween(ls, i, j) < reorderWindow {
-				place(j, depth+1)
-			}
-		}
+	put := func(i int) {
 		placed[i] = true
 		order = append(order, i)
 		if ls[i].main {
 			defined[ls[i].uuid] = true
 		}
 	}
+	waiting := map[int]bool{} // the early children above the record being placed
 	for i := range ls {
-		place(i, 0)
+		if placed[i] {
+			continue
+		}
+		// The record, and above it each parent still to come: the furthest goes first.
+		early := []int{i}
+		clear(waiting)
+		for {
+			at := early[len(early)-1]
+			waiting[at] = true
+			l := ls[at]
+			if !l.main || !l.explicit || defined[l.parent] {
+				break
+			}
+			j, ok := first[l.parent]
+			if !ok || placed[j] || waiting[j] || j < i {
+				break // written before, or a cycle
+			}
+			if times[l.parent] > 1 && (j < at || mainBetween(ls, at, j) >= reorderWindow) {
+				break
+			}
+			early = append(early, j)
+		}
+		if at := ls[early[len(early)-1]]; at.main && at.explicit && !defined[at.parent] {
+			if j, ok := first[at.parent]; ok && waiting[j] {
+				early = early[:1] // a cycle keeps file order
+			}
+		}
+		for k := len(early) - 1; k >= 0; k-- {
+			put(early[k])
+		}
 	}
 	return order
 }

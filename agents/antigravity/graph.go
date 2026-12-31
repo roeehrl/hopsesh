@@ -120,7 +120,7 @@ func (m *Module) DiscoverGraph(ctx context.Context, h agent.Host, in agent.Insta
 				if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
 					continue
 				}
-				b, rerr := h.FS().ReadFile(h.Path().Join(dir, e.Name()), 256<<10)
+				b, rerr := h.FS().ReadFile(h.Path().Join(dir, e.Name()), 16<<20)
 				if rerr != nil {
 					continue
 				}
@@ -631,7 +631,7 @@ func readLineageForkIDs(h agent.Host, in agent.Install, rootID agent.SessionID, 
 		} `json:"branches"`
 	}
 	readLin := func(sid string) (linDoc, bool) {
-		b, err := h.FS().ReadFile(anchorOf(h, in, agent.SessionID(sid))+".hopsesh.json", 4<<20)
+		b, err := h.FS().ReadFile(anchorOf(h, in, agent.SessionID(sid))+".hopsesh.json", ir.CeilingLineageBytes)
 		if err != nil {
 			return linDoc{}, false
 		}
@@ -684,7 +684,7 @@ func readLineageForkIDs(h agent.Host, in agent.Install, rootID agent.SessionID, 
 }
 
 func readTreeForkIDs(h agent.Host, in agent.Install, rootID agent.SessionID) []string {
-	b, err := h.FS().ReadFile(anchorOf(h, in, rootID)+".hopsesh-tree.json", 4<<20)
+	b, err := h.FS().ReadFile(anchorOf(h, in, rootID)+".hopsesh-tree.json", ir.CeilingLineageBytes)
 	if err != nil {
 		return nil
 	}

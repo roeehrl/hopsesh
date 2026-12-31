@@ -98,6 +98,16 @@ type runner struct {
 	hosts   map[string]string // naming → host name in hopsesh (box, boxa)
 	out     string
 	log     *rowLog
+	last    string // what the last hopsesh command said
+	tag     string // names this run's repositories: another run may use the same machine now
+}
+
+// repo is the name of a row's repository.
+func (r *runner) repo(row Row) string {
+	if r.tag == "" {
+		r.tag = short(newID())[:6]
+	}
+	return fmt.Sprintf("r%03d-%s", row.N, r.tag)
 }
 
 type rowLog struct{ b strings.Builder }
@@ -110,6 +120,7 @@ func (r *runner) hs(want bool, args ...string) (string, error) {
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	err := cmd.Run()
+	r.last = out.String()
 	r.log.printf("here$ hopsesh %s\n%s\n", strings.Join(args, " "), out.String())
 	if want && err != nil {
 		return out.String(), fmt.Errorf("hopsesh %s failed: %v\n%s", strings.Join(args, " "), err, tail(out.String(), 1200))
@@ -199,7 +210,7 @@ func (r *runner) scenario(row Row) error {
 	} else {
 		s.src, s.dst = r.there, r.here
 	}
-	repo := fmt.Sprintf("r%03d", row.N)
+	repo := r.repo(row)
 	var sr SeedRes
 	if err := s.src.do("seed", SeedReq{Agent: row.From, ID: s.id, Title: s.title, Text: s.text, Large: row.Content == "large",
 		Repo: repo, State: row.Repo, Session: true}, &sr); err != nil {
@@ -334,7 +345,7 @@ func (r *runner) codeCame(s *sc) error {
 		return err
 	}
 	if a["head"] != b["head"] {
-		return fmt.Errorf("the unpushed commit did not come along: source %s, target %s", a["head"], b["head"])
+		return fmt.Errorf("the unpushed commit did not come along: source %s, target %s\n%s", a["head"], b["head"], tail(r.last, 1200))
 	}
 	return nil
 }
@@ -565,7 +576,7 @@ func (r *runner) fetch(row Row) error {
 	id := newID()
 	marker := fmt.Sprintf("hsm%03dx%s", row.N, id[:6])
 	text := contents[row.Content] + " " + marker
-	name := fmt.Sprintf("r%03d", row.N)
+	name := r.repo(row)
 	var sr SeedRes
 	if err := r.here.do("seed", SeedReq{ID: id, Repo: name, State: "clean"}, &sr); err != nil {
 		return fmt.Errorf("seeding the repository: %w", err)
@@ -688,7 +699,7 @@ func (r *runner) fetch(row Row) error {
 func (r *runner) fetchCodex(row Row) error {
 	id := newID()
 	marker := fmt.Sprintf("hsm%03dx%s", row.N, id[:6])
-	name := fmt.Sprintf("r%03d", row.N)
+	name := r.repo(row)
 	var sr SeedRes
 	if err := r.here.do("seed", SeedReq{ID: id, Repo: name, State: "clean"}, &sr); err != nil {
 		return fmt.Errorf("seeding the repository: %w", err)
@@ -822,7 +833,7 @@ func (r *runner) handoff(row Row) error {
 	id := newID()
 	marker := fmt.Sprintf("hsm%03dx%s", row.N, id[:6])
 	text := contents[row.Content] + " " + marker
-	name := fmt.Sprintf("r%03d", row.N)
+	name := r.repo(row)
 	var sr SeedRes
 	if err := r.here.do("seed", SeedReq{Agent: row.From, ID: id, Title: fmt.Sprintf("matrix row %d", row.N), Text: text, Large: row.Content == "large",
 		Repo: name, State: row.Repo, Session: true}, &sr); err != nil {
@@ -990,7 +1001,7 @@ func (r *runner) cloudHop(row Row) error {
 	id := newID()
 	marker := fmt.Sprintf("hsm%03dx%s", row.N, id[:6])
 	title := contents[row.Content] + " " + marker
-	name := fmt.Sprintf("r%03d", row.N)
+	name := r.repo(row)
 	var sr SeedRes
 	if err := r.here.do("seed", SeedReq{ID: id, Repo: name, State: "clean"}, &sr); err != nil {
 		return fmt.Errorf("seeding the repository: %w", err)

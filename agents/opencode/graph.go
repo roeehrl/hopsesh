@@ -464,7 +464,7 @@ func walkRegularFiles(fsys agent.FS, pa agent.Path, dir, relRoot string, emit fu
 }
 
 func readTreeLinks(h agent.Host, in agent.Install, rootID agent.SessionID) (children []string, forks []string) {
-	b, err := h.FS().ReadFile(anchorOf(h, in, rootID)+".hopsesh-tree.json", 4<<20)
+	b, err := h.FS().ReadFile(anchorOf(h, in, rootID)+".hopsesh-tree.json", ir.CeilingLineageBytes)
 	if err != nil {
 		return nil, nil
 	}

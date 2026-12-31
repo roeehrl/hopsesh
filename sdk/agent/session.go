@@ -31,6 +31,10 @@ type Summary struct {
 	LegacyLabel *LegacyLabel `json:"legacyLabel,omitempty"`
 	// Path is the session's main file on its machine (the lineage manifest sits beside it).
 	Path string `json:"path"`
+	// EarlierPaths are the files that held this session before Path, newest first, for an
+	// agent that starts a new one when the user goes back in a conversation. A session
+	// whose main file has no lineage yet has that of the newest of them that does.
+	EarlierPaths []string `json:"earlierPaths,omitempty"`
 	// Account is the module's opaque account fingerprint for the session, when the agent
 	// records one (bound reasoning cannot cross accounts).
 	Account string `json:"account,omitempty"`

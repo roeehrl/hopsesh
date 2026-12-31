@@ -226,7 +226,7 @@ func (s hopseshSQL) Batch(ctx context.Context, db string, stmts []agent.Statemen
 	if err != nil {
 		return nil, fmt.Errorf("reading %s's answer: %w", s.m.Name, err)
 	}
-	budget := agent.NewSQLBudget()
+	budget := agent.NewSQLBudget(stmts)
 	for i, r := range out {
 		if err := budget.CheckRows(r, stmts[i].Limits); err != nil {
 			return nil, err
@@ -270,6 +270,10 @@ func (s hopseshSQL) ask(ctx context.Context, req sqlRequest) (sqlReply, error) {
 	}
 	for _, k := range sqlKinds {
 		if k.name == reply.Kind {
+			// Before 0.13 hopsesh read 128 MiB at most, whatever it was asked for.
+			if k.err == agent.ErrTooLarge && strings.Contains(reply.Error, fmt.Sprintf("a batch over %d bytes", agent.DefaultSQLBatchMaxBytes)) {
+				reply.Error += "; hopsesh on " + s.m.Name + " may be older than this one: update it there"
+			}
 			return sqlReply{}, answeredError{msg: reply.Error, kind: k.err}
 		}
 	}

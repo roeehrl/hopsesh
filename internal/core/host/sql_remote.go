@@ -228,7 +228,7 @@ func (s remoteSQL) Batch(ctx context.Context, db string, stmts []agent.Statement
 	if err != nil {
 		return nil, err
 	}
-	budget := agent.NewSQLBudget()
+	budget := agent.NewSQLBudget(stmts)
 	for i, r := range out {
 		if err := budget.CheckRows(r, stmts[i].Limits); err != nil {
 			return nil, err
@@ -340,7 +340,7 @@ func outputCap(stmts []agent.Statement) int64 {
 		n += st.Limits.WithDefaults().MaxBytes
 	}
 	// The encoding repeats column names per row: leave room, within reason.
-	return min(2*n+1<<20, 2*agent.DefaultSQLBatchMaxBytes)
+	return min(2*n+1<<20, 2*agent.SQLBatchBytes(stmts))
 }
 
 // sqlSeparator ends each statement's rows in the sqlite3 shell's output, which prints

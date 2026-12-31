@@ -109,7 +109,13 @@ func ListingSummaryKey(ctx context.Context, _ Host, key, signature, salt string,
 
 // SessionWatchProvider narrows filesystem notifications to session and metadata
 // paths, excluding vendor diagnostics that a listing probe itself may write.
-// Paths are absolute and use the host's path rules; missing paths are supported.
+// Paths are absolute and use the host's path rules; missing paths are supported. A folder is
+// watched with everything below it; one joined with WatchChildren only with the folders
+// directly in it, for an agent whose sessions lie there and whose users, or it, keep other
+// things deeper down.
 type SessionWatchProvider interface {
 	SessionWatchPaths(Install, Path) []string
 }
+
+// WatchChildren ends a SessionWatchPaths path that is watched one level deep.
+const WatchChildren = "*"

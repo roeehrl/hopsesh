@@ -170,7 +170,7 @@ func (m *Module) loadDesktopIndex(ctx context.Context, h agent.Host, in agent.In
 					meta, valid, hit = m.desk.get(cacheKey, f.Size(), f.ModTime())
 				}
 				if !hit {
-					b, err := fsys.ReadFile(fullPath, 2<<20)
+					b, err := fsys.ReadFile(fullPath, 64<<20)
 					if err != nil {
 						continue
 					}
@@ -728,7 +728,7 @@ func (m *Module) ReadGraph(ctx context.Context, h agent.Host, in agent.Install, 
 
 	pa, fsys := h.Path(), h.FS()
 	for _, np := range summary.NotePaths {
-		b, err := fsys.ReadFile(np, 2<<20)
+		b, err := fsys.ReadFile(np, ir.CeilingRecordBytes)
 		if err != nil {
 			continue
 		}

@@ -616,11 +616,13 @@ func toSlash(p string) string { return strings.ReplaceAll(p, `\`, "/") }
 
 func isNotExist(err error) bool { return errors.Is(err, fs.ErrNotExist) }
 
-// SessionWatchPaths excludes logs, credentials and unrelated caches.
+// SessionWatchPaths excludes logs, credentials and unrelated caches. Sessions lie directly
+// in each project's folder; what is deeper (a session's tool results, a folder someone
+// saved there) can be tens of thousands of files.
 func (m *Module) SessionWatchPaths(in agent.Install, pa agent.Path) []string {
 	root := in.Root(home)
 	if root == "" {
 		return nil
 	}
-	return []string{pa.Join(root, "projects"), pa.Join(root, "hopsesh")}
+	return []string{pa.Join(root, "projects", agent.WatchChildren), pa.Join(root, "hopsesh")}
 }

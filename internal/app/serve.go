@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"runtime/debug"
 	"slices"
 	"sync"
 	"time"
@@ -69,9 +68,7 @@ func (l *Login) List() []peer.Terminal {
 // RunServe is hopsesh serve: it answers hopsesh on this machine's other side of SSH
 // (hopsesh peer hands its conversation over) and the terminals it runs, until ctx ends.
 func (a *App) RunServe(ctx context.Context) error {
-	if os.Getenv("GOMEMLIMIT") == "" {
-		debug.SetMemoryLimit(768 << 20)
-	}
+	LimitMemory()
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return err

@@ -129,7 +129,7 @@ func nativeForkManifests(ctx context.Context, hm *host.Machine, h agent.Host, mo
 				for _, idx := range comp {
 					k := ss[idx].Key.String() + "\x00" + ss[idx].Path
 					if member, ok := cached.members[k]; ok {
-						manifests[idx] = member.manifest.Clone()
+						manifests[idx] = shareRecords(member.manifest)
 						problems[idx] = member.problem
 					}
 				}
@@ -257,7 +257,7 @@ func nativeForkManifests(ctx context.Context, hm *host.Machine, h agent.Host, mo
 			members := make(map[string]forkMember, len(comp))
 			for _, idx := range comp {
 				members[ss[idx].Key.String()+"\x00"+ss[idx].Path] = forkMember{
-					manifest: manifests[idx].Clone(),
+					manifest: shareRecords(manifests[idx]),
 					problem:  problems[idx],
 				}
 			}
