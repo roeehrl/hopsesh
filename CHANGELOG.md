@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+### Fixed
+
+- **A session that ends in a long run of agent work keeps its recent context.** When a session
+  continued in another agent had more work after the last request than fits, hopsesh left all
+  of that work out: the other agent started with a short extract (a few thousand tokens of a
+  budget of hundreds of thousands) and the archive. It now keeps the newest part of the run, as
+  much as fits, after the request it answers.
+
 ## [0.12.3] - 2027-01-01
 
 ### Fixed

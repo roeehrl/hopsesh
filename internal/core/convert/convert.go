@@ -8,6 +8,7 @@ package convert
 import (
 	"bytes"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -671,6 +672,14 @@ func (res *Result) fitHistory(r Request, items []ir.Item, limit int) []ir.Item {
 		keep--
 		used += ir.ItemCost(items[keep])
 	}
+	// One long run of agent work is one entry. When it does not fit whole, its newest
+	// part does: it must not leave the context empty.
+	if keep > 0 {
+		if head, tail, ok := splitRecent(items[keep-1], share-used); ok {
+			items = append(append(append([]ir.Item(nil), items[:keep-1]...), head, tail), items[keep:]...)
+			used += ir.ItemCost(tail)
+		}
+	}
 	old := items[:keep]
 	kept := append([]ir.Item(nil), items[keep:]...)
 	// A large adjacent agent/tool block must not evict the latest actual user
@@ -687,7 +696,9 @@ func (res *Result) fitHistory(r Request, items []ir.Item, limit int) []ir.Item {
 			lastUser = i
 		}
 	}
+	after := 0 // entries of old that came after the request kept in front
 	if lastUser >= 0 && lastUser < keep {
+		after = keep - 1 - lastUser
 		u := items[lastUser]
 		u.Text = excerpt(u.Text, max(0, min(2000, limit/4)-32))
 		if u.Text != items[lastUser].Text {
@@ -733,10 +744,25 @@ func (res *Result) fitHistory(r Request, items []ir.Item, limit int) []ir.Item {
 	// turns verbatim (contiguous, newest first), then rebuild the extract for what remains.
 	if spare := left - len(text) - 64; spare > 0 {
 		grown := 0
+		// An entry from after the kept request goes after it, as it did in the conversation.
+		grow := func(it ir.Item) {
+			grown += ir.ItemCost(it)
+			at := 0
+			if after > 0 {
+				at = 1
+			}
+			kept = slices.Insert(kept, at, it)
+		}
 		for len(old) > 0 && grown+ir.ItemCost(old[len(old)-1]) <= spare {
-			grown += ir.ItemCost(old[len(old)-1])
-			kept = append([]ir.Item{old[len(old)-1]}, kept...)
+			grow(old[len(old)-1])
 			old = old[:len(old)-1]
+			after--
+		}
+		if len(old) > 0 {
+			if head, tail, ok := splitRecent(old[len(old)-1], spare-grown); ok {
+				grow(tail)
+				old = append(append([]ir.Item(nil), old[:len(old)-1]...), head)
+			}
 		}
 		if grown > 0 {
 			used = tokens(kept)
@@ -764,6 +790,51 @@ func (res *Result) fitHistory(r Request, items []ir.Item, limit int) []ir.Item {
 		result = append(result, boundary)
 	}
 	return append(result, kept...)
+}
+
+// splitRecent cuts an entry made of several steps (a long run of agent work) in two, so that
+// its newest steps cost at most room. Not ok when it has one step, or not even its last fits.
+func splitRecent(it ir.Item, room int) (head, tail ir.Item, ok bool) {
+	const sep = "\n\n"
+	parts := it.Fragments
+	texts := make([]string, len(parts))
+	for i, f := range parts {
+		texts[i] = f.Text
+	}
+	if it.Tool != nil || it.Native != nil || strings.Join(texts, sep) != it.Text {
+		return it, ir.Item{}, false
+	}
+	at, size := len(parts), ir.ItemCost(ir.Item{})
+	for at > 1 && size+len(texts[at-1])+len(sep) <= room {
+		at--
+		size += len(texts[at]) + len(sep)
+	}
+	if at == len(parts) || at == 0 {
+		return it, ir.Item{}, false
+	}
+	head, tail = it, it
+	head.Text, head.Fragments = strings.Join(texts[:at], sep), slices.Clone(parts[:at])
+	tail.Text, tail.Fragments = strings.Join(texts[at:], sep), slices.Clone(parts[at:])
+	tail.Coverage = nil
+	inTail := map[ir.NodeID]bool{}
+	for _, f := range tail.Fragments {
+		for _, id := range f.Coverage {
+			if !inTail[id] {
+				inTail[id] = true
+				tail.Coverage = append(tail.Coverage, id)
+			}
+		}
+	}
+	if len(tail.Coverage) > 0 {
+		tail.Node = tail.Coverage[0]
+	}
+	head.Coverage = nil
+	for _, id := range it.Coverage {
+		if !inTail[id] {
+			head.Coverage = append(head.Coverage, id)
+		}
+	}
+	return head, tail, true
 }
 
 func (res *Result) oldestIncluded(kept []ir.Item) {
