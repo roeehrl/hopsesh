@@ -1,4 +1,4 @@
-# hopsesh reference (version 0.12.3)
+# hopsesh reference (version 0.12.4)
 
 ## Read-only commands
 
