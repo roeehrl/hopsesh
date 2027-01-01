@@ -2,11 +2,13 @@ package repos
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func gitOut(t *testing.T, dir string, args ...string) string {
@@ -45,6 +47,29 @@ func TestSync(t *testing.T) {
 	if r, err := Sync(ctx, here, "main", two, true, nil, nil); err != nil || r.State != SyncMissing || !r.Fetched {
 		t.Fatalf("unpushed: %+v %v", r, err)
 	}
+	// A connection that fails for good is named; one that fails once is tried again.
+	old := fetchPauses
+	fetchPauses = []time.Duration{time.Millisecond}
+	t.Cleanup(func() { fetchPauses = old })
+	tries, failing := 0, 99
+	flaky := &FetchSource{Name: "flaky", Bundle: func(ctx context.Context, ref string) (string, func(), error) {
+		if tries++; tries <= failing {
+			return "", nil, errors.New("connection reset by peer")
+		}
+		b := filepath.Join(t.TempDir(), "b.bundle")
+		gitOut(t, other, "bundle", "create", "--quiet", b, ref)
+		return b, func() {}, nil
+	}}
+	if r, err := Sync(ctx, here, "main", two, false, flaky, nil); err != nil || r.State != SyncMissing || !strings.Contains(r.FetchError, "connection reset") || tries != 2 {
+		t.Fatalf("fetch that fails: %+v %v after %d tries", r, err, tries)
+	}
+	tries, failing = 0, 1
+	if r, err := Sync(ctx, here, "main", two, false, flaky, nil); err != nil || !r.FromSource || r.FetchError != "" || r.State != SyncBehind {
+		t.Fatalf("fetch that fails once: %+v %v", r, err)
+	}
+	gitOut(t, here, "update-ref", "-d", "refs/hopsesh/flaky/main")
+	gitOut(t, here, "reflog", "expire", "--expire=now", "--all")
+	gitOut(t, here, "gc", "--quiet", "--prune=now")
 	// Still unpushed, but fetched straight from the other machine's repository.
 	from := &FetchSource{Name: "other", URL: other}
 	if r, err := Sync(ctx, here, "main", two, false, from, nil); err != nil || !r.FromSource || r.State != SyncBehind {

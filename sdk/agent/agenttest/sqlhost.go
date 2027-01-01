@@ -169,7 +169,7 @@ func (s fakeSQL) Batch(ctx context.Context, db string, stmts []agent.Statement) 
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }() // after Commit, ErrTxDone
-	budget := agent.NewSQLBudget()
+	budget := agent.NewSQLBudget(stmts)
 	var out []agent.Rows
 	for _, st := range stmts {
 		rs, err := tx.QueryContext(ctx, st.Query, st.Args...)

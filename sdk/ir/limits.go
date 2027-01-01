@@ -31,14 +31,15 @@ const (
 	OlderRecent  = "recent"  // recent complete turns only
 )
 
-// Defaults and hard ceilings. Defaults are the limits hopsesh shipped before they
-// were configurable; ceilings bound what a setting may ask for.
+// Defaults and hard ceilings. A default must hold the longest sessions people really
+// have (a Claude Code transcript of 311 MiB, an Antigravity one of 470): it is there to
+// stop a runaway file, not a long conversation. Ceilings bound what a setting may ask for.
 const (
 	DefaultReadBytes       int64 = MaxTranscriptBytes
-	DefaultRecordBytes     int64 = 32 << 20
-	DefaultArchiveBytes    int64 = MaxTranscriptBytes
-	DefaultLineageBytes    int64 = 64 << 20
-	DefaultNativeFileBytes int64 = 1 << 30
+	DefaultRecordBytes     int64 = 128 << 20
+	DefaultArchiveBytes    int64 = 2 << 30
+	DefaultLineageBytes    int64 = 256 << 20
+	DefaultNativeFileBytes int64 = 2 << 30
 
 	CeilingReadBytes       int64 = 4 << 30
 	CeilingRecordBytes     int64 = 256 << 20

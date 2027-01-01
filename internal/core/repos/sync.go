@@ -6,6 +6,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/roeehrl/hopsesh/internal/core/proc"
 )
@@ -29,7 +30,9 @@ type SyncResult struct {
 	Behind  int    `json:"behind,omitempty"`  // commits the checkout was missing
 	Fetched bool   `json:"fetched,omitempty"` // a fetch was needed to find the commit
 	// FromSource: the commit came straight from the other machine (it was not pushed).
-	FromSource bool   `json:"fromSource,omitempty"`
+	FromSource bool `json:"fromSource,omitempty"`
+	// FetchError is why the other machine could not be fetched from (SyncMissing).
+	FetchError string `json:"fetchError,omitempty"`
 	Branch     string `json:"branch,omitempty"` // branch checked out in dir
 }
 
@@ -87,8 +90,17 @@ func Sync(ctx context.Context, dir, branch, commit string, fastForward bool, fro
 				srcRef, name = "refs/heads/"+branch, branch
 			}
 			ref := "refs/hopsesh/" + safeRefPart(from.Name) + "/" + name
-			if err := from.fetch(ctx, dir, srcRef, ref); err == nil {
-				r.FromSource = true
+			// The commit is nowhere else: a connection that fails once is tried again.
+			for try := 0; ; try++ {
+				err := from.fetch(ctx, dir, srcRef, ref)
+				if err == nil {
+					r.FromSource, r.FetchError = true, ""
+					break
+				}
+				r.FetchError = strings.TrimSpace(err.Error())
+				if try == len(fetchPauses) || !pause(ctx, fetchPauses[try]) {
+					break
+				}
 			}
 		}
 		if !HasCommit(ctx, dir, commit) {
@@ -133,6 +145,21 @@ func Sync(ctx context.Context, dir, branch, commit string, fastForward bool, fro
 		r.State = SyncFastForwarded
 	}
 	return r, nil
+}
+
+// fetchPauses are the waits before a fetch from the other machine is tried again.
+var fetchPauses = []time.Duration{time.Second, 4 * time.Second}
+
+// pause waits for d, unless ctx ends first.
+func pause(ctx context.Context, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
+	}
 }
 
 // PushScript pushes the current branch of a directory to its upstream without

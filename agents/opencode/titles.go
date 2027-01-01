@@ -31,7 +31,7 @@ func customTitles(ctx context.Context, h agent.Host, in agent.Install) map[strin
 	if in.Root(rootData) == "" {
 		return nil
 	}
-	b, err := h.FS().ReadFile(titlesFile(h, in), 16<<20)
+	b, err := h.FS().ReadFile(titlesFile(h, in), 256<<20)
 	if err != nil {
 		return nil
 	}

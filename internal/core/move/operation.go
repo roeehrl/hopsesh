@@ -37,6 +37,10 @@ type operationRecord struct {
 	Result           *Result           `json:"result,omitempty"`
 }
 
+// maxOperationFile bounds one transfer's record, which holds the ledger of every session
+// in it (each up to ir.CeilingLineageBytes; the largest seen is 19 MiB, for 202 sessions).
+const maxOperationFile = 1 << 30
+
 func operationPath(env Env, id string) string {
 	return filepath.Join(env.StateDir, "operations", id+".json")
 }
@@ -54,7 +58,7 @@ func operationIntent(p *Plan) string {
 	return hex.EncodeToString(sum[:])
 }
 func operationLoad(env Env, id string) (*operationRecord, error) {
-	body, err := host.LocalFS().ReadFile(operationPath(env, id), 64<<20)
+	body, err := host.LocalFS().ReadFile(operationPath(env, id), maxOperationFile)
 	if err != nil {
 		return nil, err
 	}
@@ -337,7 +341,7 @@ func ReadOperationSummary(stateDir, id string) (OperationSummary, error) {
 	if !validOperation.MatchString(id) {
 		return OperationSummary{}, fmt.Errorf("invalid transfer operation ID")
 	}
-	body, err := host.LocalFS().ReadFile(operationPath(Env{StateDir: stateDir}, id), 64<<20)
+	body, err := host.LocalFS().ReadFile(operationPath(Env{StateDir: stateDir}, id), maxOperationFile)
 	if err != nil {
 		return OperationSummary{}, err
 	}

@@ -167,6 +167,8 @@ func (m *Module) List(ctx context.Context, h agent.Host, in agent.Install) (agen
 		}
 		return agent.Listing{}, err
 	}
+	replaced, earlier := earlierRollouts(h.Path(), files)
+	files = slices.DeleteFunc(files, func(r rollout) bool { return replaced[r.path] != "" })
 	sort.Slice(files, func(i, j int) bool { return files[i].info.ModTime().After(files[j].info.ModTime()) })
 	titles := names(h, in)
 	titleSalt := fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprint(titles))))
@@ -253,6 +255,7 @@ func (m *Module) List(ctx context.Context, h agent.Host, in agent.Install) (agen
 				}
 			}
 			s.Subagents = subCounts[string(s.Key.Session)]
+			s.EarlierPaths = earlier[s.Path]
 			out.Sessions = append(out.Sessions, *s)
 		}
 	}
@@ -330,7 +333,7 @@ func isRollout(n string) bool {
 // also keeps names in SQLite for newer threads; hopsesh does not read its databases.)
 func names(h agent.Host, in agent.Install) map[string]string {
 	out := map[string]string{}
-	b, err := h.FS().ReadFile(h.Path().Join(in.Root(home), "session_index.jsonl"), 16<<20)
+	b, err := h.FS().ReadFile(h.Path().Join(in.Root(home), "session_index.jsonl"), 256<<20)
 	if err != nil {
 		return out
 	}
@@ -687,17 +690,31 @@ func (m *Module) Bundle(_ context.Context, h agent.Host, in agent.Install, s age
 	mainMeta, mainMetaErr := firstMeta(head)
 	if files, err := rollouts(h, in); err == nil {
 		if mainMetaErr == nil && mainMeta.HistoryBase != nil && mainMeta.HistoryBase.ThreadID != "" {
-			// A fork reads its parent's rollout by byte offset: it travels unchanged.
+			// A fork, or a thread that went back to an earlier message, reads the rollout
+			// it goes on from by byte offset: that one travels unchanged, and so does
+			// each one it goes on from in turn.
+			byID := map[string]rollout{}
 			for _, f := range files {
-				if strings.HasSuffix(f.path, "-"+mainMeta.HistoryBase.ThreadID+".jsonl") {
-					if r, ok := pa.Rel(root, f.path); ok {
-						sr := toSlash(r)
-						if !seen[sr] {
-							seen[sr] = true
-							b.Files = append(b.Files, agent.BundleFile{Root: home, Rel: sr, Size: f.info.Size(), Role: agent.RoleSide, Rewrite: agent.RewriteNone})
-						}
-					}
+				if _, own := rolloutIDs(pa.Base(f.path)); own != "" {
+					byID[own] = f
 				}
+			}
+			for base, depth := mainMeta.HistoryBase, 0; base != nil && depth < maxInherited; depth++ {
+				f, ok := byID[base.ThreadID]
+				if !ok {
+					break
+				}
+				r, ok := pa.Rel(root, f.path)
+				if !ok || seen[toSlash(r)] {
+					break
+				}
+				seen[toSlash(r)] = true
+				b.Files = append(b.Files, agent.BundleFile{Root: home, Rel: toSlash(r), Size: f.info.Size(), Role: agent.RoleSide, Rewrite: agent.RewriteNone})
+				bm, ok := readFirstMeta(h, f)
+				if !ok {
+					break
+				}
+				base = bm.HistoryBase
 			}
 		}
 
@@ -770,6 +787,11 @@ func (m *Module) PlanMove(src, dst agent.Install, s agent.Summary, b agent.Bundl
 	}
 	notesPrefix := "hopsesh/" + string(id) + "/trees/" + oldID + "/notes/"
 	for _, f := range b.Files {
+		if thread, own := rolloutIDs(path.Base(f.Rel)); f.Role == agent.RoleSide && oldID != newID && thread == oldID {
+			// The earlier rollout is read by byte offset under its thread's id: a copy
+			// under a new id could not name it.
+			return agent.MovePlan{}, fmt.Errorf("%w: this Codex thread went back to an earlier message and reads its history from rollout %s; it cannot be copied under a new id", agent.ErrUnsupported, own)
+		}
 		to := f.Rel
 		if f.Rel == "hopsesh/archives/"+oldID+".jsonl" {
 			to = "hopsesh/archives/" + newID + ".jsonl"
@@ -1027,19 +1049,6 @@ func desktopName(in agent.Install) string {
 
 func lockPath(h agent.Host, in agent.Install, sid agent.SessionID) string {
 	return h.Path().Join(in.Root(home), "thread-writer-locks", string(sid)+".lock")
-}
-
-// rolloutPaths maps thread ids to their rollout files.
-func rolloutPaths(h agent.Host, in agent.Install) map[agent.SessionID]string {
-	out := map[agent.SessionID]string{}
-	files, _ := rollouts(h, in)
-	for _, r := range files {
-		// rollout-<local time>-<thread id>.jsonl; the id is the trailing UUID.
-		if n := strings.TrimSuffix(h.Path().Base(r.path), ".jsonl"); len(n) > 36 {
-			out[agent.SessionID(n[len(n)-36:])] = r.path
-		}
-	}
-	return out
 }
 
 // turnOpen reports whether the thread's last turn started and has not ended: Codex is

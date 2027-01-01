@@ -93,9 +93,9 @@ Implemented (stages 1 and 3, part of 2):
 
 - `ir.Limits` carries separate read-memory, record, archive and native-file budgets
   plus the context budget and older-context mode, per operation: in `move.Options`
-  and the operation's context (`ir.WithLimits`), never in globals. Defaults equal the
-  previous constants; `Normalize` enforces hard ceilings.
-- The movement ledger has its own `history.lineage_mb` budget (64 MiB default,
+  and the operation's context (`ir.WithLimits`), never in globals. Defaults hold the longest
+  sessions seen in use; `Normalize` enforces hard ceilings.
+- The movement ledger has its own `history.lineage_mb` budget (256 MiB default,
   up to 512 MiB), available in Settings → History and `hopsesh history --lineage-mb`.
   Reading, native-fork checks, planning, hooks, and writing use this budget; the
   ledger is never truncated to fit.

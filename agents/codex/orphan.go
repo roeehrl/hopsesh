@@ -64,7 +64,7 @@ func hasRollout(ctx context.Context, h agent.Host, dir, suffix string, depth int
 			if err != nil || found {
 				return found, err
 			}
-		case !e.IsDir() && isRollout(e.Name()) && strings.HasSuffix(e.Name(), suffix):
+		case !e.IsDir() && isRollout(e.Name()) && (strings.HasSuffix(e.Name(), suffix) || strings.Contains(e.Name(), strings.TrimSuffix(suffix, ".jsonl")+"_")):
 			return true, nil
 		}
 	}

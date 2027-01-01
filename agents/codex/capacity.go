@@ -96,7 +96,7 @@ func (m *Module) ContextCapacity(ctx context.Context, h agent.Host, in agent.Ins
 	if len(recs) > 0 {
 		var mt meta
 		_ = json.Unmarshal(recs[0].Payload, &mt)
-		if recs, err = withInherited(ctx, h, in, mt, recs); err != nil {
+		if recs, err = withInherited(ctx, h, in, s.Path, mt, recs); err != nil {
 			return c, err
 		}
 		if _, err = paginatedNext(mt, recs); err != nil {
@@ -186,7 +186,7 @@ func newestWindow(h agent.Host, in agent.Install) int {
 				continue
 			}
 			p := pa.Join(dir, e.Name())
-			if len(name) >= 36 && archived[agent.SessionID(name[len(name)-36:])] {
+			if thread, _ := rolloutIDs(name); thread != "" && archived[agent.SessionID(thread)] {
 				if len(written) < writtenRollouts {
 					written = append(written, p)
 				}

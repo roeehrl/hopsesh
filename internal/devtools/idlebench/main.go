@@ -62,10 +62,12 @@ type phase struct {
 	WakeupsPerSec   float64 `json:"wakeupsPerSec"` // -1: unknown here
 	PeakHeapMiB     uint64  `json:"peakHeapMiB"`   // whole run, cold start included
 	CPUPerScanMilli float64 `json:"cpuPerScanMs,omitempty"`
+	OpenFiles       int     `json:"openFiles"`
 }
 
 func main() {
 	sessions := flag.Int("sessions", 300, "generated sessions")
+	junk := flag.Int("junk-files", 3000, "files of someone else's in a folder inside a project's sessions (a saved build, say)")
 	large := flag.Int("large", 3, "of which large (many turns)")
 	keep := flag.String("keep", "", "build the home here and keep it (profiling); measure nothing")
 	forkMB := flag.Int("fork-mb", 60, "size of a Codex rollout with a native fork (verified at the cold start), MiB")
@@ -85,13 +87,14 @@ func main() {
 	maxPeak := flag.Uint64("max-peak-heap", 896, "heap in use at its highest, cold start included, MiB")
 	maxIdleWakeups := flag.Float64("max-idle-wakeups", 20, "unattended wakeups per second (macOS: CPU wakeups; Linux: voluntary context switches)")
 	maxScanCPU := flag.Float64("max-scan-cpu", 1500, "CPU per attended rescan, milliseconds")
+	maxOpen := flag.Int("max-open-files", 2000, "files the app holds open (macOS opens each file of a followed folder)")
 	flag.Parse()
 	if *writeTo != "" {
 		writer(*writeTo, *writeEvery)
 		return
 	}
 
-	gui.LimitMemory() // as the desktop app does
+	app.LimitMemory() // as the desktop app does
 	home := *keep
 	if home == "" {
 		h, err := os.MkdirTemp("", "hopsesh-idlebench-")
@@ -105,6 +108,7 @@ func main() {
 	testkit.Apply(testkit.Env(home))
 	must(testkit.DemoHome(home))
 	target := must1(generate(home, *sessions, *large))
+	must(junkFolder(filepath.Dir(target), *junk))
 	must(codexFork(home, *forkMB))
 	if *keep != "" {
 		return
@@ -178,6 +182,7 @@ func main() {
 	check(!u.CatalogChanged || u.Scans > 0, "the catalog changed with no rescan")
 	check(u.WakeupsPerSec < 0 || u.WakeupsPerSec <= *maxIdleWakeups, "unattended wakeups %.1f/s > %.1f/s", u.WakeupsPerSec, *maxIdleWakeups)
 	check(u.HeapAfterGCMiB <= *maxHeap && at.HeapAfterGCMiB <= *maxHeap, "heap after GC %d/%d MiB > %d MiB", u.HeapAfterGCMiB, at.HeapAfterGCMiB, *maxHeap)
+	check(u.OpenFiles <= *maxOpen && at.OpenFiles <= *maxOpen, "open files %d/%d > %d", u.OpenFiles, at.OpenFiles, *maxOpen)
 	peakMiB := peak.Load() >> 20
 	check(peakMiB <= *maxPeak, "peak heap in use %d MiB > %d MiB", peakMiB, *maxPeak)
 	results[0].PeakHeapMiB, results[1].PeakHeapMiB = peakMiB, peakMiB
@@ -233,6 +238,29 @@ func generate(home string, n, large int) (string, error) {
 		}
 	}
 	return target, nil
+}
+
+// junkFolder puts a folder of n files among a project's sessions: following it file by file
+// once held 22,000 files open.
+func junkFolder(project string, n int) error {
+	for i := range n {
+		dir := filepath.Join(project, "saved", fmt.Sprintf("part-%02d", i/200))
+		if i%200 == 0 {
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				return err
+			}
+		}
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("object-%d.o", i)), []byte("x"), 0o600); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// openFiles counts the files this process holds open.
+func openFiles() int {
+	e, _ := os.ReadDir("/dev/fd")
+	return len(e)
 }
 
 // codexFork pads a demo Codex rollout to size MiB with copies of its own records and
@@ -321,7 +349,7 @@ func measure(name string, d time.Duration, catalog string) phase {
 	var ms runtime.MemStats
 	runtime.ReadMemStats(&ms)
 	p := phase{Name: name, Seconds: math.Round(el), Scans: c1.Scans - c0.Scans, ContentReads: c1.ContentReads - c0.ContentReads,
-		CPUSeconds: round(cpu), CPUPercent: round(100 * cpu / el), CatalogChanged: cat0 != cat1, HeapAfterGCMiB: ms.HeapAlloc >> 20, DiskWritten: -1}
+		CPUSeconds: round(cpu), CPUPercent: round(100 * cpu / el), CatalogChanged: cat0 != cat1, HeapAfterGCMiB: ms.HeapAlloc >> 20, DiskWritten: -1, OpenFiles: openFiles()}
 	if d0 >= 0 && d1 >= 0 {
 		p.DiskWritten = d1 - d0
 	}

@@ -16,7 +16,7 @@ type BoundedReader struct {
 }
 
 // MaxTranscriptBytes is the default read budget (history.read_memory_mb).
-const MaxTranscriptBytes = 256 << 20
+const MaxTranscriptBytes = 1 << 30
 
 func (r *BoundedReader) Read(p []byte) (int, error) {
 	if err := r.Context.Err(); err != nil {

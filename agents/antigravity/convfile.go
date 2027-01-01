@@ -94,14 +94,53 @@ func columns(table string) []string {
 	return nil
 }
 
+// keyOf is a table's key.
+func keyOf(table string) string {
+	for _, t := range convTables {
+		if t.name == table {
+			return t.key
+		}
+	}
+	return ""
+}
+
 // col is the position of a table's column (-1 when it has none).
 func col(table, name string) int { return slices.Index(columns(table), name) }
 
-// readRows reads every row of a conversation's database in one snapshot, after checking
-// its format: the tables and columns are agy 1.5.30's, its version is 1, and every step,
-// the trajectory and each generation read with the partial schema. Another format is
-// errFormat: the conversation is not moved.
-func readRows(ctx context.Context, h agent.Host, db string) (map[string][][]any, error) {
+// tableRead is what a read takes of one table: its columns (nil: every one) and, when last
+// is set, only that many of its newest rows.
+type tableRead struct {
+	table string
+	cols  []string
+	last  int
+}
+
+// historyRead is what the conversation's history needs. The rest of a database (what each
+// model call was sent and each executor kept) is most of a long conversation, and stays
+// where it is: read only to move the conversation as it is (fileRead).
+var historyRead = []tableRead{
+	{table: "trajectory_metadata_blob"},
+	{table: "steps", cols: []string{"idx", "step_payload", "step_format"}},
+	{table: "gen_metadata", last: 8}, // the newest one that names a model
+}
+
+// answerRead is what a subagent's last answer needs.
+var answerRead = []tableRead{{table: "steps", cols: []string{"idx", "step_payload", "step_format"}}}
+
+// fileRead is every row, for the conversation file.
+var fileRead = func() []tableRead {
+	var out []tableRead
+	for _, t := range convTables {
+		out = append(out, tableRead{table: t.name})
+	}
+	return out
+}()
+
+// readRows reads rows of a conversation's database in one snapshot, after checking its
+// format: the tables and columns are agy 1.5.30's, its version is 1, and what is read of
+// the steps, the trajectory and the generations reads with the partial schema. Another
+// format is errFormat: the conversation is not moved. A column not asked for is nil.
+func readRows(ctx context.Context, h agent.Host, db string, want []tableRead, lim agent.SQLLimits) (map[string][][]any, error) {
 	if _, err := readConv(ctx, h, db); err != nil {
 		return nil, err
 	}
@@ -121,29 +160,38 @@ func readRows(ctx context.Context, h agent.Host, db string) (map[string][][]any,
 			return nil, bad(fmt.Errorf("the table %s has the columns %s", t.name, strings.Join(have, ", ")))
 		}
 	}
-	lim := agent.SQLLimits{MaxRows: 1 << 20, MaxBytes: agent.DefaultSQLBatchMaxBytes}
 	stmts := []agent.Statement{{Query: `SELECT user_version FROM pragma_user_version()`}}
-	for _, t := range convTables {
-		stmts = append(stmts, agent.Statement{Query: "SELECT " + strings.Join(t.cols, ", ") + " FROM " + t.name + " ORDER BY " + t.key, Limits: lim})
+	for _, w := range want {
+		cols := w.cols
+		if cols == nil {
+			cols = columns(w.table)
+		}
+		q := "SELECT " + strings.Join(cols, ", ") + " FROM " + w.table + " ORDER BY " + keyOf(w.table)
+		if w.last > 0 {
+			q += fmt.Sprintf(" DESC LIMIT %d", w.last)
+		}
+		stmts = append(stmts, agent.Statement{Query: q, Limits: lim})
 	}
 	res, err := sq.Batch(ctx, db, stmts)
 	if err != nil {
-		if errors.Is(err, agent.ErrTooLarge) {
-			return nil, fmt.Errorf("%w: the conversation is larger than hopsesh moves at once", err)
-		}
 		return nil, err
 	}
 	if v := first(res[0]).Int("user_version"); v != convUserVersion {
 		return nil, bad(fmt.Errorf("database version %d", v))
 	}
 	out := map[string][][]any{}
-	for i, t := range convTables {
-		for _, r := range res[i+1].Rows {
-			row := make([]any, len(t.cols))
-			for j, c := range t.cols {
+	for i, w := range want {
+		cols, rows := columns(w.table), res[i+1].Rows
+		res[i+1] = agent.Rows{} // its values are held once, by out
+		if w.last > 0 {
+			slices.Reverse(rows)
+		}
+		for _, r := range rows {
+			row := make([]any, len(cols))
+			for j, c := range cols {
 				row[j] = r[c]
 			}
-			out[t.name] = append(out[t.name], row)
+			out[w.table] = append(out[w.table], row)
 		}
 	}
 	if err := checkRows(out); err != nil {

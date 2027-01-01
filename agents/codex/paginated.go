@@ -1,6 +1,7 @@
 package codex
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -36,16 +37,18 @@ const maxInherited = 16
 
 // withInherited puts in front of a by-reference fork's own records (records, whose
 // session_meta is mt) the history it inherits: its base thread's rollout up to
-// history_base.end_byte_offset, which must hold exactly end_ordinal_exclusive records,
+// history_base.end_byte_offset (for a thread that went back to an earlier message, its own
+// earlier rollout: rolloutIDs), which must hold exactly end_ordinal_exclusive records,
 // the base's own inherited history first when the base is a fork too. Codex keeps
 // appending to the base after the fork; nothing past the offset is read. Other
 // rollouts come back as they are.
-func withInherited(ctx context.Context, h agent.Host, in agent.Install, mt meta, records []line) ([]line, error) {
+func withInherited(ctx context.Context, h agent.Host, in agent.Install, path string, mt meta, records []line) ([]line, error) {
 	if mt.HistoryMode != "paginated" || mt.HistoryBase == nil {
 		return records, nil
 	}
-	var paths map[agent.SessionID]string
-	seen := map[string]bool{mt.ID: true}
+	var files map[string]rolloutFile
+	_, own := rolloutIDs(h.Path().Base(path))
+	seen := map[string]bool{cmp.Or(own, mt.ID): true}
 	var prefix []line
 	for base, depth := mt.HistoryBase, 0; base != nil; depth++ {
 		if depth == maxInherited {
@@ -58,20 +61,21 @@ func withInherited(ctx context.Context, h agent.Host, in agent.Install, mt meta,
 			return nil, fmt.Errorf("%w: Codex inherited history is cyclic", agent.ErrDiverged)
 		}
 		seen[base.ThreadID] = true
-		if paths == nil {
-			paths = rolloutPaths(h, in)
+		if files == nil {
+			files = rolloutFiles(h, in)
 		}
-		path, ok := paths[agent.SessionID(base.ThreadID)]
+		file, ok := files[base.ThreadID]
 		if !ok {
 			return nil, fmt.Errorf("%w: the Codex thread %s this fork inherits its history from is not here", agent.ErrUnsupported, base.ThreadID)
 		}
+		path := file.path
 		recs, err := readPrefix(ctx, h, path, *base.EndByteOffset)
 		if err != nil {
 			return nil, err
 		}
 		var bm meta
-		if len(recs) == 0 || recs[0].Type != "session_meta" || recs[0].Ordinal == nil || json.Unmarshal(recs[0].Payload, &bm) != nil || bm.ID != base.ThreadID || bm.HistoryMode != "paginated" {
-			return nil, fmt.Errorf("%w: %s does not start with thread %s's paginated session_meta", agent.ErrDiverged, path, base.ThreadID)
+		if len(recs) == 0 || recs[0].Type != "session_meta" || recs[0].Ordinal == nil || json.Unmarshal(recs[0].Payload, &bm) != nil || bm.ID != file.thread || bm.HistoryMode != "paginated" {
+			return nil, fmt.Errorf("%w: %s does not start with thread %s's paginated session_meta", agent.ErrDiverged, path, file.thread)
 		}
 		// A base that is a fork too numbers its own records on from its inherited
 		// prefix, so the fork's end ordinal counts from where the base's records start.

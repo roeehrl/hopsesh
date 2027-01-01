@@ -19,7 +19,7 @@ func TestHistorySettingsPersistDefaultsAsUnset(t *testing.T) {
 	if d := a.HistorySettings(); d.Effective != ir.DefaultLimits() || len(d.ContextBudgets) == 0 {
 		t.Fatalf("defaults: %+v", d)
 	}
-	if err := a.SetHistorySettings(config.History{ContextBudget: 64_000, Older: ir.OlderRecent, ReadMemoryMB: 256, ArchiveMB: 1024}); err != nil {
+	if err := a.SetHistorySettings(config.History{ContextBudget: 64_000, Older: ir.OlderRecent, ReadMemoryMB: int(ir.DefaultReadBytes >> 20), ArchiveMB: 1024}); err != nil {
 		t.Fatal(err)
 	}
 	c, err := config.Load()
@@ -69,7 +69,7 @@ func TestHistoryLimitChangeReplansCachedSource(t *testing.T) {
 		t.Fatalf("resource failure not exercised: %v", err)
 	}
 	old, oldCore := a.inv, a.snapshot()
-	if err := a.SetHistorySettings(config.History{LineageMB: 64}); err != nil {
+	if err := a.SetHistorySettings(config.History{LineageMB: int(ir.DefaultLineageBytes >> 20)}); err != nil {
 		t.Fatal(err)
 	}
 	if old != a.inv || old.Entries[0].Cached {

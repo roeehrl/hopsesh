@@ -10,7 +10,7 @@ import (
 
 func TestLimitsNormalizeAndCheck(t *testing.T) {
 	d := DefaultLimits()
-	if d.ReadBytes != MaxTranscriptBytes || d.RecordBytes != 32<<20 || d.NativeFileBytes != 1<<30 || d.Older != OlderExtract || d.ContextBudget != 0 {
+	if d.ReadBytes != MaxTranscriptBytes || d.RecordBytes != 128<<20 || d.NativeFileBytes != 2<<30 || d.Older != OlderExtract || d.ContextBudget != 0 {
 		t.Fatalf("defaults changed: %+v", d)
 	}
 	l := Limits{ReadBytes: 64 << 30, ContextBudget: 10, Older: "bogus"}.Normalize()

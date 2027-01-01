@@ -778,7 +778,11 @@ func readManifests(machine string, fsys host.FS, ss []agent.Summary, limits ...i
 		sem <- struct{}{}
 		go func() {
 			defer func() { <-sem; wg.Done() }()
-			out[i], problems[i] = readSidecar(machine, fsys, s.Path, limits...)
+			for _, main := range append([]string{s.Path}, s.EarlierPaths...) {
+				if out[i], problems[i] = readSidecar(machine, fsys, main, limits...); out[i] != nil || problems[i] != "" {
+					return
+				}
+			}
 		}()
 	}
 	wg.Wait()

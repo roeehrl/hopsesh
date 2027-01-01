@@ -1047,6 +1047,10 @@ func (m *Manifest) Writable() error {
 	return nil
 }
 
+// maxEntries bounds a graph's records, against a damaged file: its size on disk
+// (Limits.LineageBytes) is what a real one reaches first.
+const maxEntries = 4 << 20
+
 func (m *Manifest) Validate() error {
 	if m.compactSize() > m.limit() || len(m.Encode()) > m.limit() {
 		return m.tooLarge()
@@ -1054,7 +1058,7 @@ func (m *Manifest) Validate() error {
 	if m.Format != Format {
 		return fmt.Errorf("lineage format %q is not %q", m.Format, Format)
 	}
-	if len(m.Revisions)+len(m.States)+len(m.Hops)+len(m.Replicas)+len(m.Branches)+len(m.Compensations)+len(m.Cleanups) > 100000 {
+	if len(m.Revisions)+len(m.States)+len(m.Hops)+len(m.Replicas)+len(m.Branches)+len(m.Compensations)+len(m.Cleanups) > maxEntries {
 		return fmt.Errorf("lineage exceeds graph limits")
 	}
 	if m.Family == "" || m.Branch == "" {

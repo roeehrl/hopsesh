@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/roeehrl/hopsesh/sdk/agent"
+	"github.com/roeehrl/hopsesh/sdk/ir"
 )
 
 const (
@@ -369,15 +370,15 @@ func readSessionSnapshot(ctx context.Context, h agent.Host, in agent.Install, si
 	}
 	db := sessionDBPath(h, in, sid)
 	stmts := []agent.Statement{
-		{Query: `SELECT key, value FROM ItemTable`},
-		{Query: `SELECT key, value FROM cursorDiskKV`},
+		{Query: `SELECT key, value FROM ItemTable`, Limits: agent.FileSQLLimits(ctx)},
+		{Query: `SELECT key, value FROM cursorDiskKV`, Limits: agent.FileSQLLimits(ctx)},
 	}
 	res, err := sql.Batch(ctx, db, stmts)
 	if err != nil {
 		if errors.Is(err, agent.ErrNotInstalled) {
 			return sessionSnapshot{}, fmt.Errorf("%w: Grok Build session %s not found", agent.ErrNotFound, sid)
 		}
-		return sessionSnapshot{}, err
+		return sessionSnapshot{}, agent.SQLTooLarge(ctx, err, ir.StageNative)
 	}
 	snap := sessionSnapshot{
 		Items: make(map[string][]byte, len(res[0].Rows)),

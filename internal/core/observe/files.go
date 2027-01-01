@@ -6,13 +6,20 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/fsnotify/fsnotify"
+
+	"github.com/roeehrl/hopsesh/sdk/agent"
 )
 
-// Files provides bounded directory notifications. It never follows directory
+// Files provides bounded directory notifications. What it bounds is what the system
+// charges: one watch for a directory, and on macOS and the BSDs (kqueue) also one open file
+// for every file in it, so a folder of build output there would cost thousands. It never follows directory
 // symlinks, reads file contents, or creates a missing watched root. Reconciliation
 // remains necessary for network filesystems, overflow and watcher resource limits.
 type Files struct {
@@ -21,7 +28,8 @@ type Files struct {
 	w        *fsnotify.Watcher
 	roots    []string
 	notify   func()
-	limit    int
+	limit    int // watches held at once (cost)
+	perFile  bool
 	problems chan error
 	done     chan struct{}
 }
@@ -34,7 +42,7 @@ func NewFiles(limit int, notify func()) (*Files, error) {
 	if err != nil {
 		return nil, err
 	}
-	f := &Files{w: w, limit: limit, notify: notify, problems: make(chan error, 1), done: make(chan struct{})}
+	f := &Files{w: w, limit: limit, perFile: opensEveryFile, notify: notify, problems: make(chan error, 1), done: make(chan struct{})}
 	go f.run()
 	return f, nil
 }
@@ -66,21 +74,86 @@ func (f *Files) report(err error) {
 	}
 }
 
-// SetRoots discovers new subdirectories after a notification or reconciliation,
+// opensEveryFile is whether watching a directory opens each file in it (kqueue).
+var opensEveryFile = slices.Contains([]string{"darwin", "freebsd", "netbsd", "openbsd", "dragonfly"}, runtime.GOOS)
+
+// candidate is a directory SetRoots may watch.
+type candidate struct {
+	path     string
+	cost     int
+	modified time.Time
+}
+
+// choose keeps the directories the limit has room for, the most recently changed first:
+// those are where sessions are being written.
+func (f *Files) choose(all map[string]candidate) (map[string]bool, error) {
+	list := make([]candidate, 0, len(all))
+	for _, c := range all {
+		list = append(list, c)
+	}
+	slices.SortFunc(list, func(a, b candidate) int {
+		if c := b.modified.Compare(a.modified); c != 0 {
+			return c
+		}
+		return strings.Compare(a.path, b.path)
+	})
+	wanted, left, skipped := map[string]bool{}, f.limit, 0
+	for _, c := range list {
+		if c.cost > left {
+			skipped++
+			continue
+		}
+		left -= c.cost
+		wanted[c.path] = true
+	}
+	if skipped > 0 {
+		return wanted, fmt.Errorf("directory watch limit %d reached (%d directories not watched); reconciliation remains active", f.limit, skipped)
+	}
+	return wanted, nil
+}
+
+func (f *Files) candidate(path string) candidate {
+	c := candidate{path: path, cost: 1}
+	if info, err := os.Lstat(path); err == nil {
+		c.modified = info.ModTime()
+	}
+	if f.perFile {
+		if d, err := os.Open(path); err == nil {
+			names, _ := d.Readdirnames(f.limit + 1) // more than the limit never fits
+			d.Close()
+			c.cost += len(names)
+		}
+	}
+	return c
+}
+
+// SetRoots watches roots with every folder below them; a root that ends in agent.WatchChildren
+// is its folder and the folders directly in it, and nothing deeper. It discovers new subdirectories after a notification or reconciliation,
 // and removes obsolete watches. Missing roots watch their closest existing parent
 // so installation/first-session creation is observed without polling the home tree.
 func (f *Files) SetRoots(roots []string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	cleaned := []string{}
+	shallow := map[string]bool{}
 	for _, root := range roots {
 		if !filepath.IsAbs(root) {
 			return fmt.Errorf("watch root must be absolute: %q", root)
 		}
-		cleaned = append(cleaned, filepath.Clean(root))
+		root = filepath.Clean(root)
+		if filepath.Base(root) == agent.WatchChildren {
+			root = filepath.Dir(root)
+			shallow[root] = true
+		}
+		cleaned = append(cleaned, root)
 	}
 	f.roots = cleaned
-	wanted := map[string]bool{}
+	found := map[string]candidate{}
+	add := func(path string) {
+		if _, ok := found[path]; !ok {
+			found[path] = f.candidate(path)
+		}
+	}
 	var problems []error
 	for _, root := range f.roots {
 		info, err := os.Lstat(root)
@@ -88,11 +161,7 @@ func (f *Files) SetRoots(roots []string) error {
 			parent := filepath.Dir(root)
 			for {
 				if st, e := os.Lstat(parent); e == nil && st.IsDir() {
-					if len(wanted) >= f.limit && !wanted[parent] {
-						problems = append(problems, fmt.Errorf("directory watch limit %d reached; reconciliation remains active", f.limit))
-					} else {
-						wanted[parent] = true
-					}
+					add(parent)
 					break
 				}
 				next := filepath.Dir(parent)
@@ -111,12 +180,7 @@ func (f *Files) SetRoots(roots []string) error {
 			continue
 		}
 		if info.Mode().IsRegular() {
-			parent := filepath.Dir(root)
-			if len(wanted) >= f.limit && !wanted[parent] {
-				problems = append(problems, fmt.Errorf("directory watch limit %d reached; reconciliation remains active", f.limit))
-			} else {
-				wanted[parent] = true
-			}
+			add(filepath.Dir(root))
 			continue
 		}
 		if !info.IsDir() {
@@ -136,15 +200,19 @@ func (f *Files) SetRoots(roots []string) error {
 					return fs.SkipDir
 				}
 			}
-			if len(wanted) >= f.limit && !wanted[path] {
-				return fmt.Errorf("directory watch limit %d reached; reconciliation remains active", f.limit)
+			add(path)
+			if shallow[root] && path != root {
+				return fs.SkipDir
 			}
-			wanted[path] = true
 			return nil
 		})
 		if err != nil {
 			problems = append(problems, err)
 		}
+	}
+	wanted, err := f.choose(found)
+	if err != nil {
+		problems = append(problems, err)
 	}
 	watched := map[string]bool{}
 	for _, path := range f.w.WatchList() {

@@ -73,8 +73,8 @@ func (m *Module) readSteps(ctx context.Context, h agent.Host, in agent.Install, 
 	if err != nil {
 		return read{}, err
 	}
-	rows, err := readRows(ctx, h, st.db(h, string(s.Key.Session)))
-	return read{rows: rows, store: &st, sql: true}, err
+	rows, err := readRows(ctx, h, st.db(h, string(s.Key.Session)), historyRead, agent.HistorySQLLimits(ctx))
+	return read{rows: rows, store: &st, sql: true}, agent.SQLTooLarge(ctx, err, ir.StageRead)
 }
 
 func stagedStoreOf(h agent.Host, p, storeName string) (store, bool) {
@@ -153,8 +153,8 @@ func (r read) projector(ctx context.Context, h agent.Host, in agent.Install, cid
 			if err != nil {
 				return "", err
 			}
-			if rows, err = readRows(ctx, h, st.db(h, child)); err != nil {
-				return "", err
+			if rows, err = readRows(ctx, h, st.db(h, child), answerRead, agent.HistorySQLLimits(ctx)); err != nil {
+				return "", agent.SQLTooLarge(ctx, err, ir.StageRead)
 			}
 		} else {
 			// Its file is beside the one read (childRel's form, for a staged copy too).

@@ -405,20 +405,48 @@ func TestActiveBranchForkedAfterCompaction(t *testing.T) {
 		t.Fatalf("branch %v, want %v", got, want)
 	}
 
-	// A real parent far ahead in the file still fails (an adjacent one is a write race:
-	// TestActiveBranchWriteOrder).
+	// A real parent far ahead that was written twice still fails: which one it means
+	// cannot be told (written once, it can: TestActiveBranchLateParent).
 	early := branchMessage("assistant", "early", "late", "names a later parent")
 	late := branchMessage("user", "late", "", "later record")
 	records := []map[string]any{early}
 	for i := range reorderWindow {
 		records = append(records, branchMessage("user", fmt.Sprint("other", i), "", "unrelated"))
 	}
-	recs, _, err = readRecords(bytes.NewReader(branchJSON(t, append(records, late, branchCheckpoint("early"))...)))
+	recs, _, err = readRecords(bytes.NewReader(branchJSON(t, append(records, late, late, branchCheckpoint("early"))...)))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := activeBranch(recs); !errors.Is(err, agent.ErrDiverged) {
-		t.Fatalf("a real forward parent was accepted: %v", err)
+		t.Fatalf("an ambiguous forward parent was accepted: %v", err)
+	}
+}
+
+// Two windows on one session: a reply is saved at once, and the turn before it, which
+// the other window wrote, 749 records later (a real session of 20,000 records, refused as
+// "forward parent reference" whichever agent it went to).
+func TestActiveBranchLateParent(t *testing.T) {
+	records := []map[string]any{
+		branchMessage("user", "q1", "", "first question"),
+		branchMessage("assistant", "a1", "q1", "first answer"),
+		branchMessage("user", "q3", "a2", "third question"), // its parent comes late
+	}
+	want := []string{"q1", "a1", "q2", "a2", "q3"}
+	last := "q3"
+	for i := range 700 {
+		id, role := fmt.Sprint("w", i), "assistant"
+		if i%2 == 1 {
+			role = "user"
+		}
+		records = append(records, branchMessage(role, id, last, "later work"))
+		want, last = append(want, id), id
+	}
+	records = append(records,
+		branchMessage("user", "q2", "a1", "second question"),
+		branchMessage("assistant", "a2", "q2", "second answer"),
+		branchCheckpoint(last))
+	if got := branchUUIDs(t, records...); !slices.Equal(got, want) {
+		t.Fatalf("branch of %d records, want %d: starts %v", len(got), len(want), got[:min(6, len(got))])
 	}
 }
 

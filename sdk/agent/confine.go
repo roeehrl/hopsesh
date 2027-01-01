@@ -222,7 +222,7 @@ func (s confinedSQL) Batch(ctx context.Context, db string, stmts []Statement) ([
 			return nil, err
 		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, DefaultSQLTimeout)
+	ctx, cancel := context.WithTimeout(ctx, SQLTimeout(stmts))
 	defer cancel()
 	return s.inner.Batch(ctx, db, stmts)
 }

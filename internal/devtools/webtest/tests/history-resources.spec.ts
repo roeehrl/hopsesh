@@ -84,9 +84,9 @@ test('History ledger limit persists, rejects intact history, and retries without
 
   await page.getByRole('button', {name:'Open history settings', exact:true}).click();
   await expect(page.getByRole('tab', {name:'History', exact:true})).toHaveAttribute('aria-selected', 'true');
-  await saveLedger(page, '64');
+  await saveLedger(page, '256');
   const defaults = await page.request.post('/call', {data:{m:'HistorySettings', args:[]}});
-  expect((await defaults.json()).result).toMatchObject({lineageMB:0, effective:{lineageBytes:64 << 20}});
+  expect((await defaults.json()).result).toMatchObject({lineageMB:0, effective:{lineageBytes:256 << 20}});
   await page.getByRole('button', {name:'Back to sessions', exact:true}).click();
   await agentRow(page, 'Find the codeword', 'Codex').click();
   const retried = page.waitForResponse(r => r.url().endsWith('/call') && r.request().postDataJSON().m === 'Plan');

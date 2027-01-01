@@ -8,6 +8,28 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **Long sessions move, whatever their size.** An Antigravity conversation with more than
+  128 MiB of rows could not be continued in another agent ("the conversation is larger than
+  hopsesh moves at once"). Most of such a conversation is what each model call was sent, which
+  its history does not need: hopsesh reads only the history now. OpenCode and Grok Build
+  sessions had the same fixed limit. What is left is the limits in Settings › History, and
+  their defaults hold much longer sessions: 1 GiB to read a transcript (256 MiB before),
+  128 MiB for one record (32), 2 GiB for the archive (256 MiB) and for a file (1 GiB), and
+  256 MiB for the movement ledger (64). A limit that is reached names its setting.
+- **`hopsesh serve` and the app stay quiet beside many or growing sessions.** Three faults
+  together could keep a core busy without an end: every file in a folder someone keeps among
+  Claude Code's sessions was watched (22,000 in one case); what was worked out about a
+  session was kept again for each message added to it, up to gigabytes; and with that much in
+  use, a fixed memory limit kept Go collecting garbage without a break.
+- **A Claude Code session used in two windows moves.** Its transcript can hold a message long
+  before the one it answers, and hopsesh refused it ("forward parent reference"). So it did
+  when a subagent's messages were saved a little out of order.
+- **A Codex thread that went back to an earlier message is one session.** Codex 0.178 and later
+  keep such a thread in several files. hopsesh listed it once for each, asked which one was
+  meant, and could not read the later ones. They travel together now; one thing is refused:
+  a second copy under a new id, which could not find its own beginning.
+- **Commits that were not pushed come along after a connection error.** Fetching them from the
+  other machine is tried again, and when it fails for good, the move says why.
 - **An Antigravity conversation moved from macOS or Linux to Windows keeps its folder.**
   hopsesh wrote the folder's address in a form that is not one (`file://D:\app` for
   `file:///D:/app`), so the conversation had no folder there, and named the wrong one once it

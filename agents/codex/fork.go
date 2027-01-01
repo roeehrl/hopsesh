@@ -27,7 +27,7 @@ func nativeValue(payload []byte) []byte {
 
 // verifyNativePrefix checks Codex's forked_from_id and optional exclusive ordinal, then
 // compares copied native records and returns the exclusive line count of shared history.
-func verifyNativePrefix(ctx context.Context, h agent.Host, parent, child agent.Summary) (int, error) {
+func verifyNativePrefix(ctx context.Context, h agent.Host, in agent.Install, parent, child agent.Summary) (int, error) {
 	// The prefix check walks both files line by line: it never holds a whole rollout
 	// (hundreds of megabytes for a long session) or its parsed lines in memory.
 	pf, err := openNative(ctx, h.FS(), parent.Path)
@@ -63,7 +63,12 @@ func verifyNativePrefix(ctx context.Context, h agent.Host, parent, child agent.S
 	if b := cm.HistoryBase; b != nil {
 		// A by-reference fork's inherited records are the parent's own, up to the
 		// ordinal it names: its reading (withInherited) checks that byte range.
-		if b.ThreadID != pm.ID || b.EndOrdinalExclusive == nil || *b.EndOrdinalExclusive > math.MaxInt32 ||
+		// That is one of the parent's rollouts, when it went back to an earlier message.
+		base := b.ThreadID
+		if base != pm.ID {
+			base = rolloutFiles(h, in)[base].thread
+		}
+		if base != pm.ID || b.EndOrdinalExclusive == nil || *b.EndOrdinalExclusive > math.MaxInt32 ||
 			cm.ForkedFromOrdinalExclusive != nil && *cm.ForkedFromOrdinalExclusive != *b.EndOrdinalExclusive {
 			return 0, fmt.Errorf("%w: paginated fork names another base than its parent", agent.ErrDiverged)
 		}
@@ -125,7 +130,7 @@ func verifyNativePrefix(ctx context.Context, h agent.Host, parent, child agent.S
 // VerifyNativeFork uses Codex's forked_from_id and optional exclusive ordinal, then
 // compares copied native records. Text, timestamps or a title do not imply ancestry.
 func (m *Module) VerifyNativeFork(ctx context.Context, h agent.Host, in agent.Install, parent, child agent.Summary) ([]agent.NativeInheritance, error) {
-	last, err := verifyNativePrefix(ctx, h, parent, child)
+	last, err := verifyNativePrefix(ctx, h, in, parent, child)
 	if err != nil {
 		return nil, err
 	}
@@ -134,8 +139,8 @@ func (m *Module) VerifyNativeFork(ctx context.Context, h agent.Host, in agent.In
 
 // VerifyNativeForkSegments verifies a Codex native fork against pre-read parent and
 // child IR segments after checking the native prefix records.
-func (m *Module) VerifyNativeForkSegments(ctx context.Context, h agent.Host, _ agent.Install, parent, child agent.Summary, parentSeg, childSeg ir.Segment) ([]agent.NativeInheritance, error) {
-	last, err := verifyNativePrefix(ctx, h, parent, child)
+func (m *Module) VerifyNativeForkSegments(ctx context.Context, h agent.Host, in agent.Install, parent, child agent.Summary, parentSeg, childSeg ir.Segment) ([]agent.NativeInheritance, error) {
+	last, err := verifyNativePrefix(ctx, h, in, parent, child)
 	if err != nil {
 		return nil, err
 	}

@@ -9,6 +9,8 @@ import (
 	"math"
 	"strconv"
 	"time"
+
+	"github.com/roeehrl/hopsesh/sdk/ir"
 )
 
 // SQLHost is a Host that can read SQLite databases on its machine, for an agent that keeps
@@ -22,7 +24,7 @@ type SQLHost interface {
 // SQL reads a SQLite database on the machine, read only: no query writes, checkpoints or
 // vacuums. db is the database file's absolute path. The confined Host a module gets lets it
 // read only its Spec's SQLTables, from the files its SQLFiles name, and gives each call
-// at most DefaultSQLTimeout (less when ctx ends sooner).
+// at most SQLTimeout of what it may read (less when ctx ends sooner).
 //
 // A database file that is not there is ErrNotInstalled: ErrNotFound is left to the module
 // for a session the database does not hold, since the core takes it to mean the session
@@ -34,8 +36,9 @@ type SQL interface {
 	Query(ctx context.Context, db, q string, args ...any) (Rows, error)
 	// Batch runs several SELECTs in one read transaction, so they see one snapshot of the
 	// database (messages and their parts), and returns their rows in order. Each
-	// statement keeps to its Limits, and the whole batch to DefaultSQLBatchMaxBytes
-	// (SQLBudget).
+	// statement keeps to its Limits, and the whole batch to SQLBatchBytes (SQLBudget). A
+	// read of a whole session asks for HistorySQLLimits or FileSQLLimits: the defaults
+	// are for reads that are small by nature.
 	Batch(ctx context.Context, db string, stmts []Statement) ([]Rows, error)
 	// Columns lists a table's columns, for a module's check of the schema it reads; a
 	// missing table has none.
@@ -101,13 +104,66 @@ type SQLLimits struct {
 	MaxBytes int64 // the sum of every value's size: strings and blobs by length, others 8
 }
 
-// Default SQL limits: a long session's messages fit, a runaway query does not.
+// Default SQL limits, for a listing or a lookup: a runaway query does not fit. A session's
+// own content has no fixed size: it is read within the operation's limits, which the user
+// sets (HistorySQLLimits, FileSQLLimits).
 const (
 	DefaultSQLMaxRows       = 100_000
 	DefaultSQLMaxBytes      = 64 << 20
-	DefaultSQLBatchMaxBytes = 128 << 20        // every statement of one Batch together
-	DefaultSQLTimeout       = 30 * time.Second // one Query, Batch or Columns call
+	DefaultSQLBatchMaxBytes = 128 << 20        // a Batch of statements with the default limits
+	DefaultSQLTimeout       = 30 * time.Second // a call that reads no more than that
+	// sqlSlowestRate is the slowest connection a large read is given time for.
+	sqlSlowestRate = 1 << 20 // bytes a second
+	// wholeSessionRows is no limit in practice: bytes bound a session's rows.
+	wholeSessionRows = 1 << 24
 )
+
+// HistorySQLLimits are the limits of a query for a session's history, to lift it to IR:
+// the operation's read memory (Settings › History).
+func HistorySQLLimits(ctx context.Context) SQLLimits {
+	return SQLLimits{MaxRows: wholeSessionRows, MaxBytes: ir.LimitsFrom(ctx).ReadBytes}
+}
+
+// FileSQLLimits are the limits of a query for a session's rows as they are, to carry them
+// as a file: the operation's native file size (Settings › History).
+func FileSQLLimits(ctx context.Context) SQLLimits {
+	return SQLLimits{MaxRows: wholeSessionRows, MaxBytes: ir.LimitsFrom(ctx).NativeFileBytes}
+}
+
+// SQLTooLarge names the setting that governs a read of a session's content that went over
+// HistorySQLLimits (ir.StageRead) or FileSQLLimits (ir.StageNative); other errors stay as
+// they are.
+func SQLTooLarge(ctx context.Context, err error, stage string) error {
+	if !errors.Is(err, ErrTooLarge) {
+		return err
+	}
+	l := ir.LimitsFrom(ctx)
+	limit := l.ReadBytes
+	if stage == ir.StageNative {
+		limit = l.NativeFileBytes
+	}
+	return fmt.Errorf("%w (%w)", &ir.LimitError{Stage: stage, Limit: limit, Detail: "raise the limit in Settings › History"}, err)
+}
+
+// SQLBatchBytes is what one Batch may bring into memory: DefaultSQLBatchMaxBytes, or what
+// its largest statement may, when one asks for more.
+func SQLBatchBytes(stmts []Statement) int64 {
+	n := int64(DefaultSQLBatchMaxBytes)
+	for _, st := range stmts {
+		n = max(n, st.Limits.MaxBytes)
+	}
+	return n
+}
+
+// SQLTimeout is how long a Batch may take: DefaultSQLTimeout, and for one that may read
+// more than a batch does by default, the time a slow connection needs to carry it.
+func SQLTimeout(stmts []Statement) time.Duration {
+	n := SQLBatchBytes(stmts)
+	if n <= DefaultSQLBatchMaxBytes {
+		return DefaultSQLTimeout
+	}
+	return DefaultSQLTimeout + time.Duration(n/sqlSlowestRate)*time.Second
+}
 
 // WithDefaults fills zero limits with the defaults.
 func (l SQLLimits) WithDefaults() SQLLimits {
@@ -189,21 +245,24 @@ func (r Row) Null(col string) bool { return r[col] == nil }
 // rs. Going over a limit is ErrTooLarge; two columns of one name (SELECT a.*, b.*) are an
 // error, since a Row keeps one value per name.
 func ScanRows(rs *sql.Rows, lim SQLLimits) (Rows, error) {
-	return (&SQLBudget{left: math.MaxInt64}).ScanRows(rs, lim)
+	return (&SQLBudget{left: math.MaxInt64, max: math.MaxInt64}).ScanRows(rs, lim)
 }
 
 // CheckRows applies limits to rows read another way (a remote reader's JSON), whose
 // Columns the reader fills in the query's order, repeats included.
 func CheckRows(r Rows, lim SQLLimits) error {
-	return (&SQLBudget{left: math.MaxInt64}).CheckRows(r, lim)
+	return (&SQLBudget{left: math.MaxInt64, max: math.MaxInt64}).CheckRows(r, lim)
 }
 
 // SQLBudget caps the bytes one Batch brings into memory across its statements, on top of
 // each statement's own limits. A Host's SQL makes one per Batch.
-type SQLBudget struct{ left int64 }
+type SQLBudget struct{ left, max int64 }
 
-// NewSQLBudget is a budget of DefaultSQLBatchMaxBytes.
-func NewSQLBudget() *SQLBudget { return &SQLBudget{left: DefaultSQLBatchMaxBytes} }
+// NewSQLBudget is the budget of a Batch of stmts: SQLBatchBytes.
+func NewSQLBudget(stmts []Statement) *SQLBudget {
+	n := SQLBatchBytes(stmts)
+	return &SQLBudget{left: n, max: n}
+}
 
 // ScanRows is ScanRows, also spending the budget.
 func (b *SQLBudget) ScanRows(rs *sql.Rows, lim SQLLimits) (Rows, error) {
@@ -271,7 +330,7 @@ func (b *SQLBudget) spend(size *int64, n int64, lim SQLLimits) error {
 		return fmt.Errorf("%w: over %d bytes", ErrTooLarge, lim.MaxBytes)
 	}
 	if b.left < 0 {
-		return fmt.Errorf("%w: a batch over %d bytes", ErrTooLarge, DefaultSQLBatchMaxBytes)
+		return fmt.Errorf("%w: a batch over %d bytes", ErrTooLarge, b.max)
 	}
 	return nil
 }

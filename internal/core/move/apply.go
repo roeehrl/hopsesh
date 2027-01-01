@@ -384,6 +384,9 @@ func DescribeSync(r repos.SyncResult, branch, source string) string {
 	case repos.SyncAhead:
 		return "the checkout already contains the session's commit " + c + " (and more)"
 	case repos.SyncMissing:
+		if r.FetchError != "" {
+			return fmt.Sprintf("commit %s is not here: it is not on origin, and fetching it from %s failed (%s); push it on %s, then run `git pull` here", c, source, r.FetchError, source)
+		}
 		return fmt.Sprintf("commit %s is not here, even after fetching from origin and from %s: push it on %s, then run `git pull` here", c, source, source)
 	case repos.SyncDiverged:
 		return fmt.Sprintf("the checkout and %s have diverged from %s; merge or rebase yourself", source, c)
