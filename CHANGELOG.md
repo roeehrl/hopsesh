@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+## [0.12.3] - 2027-01-01
+
 ### Fixed
 
 - **Long sessions move, whatever their size.** An Antigravity conversation with more than
@@ -1776,6 +1778,7 @@ is refused and set aside (the app offers this), and machines are added again.
 - The terminal UI no longer carries out a plan you pressed `y` on while a changed one was
   still being worked out.
 
+[0.12.3]: https://github.com/roeehrl/hopsesh/releases/tag/v0.12.3
 [0.12.2]: https://github.com/roeehrl/hopsesh/releases/tag/v0.12.2
 [0.12.1]: https://github.com/roeehrl/hopsesh/releases/tag/v0.12.1
 [0.12.0]: https://github.com/roeehrl/hopsesh/releases/tag/v0.12.0

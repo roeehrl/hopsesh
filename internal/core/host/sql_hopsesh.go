@@ -270,7 +270,7 @@ func (s hopseshSQL) ask(ctx context.Context, req sqlRequest) (sqlReply, error) {
 	}
 	for _, k := range sqlKinds {
 		if k.name == reply.Kind {
-			// Before 0.13 hopsesh read 128 MiB at most, whatever it was asked for.
+			// Before 0.12.3 hopsesh read 128 MiB at most, whatever it was asked for.
 			if k.err == agent.ErrTooLarge && strings.Contains(reply.Error, fmt.Sprintf("a batch over %d bytes", agent.DefaultSQLBatchMaxBytes)) {
 				reply.Error += "; hopsesh on " + s.m.Name + " may be older than this one: update it there"
 			}

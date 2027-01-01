@@ -13,7 +13,7 @@ description: >-
 license: Apache-2.0
 compatibility: Requires the hopsesh CLI (its MCP server is optional); other machines need SSH access.
 metadata:
-  hopsesh-version: "0.12.2"
+  hopsesh-version: "0.12.3"
 ---
 
 # Moving coding-agent sessions with hopsesh
